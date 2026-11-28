@@ -7,19 +7,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { buildEntryFromRepo } from '../lib/buildEntryFromRepo.mjs';
-
-function git(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-}
+import { git, initRepo } from './helpers.mjs';
 
 function makeFixtureRepo() {
   const dir = mkdtempSync(join(tmpdir(), 'ghh-fixture-'));
-  git(dir, ['init', '-q', '-b', 'main']);
-  git(dir, ['config', 'user.email', 't@t']);
-  git(dir, ['config', 'user.name', 't']);
-  git(dir, ['config', 'commit.gpgsign', 'false']);
+  initRepo(dir);
   // 关键：buildEntryFromRepo 读 remote.origin.url → 必须设一个 fake remote
   git(dir, [
     'remote',
@@ -96,9 +89,7 @@ describe('buildEntryFromRepo', () => {
   it('throws when remote.origin.url is missing', () => {
     // 新建一个无 remote 的 fixture
     const dir = mkdtempSync(join(tmpdir(), 'ghh-noremote-'));
-    git(dir, ['init', '-q', '-b', 'main']);
-    git(dir, ['config', 'user.email', 't@t']);
-    git(dir, ['config', 'user.name', 't']);
+    initRepo(dir);
     writeFileSync(join(dir, 'a.md'), 'a');
     git(dir, ['add', '.']);
     git(dir, ['commit', '-q', '-m', 'a']);

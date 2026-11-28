@@ -8,18 +8,42 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
+/**
+ * 固定 git 身份的环境变量。
+ * 不用 `git config` 三次调用设身份：每个 fixture 仓省 3 个 git 进程
+ * （Windows 上进程启动就是主要开销），测试里后续追加的提交
+ * （query/syncTo 的第二次 commit）也自动继承同一身份。
+ */
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+};
+
 /** 在指定目录跑一条 git 命令，返回 trim 后的 stdout */
 export function git(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
+  return execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+    cwd,
+    env: GIT_ENV,
+    encoding: 'utf-8',
+  }).trim();
+}
+
+/**
+ * 造仓第一步：git init。
+ * `--template=` 跳过模板拷贝（默认要拷 hooks 样例，实测省 ~20% init 耗时），
+ * 顺带保证不受用户级 hook 影响 → 夹具确定性。
+ */
+export function initRepo(dir) {
+  git(dir, ['init', '-q', '-b', 'main', '--template=']);
 }
 
 /** 最小 git repo fixture（含 1 commit + fake origin） */
 export function makeRepoFixture(prefix = 'ghh-src-', message = 'init') {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  git(dir, ['init', '-q', '-b', 'main']);
-  git(dir, ['config', 'user.email', 't@t']);
-  git(dir, ['config', 'user.name', 't']);
-  git(dir, ['config', 'commit.gpgsign', 'false']);
+  initRepo(dir);
   writeFileSync(join(dir, 'README.md'), '# src\n');
   git(dir, ['add', '.']);
   git(dir, ['commit', '-q', '-m', message]);
@@ -35,12 +59,12 @@ export function makeRepoFixture(prefix = 'ghh-src-', message = 'init') {
  */
 export function makeBareRemote() {
   const dir = mkdtempSync(join(tmpdir(), 'ghh-bare-'));
-  execFileSync('git', ['init', '--bare', '-q', dir], { stdio: 'pipe' });
+  execFileSync('git', ['init', '--bare', '-q', '--template=', dir], {
+    stdio: 'pipe',
+    env: GIT_ENV,
+  });
   const seed = mkdtempSync(join(tmpdir(), 'ghh-seed-'));
-  git(seed, ['init', '-q', '-b', 'main']);
-  git(seed, ['config', 'user.email', 't@t']);
-  git(seed, ['config', 'user.name', 't']);
-  git(seed, ['config', 'commit.gpgsign', 'false']);
+  initRepo(seed);
   writeFileSync(join(seed, 'README.md'), '# fixture\n');
   git(seed, ['add', '.']);
   git(seed, ['commit', '-q', '-m', 'init']);
@@ -49,6 +73,7 @@ export function makeBareRemote() {
   execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], {
     cwd: dir,
     stdio: 'pipe',
+    env: GIT_ENV,
   });
   const sha = git(seed, ['rev-parse', 'HEAD']);
   rmSync(seed, { recursive: true, force: true });

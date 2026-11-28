@@ -12,7 +12,6 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { execFileSync } from 'node:child_process';
 import {
   load_env,
   get,
@@ -20,7 +19,7 @@ import {
   _setDotEnvForTest,
 } from '../lib/envStrict.mjs';
 import { SKILL_ENV, SKILL_ENV_STD } from '../lib/envStrict.mjs';
-import { makeFakeRoot, cleanupDir, makeRepoFixture } from './helpers.mjs';
+import { makeFakeRoot, cleanupDir, makeRepoFixture, git, initRepo } from './helpers.mjs';
 
 const REPOS_DIR_ENV = 'GITHUB_KNOWLEDGE_HELPER_REPOS_DIR';
 
@@ -98,10 +97,7 @@ describe('manifest path 语义', () => {
     const fixture = makeRepoFixture('ghh-path-');
     try {
       // buildEntryFromRepo 要求有 remote.origin.url
-      execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/widget.git'], {
-        cwd: fixture.path,
-        stdio: 'pipe',
-      });
+      git(fixture.path, ['remote', 'add', 'origin', 'https://github.com/acme/widget.git']);
       const entry = buildEntryFromRepo(fixture.path, {
         owner: 'acme',
         repo: 'widget',
@@ -119,10 +115,7 @@ describe('manifest path 语义', () => {
     const { buildEntryFromRepo } = await import('../lib/buildEntryFromRepo.mjs');
     const fixture = makeRepoFixture('ghh-path-group-');
     try {
-      execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/widget.git'], {
-        cwd: fixture.path,
-        stdio: 'pipe',
-      });
+      git(fixture.path, ['remote', 'add', 'origin', 'https://github.com/acme/widget.git']);
       const entry = buildEntryFromRepo(fixture.path, {
         owner: 'acme',
         repo: 'widget',
@@ -206,15 +199,11 @@ describe('query 命令的路径解析', () => {
     // 在 external 下造一个真 git 仓
     const repoDir = join(external, 'acme__widget');
     mkdirSync(repoDir, { recursive: true });
-    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repoDir, stdio: 'pipe' });
-    execFileSync('git', ['config', 'user.email', 't@t'], { cwd: repoDir, stdio: 'pipe' });
-    execFileSync('git', ['config', 'user.name', 't'], { cwd: repoDir, stdio: 'pipe' });
+    initRepo(repoDir);
     writeFileSync(join(repoDir, 'README.md'), '# w\n');
-    execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'pipe' });
-    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repoDir, stdio: 'pipe' });
-    const sha = execFileSync('git', ['rev-parse', 'HEAD'], {
-      cwd: repoDir, encoding: 'utf-8',
-    }).trim();
+    git(repoDir, ['add', '.']);
+    git(repoDir, ['commit', '-q', '-m', 'init']);
+    const sha = git(repoDir, ['rev-parse', 'HEAD']);
 
     writeFileSync(
       join(tmpRoot, 'manifest.json'),

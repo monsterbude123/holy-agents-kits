@@ -1,6 +1,6 @@
 // ownerLayeredLayout.test.mjs — 应用目录按作者分层的布局契约
 //
-// 背景：管理仓 repos/（只读追踪）与 D:\workspace\GitHub（应用工作区）职责不同。
+// 背景：管理仓 repos/（只读追踪）与应用目录（应用工作区）职责不同。
 // 应用目录要能进去做开发和验证 ⇒ 按作者分层：<owner>/<repo>。
 // 聚合分组目录升到应用目录顶层与 owner 目录平级，组内仍 <owner>__<repo> 单层。
 //
@@ -15,25 +15,18 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { cleanupDir } from './helpers.mjs';
+import { cleanupDir, git, initRepo } from './helpers.mjs';
 
 const REPOS_DIR_ENV = 'GITHUB_KNOWLEDGE_HELPER_REPOS_DIR';
 
 /** 在 dir 下造一个带 origin 的真 git 仓 */
 function makeRepo(dir, owner, repo) {
   mkdirSync(dir, { recursive: true });
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, stdio: 'pipe' });
-  execFileSync('git', ['config', 'user.email', 't@t'], { cwd: dir, stdio: 'pipe' });
-  execFileSync('git', ['config', 'user.name', 't'], { cwd: dir, stdio: 'pipe' });
+  initRepo(dir);
   writeFileSync(join(dir, 'README.md'), `# ${repo}\n`);
-  execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'pipe' });
-  execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: dir, stdio: 'pipe' });
-  execFileSync(
-    'git',
-    ['remote', 'add', 'origin', `https://github.com/${owner}/${repo}.git`],
-    { cwd: dir, stdio: 'pipe' }
-  );
+  git(dir, ['add', '.']);
+  git(dir, ['commit', '-q', '-m', 'init']);
+  git(dir, ['remote', 'add', 'origin', `https://github.com/${owner}/${repo}.git`]);
 }
 
 let reposRoot;
