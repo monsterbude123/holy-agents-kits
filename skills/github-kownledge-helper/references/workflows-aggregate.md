@@ -33,10 +33,13 @@ LS 顶层 → 看到聚合目录名
   "owner": "AIDC-AI",
   "full_name": "AIDC-AI/Pixelle-Video",
   "group": "ai-app",                          // ← 新增
-  "path": "ai-app/AIDC-AI__Pixelle-Video",   // ← 相对 repos 根
+  "path": "ai-app/AIDC-AI__Pixelle-Video",    // ← 相对 repos 根：组内仍单层
   "docs_path": "docs/ai-app/AIDC-AI__Pixelle-Video"  // ← 相对项目根
 }
 ```
+
+**分组目录与 owner 目录平级**：应用目录顶层同时放两类东西 —— owner 目录（每个作者一个，内含 `<repo>`）
+与聚合分组目录（内含 `<owner>__<repo>`）。两者靠「子目录里是否有 git 仓」区分，不靠目录名猜。
 
 ### docs/ 结构
 

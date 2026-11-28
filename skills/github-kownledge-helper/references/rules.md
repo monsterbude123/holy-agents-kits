@@ -6,8 +6,8 @@
 
 | 用途 | 路径 | 说明 |
 | --- | --- | --- |
-| 仓库 clone 落地 | `<repos_root>/<owner>__<repo>/` | 双下划线分隔，避免同名冲突；`<repos_root>` 默认 `<项目根>/repos`，可用 `GITHUB_KNOWLEDGE_HELPER_REPOS_DIR` 外置 |
-| 聚合分组 | `<repos_root>/<group>/<owner>__<repo>/` | group 目录名见 [workflows-aggregate.md](./workflows-aggregate.md) §5 |
+| 仓库 clone 落地 | `<repos_root>/<owner>/<repo>/` | **按作者分层**；`<repos_root>` 默认 `<项目根>/repos`，可用 `GITHUB_KNOWLEDGE_HELPER_REPOS_DIR` 外置 |
+| 聚合分组 | `<repos_root>/<group>/<owner>__<repo>/` | group 目录与 owner 目录**平级**；组内单层。group 名见 [workflows-aggregate.md](./workflows-aggregate.md) §5 |
 | 文档镜像 | `<项目根>/docs/<owner>__<repo>/` | 与 repos 一一对应，doc-map-manager 索引目标（**始终在项目根，不随 repos_root 外移**） |
 | 仓库清单 | `<项目根>/manifest.json` | 项目根，唯一事实源 |
 | 本地环境配置 | `<项目根>/.agents/.env` | 声明项目根路径与外部脚本位置（不入 git） |
@@ -16,11 +16,24 @@
 | CLI 入口 | `scripts/cli.mjs` | 项目根薄转发器 → 技能内 `scripts/cli.mjs`（唯一实现） |
 | CLI 测试 | `.agents/skills/github-kownledge-helper/scripts/test/` | `node:test` + `node:assert/strict`，`*.test.mjs` |
 
+**为什么按作者分层**：repos 根可能同时承担**应用工作区**的角色 —— 要能进去做开发和验证。
+按 `<owner>/<repo>` 分层后，同一作者的多个仓自然聚在一起，也与 GitHub URL 结构一致。
+
 **repos 根目录可外置**：`GITHUB_KNOWLEDGE_HELPER_REPOS_DIR`（读 `<项目根>/.agents/.env` 或进程环境变量）把仓库本体放到项目根之外，例如统一放某个大盘的 GitHub 目录。
 
 - **归属原则**：repos 根属于**项目自身**，配置只读 `<项目根>/.agents/.env`，**不走 cwd 向上探测** —— 否则在临时目录里跑测试会命中用户全局 `~/.agents/.env`，把 repos 根解析到真实项目目录。
-- **manifest `path` 语义**：相对 **repos 根**（`<owner>__<repo>` 或 `<group>/<owner>__<repo>`），**不带 `repos/` 前缀**。代码一律用 `reposRoot()` 拼接绝对路径。manifest 因此与 repos 根的实际位置解耦，换机器不用改 manifest。
+- **manifest `path` 语义**：相对 **repos 根**，等于**实际目录层级**（`<owner>/<repo>` 或 `<group>/<owner>__<repo>`），**不带 `repos/` 前缀**。代码一律用 `reposRoot()` 拼接绝对路径。manifest 因此与 repos 根的实际位置解耦，换机器不用改 manifest。
+- **path 由扫描推导，不靠拼装**：`scanRepos()` 产出 `relPath`（相对 repos 根的实际路径），`buildEntry` / `buildEntryFromRepo` 直接采用。
+  拼装式（`owner__repo`）在分层布局下会与实际路径不符，导致 update/sync-to 拼出错误绝对路径。
 - **`docs_path` 语义不变**：相对**项目根**（`docs/<owner>__<repo>`），docs 镜像始终留在项目根（入 git，可追溯）。
+
+**扫描认得三种布局**（同一套逻辑，管理仓 repos/ 与外置应用目录共用）：
+
+| 布局 | 场景 | manifest path |
+|---|---|---|
+| `<owner>/<repo>` | 应用工作区按作者分层 | `owner/repo` |
+| `<group>/<owner>__<repo>` | 聚合分组目录 | `group/owner__repo` |
+| `<owner>__<repo>` | 旧单层布局（兼容识别） | `owner__repo` |
 
 **禁止**：在项目根（由 `.agents/.env` 中 `GITHUB_KNOWLEDGE_HELPER_SPACE` 定义）之外写任何文件 —— 唯一例外是显式配置了 `GITHUB_KNOWLEDGE_HELPER_REPOS_DIR` 时的仓库本体落地目录。
 
@@ -29,7 +42,8 @@
 
 ## 2. 命名规范
 
-- **仓库目录**：`<owner>__<repo>`，全小写，owner/repo 原样保留（含连字符）。例如：`facebook__react`、`microsoft__vscode`。
+- **仓库目录（应用目录分层）**：`<owner>/<repo>`，owner/repo 原样保留（含连字符与大小写）。例如：`facebook/react`、`microsoft/vscode`。
+- **仓库目录（聚合分组内）**：`<owner>__<repo>`，双下划线分隔避免同名冲突（组内单层）。例如：`ai-skills-sets/anthropics__skills`。
 - **manifest full_name**：必须是 `owner/repo` 格式（GitHub 标准）。
 - **文档文件名**：保留源仓库原命名（`README.md`、`CHANGELOG.md`、`ARCHITECTURE.md` 等），不重命名。
 
@@ -38,7 +52,7 @@
 1. **唯一事实源**：仓库状态以 `manifest.json` 为准；与本地 git 冲突时以 git 实测为准并回写修正。
 2. **原子写入**：读 → 改 → 写回，禁止半写状态。先写临时文件再原子重命名。
 3. **必填字段**：`name` / `owner` / `full_name` / `url` / `path` / `default_branch` / `added_at` / `last_pull_at` / `current_commit` / `current_commit_short` / `current_commit_date`。
-   - `path` **相对 repos 根**（`<owner>__<repo>` 或 `<group>/<owner>__<repo>`），不带 `repos/` 前缀。
+   - `path` **相对 repos 根**，等于实际目录层级（`<owner>/<repo>` 或 `<group>/<owner>__<repo>`），不带 `repos/` 前缀。
    - `docs_path` 相对**项目根**（`docs/<owner>__<repo>`）。
 4. **时间戳**：ISO 8601 带时区，统一 `Asia/Shanghai`。
 5. **去重**：按 `full_name` 去重，禁止重复收录。

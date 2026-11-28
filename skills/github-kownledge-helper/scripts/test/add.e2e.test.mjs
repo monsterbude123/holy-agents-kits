@@ -63,7 +63,7 @@ describe('addRepo (e2e)', () => {
       assert.strictEqual(result.fullName, 'o/fixture');
 
       // 1. 仓库已 clone
-      const repoPath = join(tmpRoot, 'repos/o__fixture');
+      const repoPath = join(tmpRoot, 'repos/o/fixture');
       assert.strictEqual(existsSync(join(repoPath, '.git')), true);
       assert.ok(
         readFileSync(join(repoPath, 'README.md'), 'utf-8').includes('# fixture'),
@@ -121,7 +121,7 @@ describe('addRepo (e2e)', () => {
         cloneUrl: `file://${remote.path}`,
         skipBuildIndex: true,
       });
-      const repoPath = join(tmpRoot, 'repos/o__fixture');
+      const repoPath = join(tmpRoot, 'repos/o/fixture');
       // 完整克隆 → .git/shallow 不存在
       const shallowFile = join(repoPath, '.git', 'shallow');
       assert.strictEqual(existsSync(shallowFile), false);

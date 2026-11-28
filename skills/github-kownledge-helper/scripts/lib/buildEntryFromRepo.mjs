@@ -24,8 +24,9 @@ export function buildEntryFromRepo(absPath, opts) {
   }
 
   const dir = `${opts.owner}__${opts.repo}`;
-  // path 相对 repos 根（repos 根可配置到项目根之外，故不写死 repos/ 前缀）
-  const path = opts.group ? `${opts.group}/${dir}` : dir;
+  // path 相对 repos 根 = 实际目录层级（owner/repo 两层、group/owner__repo 或旧单层）。
+  // 未给 relPath 时回退到旧拼装语义（向后兼容）。
+  const path = opts.relPath ?? (opts.group ? `${opts.group}/${dir}` : dir);
   const docsPath = opts.group
     ? `docs/${opts.group}/${dir}`
     : `docs/${dir}`;

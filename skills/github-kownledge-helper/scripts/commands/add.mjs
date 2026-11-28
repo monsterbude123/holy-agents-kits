@@ -42,8 +42,8 @@ export async function addRepo(input, cwd = process.cwd()) {
   const url = r.cloneUrl ?? `https://github.com/${fullName}.git`;
   const group = r.group ?? '';
   const dirName = `${r.owner}__${r.repo}`;
-  // path 相对 repos 根（repos 根可配置到项目根之外）
-  const relPath = group ? `${group}/${dirName}` : dirName;
+  // 落点层级：应用目录按作者分层 <owner>/<repo>；聚合分组目录组内单层 <group>/<owner>__<repo>
+  const relPath = group ? `${group}/${dirName}` : `${r.owner}/${r.repo}`;
   const absTarget = join(reposRoot(), relPath);
 
   // 1. 重复检查
@@ -108,6 +108,7 @@ export async function addRepo(input, cwd = process.cwd()) {
     owner: r.owner,
     repo: r.repo,
     group,
+    relPath,
     now,
   });
 

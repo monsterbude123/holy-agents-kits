@@ -32,8 +32,14 @@ export function runSyncManifest(cwd = process.cwd(), options = {}) {
 
   const freshEntries = [];
   for (const s of scanned) {
-    const abs = join(reposRoot(), s.group, s.owner + '__' + s.repo);
-    const e = buildEntry(abs, { owner: s.owner, repo: s.repo, group: s.group, now });
+    const abs = join(reposRoot(), s.relPath);
+    const e = buildEntry(abs, {
+      owner: s.owner,
+      repo: s.repo,
+      group: s.group,
+      relPath: s.relPath,
+      now,
+    });
     if (e) freshEntries.push(e);
   }
 
