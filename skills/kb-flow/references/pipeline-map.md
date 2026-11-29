@@ -1,0 +1,58 @@
+# 知识库流水线全景（数据流 + 数据放置 + 配置契约）
+
+## 数据流
+
+```
+web-harvest ──采集条目（raw.html+assets+metadata.json+zip）──▶ 采集根 WEB_HARVEST_DIR
+                                                                  │ kb-distill（格式归一）
+media-study ──note.md/study//transcript.md（doc_type frontmatter）─┤
+                                                                  ▼
+                                              KB 树 KB_DISTILL_DIR\<来源>\<条目>\
+                                                  │ kb-rag ingest            │ docmap build-index
+                                                  ▼                          ▼
+                                        .kb\（chroma+manifest）      .docmap\（docmap.db）
+                                                  └────────┬─────────┘
+                                     kb-flow search（两腿合并）/ nav / kb-mcp 三工具
+```
+
+## 数据放置表（谁的数据在哪、进不进快照）
+
+| 数据 | 位置 | 进 git/gss 快照？ |
+|---|---|---|
+| 采集条目 + zip | `<WEB_HARVEST_DIR>\<来源>\<条目>\` | 是（实体，未来 MinIO 第一棵树） |
+| KB 语料 article.md/transcript.md/note.md | `<KB_DISTILL_DIR>\<来源>\<条目>\` | 是（实体，第二棵树） |
+| 向量索引 chroma + manifest | `<KB根>\.kb\` | **否**（.gitignore；从语料可重建） |
+| 导航索引 docmap.db | `<KB根>\.docmap\` | **否**（同上） |
+| 媒体学习产物 study/ images/ | 产物目录（进 KB 树则随树走） | 跟所在树 |
+| minio 驱动 | generic-storage-sync/scripts/（随 0.18.0+ 发布） | —（实采待 endpoint） |
+
+索引放树内 = 索引跟树走（换机器/换根需重建一次，重建能力即备份）；派生物全部 gitignore，
+保证 gss 快照只有实体、永不因重建索引产生新版本。
+
+## 配置契约（三级 .env 链：系统环境变量 > 项目根 .agents/.env > 技能目录 .env）
+
+| 键 | 级别 | 消费方 |
+|---|---|---|
+| `KB_DISTILL_DIR` | **用户级环境变量（setx）**<!-- doc-hygiene:allow --> 本机值 `D:\workspace\ai-video-note\知识库` | kb-distill / kb-rag / kb-mcp / kb-flow |
+| `KB_PYTHON` | 用户级（须有 chromadb+sentence-transformers；uv venv 的 python 不行） | kb-rag / kb-mcp / kb-flow / docmap |
+| `WEB_HARVEST_DIR` | 用户级（缺省 ~/Web采集） | web-harvest / kb-flow distill |
+| `KB_EMBEDDING_MODEL` | 可选（默认 bge-small-zh-v1.5；换=重建 collection） | kb-rag |
+| `DOCMAP_SCRIPT` | 可选（kb-mcp 找 docmap 用；同仓同级自动探测） | kb-rag / kb-mcp |
+
+教训记录：仓库级 .env 曾被 printf 的 `\a` 转义污染（`D:\workspace` → `D:`+BEL+`workspace`）—— <!-- doc-hygiene:allow -->
+写 .env 用 Python/编辑器，不用 shell printf 直接插值；Windows 路径在 .env 里可用正斜杠消歧义。
+
+## MCP 注册（kb-mcp，配置已全局化后 env 段可省）
+
+```json
+{ "mcpServers": { "kb-mcp": {
+    "command": "uv",
+    "args": ["run", "C:\\Users\\<你>\\.agents\\skills\\kb-mcp\\scripts\\kb_mcp.py"] } } } <!-- doc-hygiene:allow -->
+```
+
+## 扩新模态（音频/图片采集）的接入位
+
+1. 新采集技能按 kb-distill 的 `collection-entry-contract.md` 出 sidecar
+2. 蒸馏/归一产物落 KB 树并带 doc_type frontmatter
+3. kb-rag 若需新分块策略 → 改 kbchunk 并升 CHUNKER_VER（references/chunking-spec.md 调参守则）
+4. 无需动 kb-flow：命令表只在加**新阶段**时才扩

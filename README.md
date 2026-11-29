@@ -133,6 +133,11 @@ mindmap
       三工具薄壳零状态
       驻留会话热查询
       路径逃逸防护
+    kb-flow
+      流水线统一入口
+      采集蒸馏索引一键串
+      两腿检索带溯源
+      语料更新必重建索引
 ```
 
 | Skill | 解决什么 | 你会怎么说 |
@@ -160,6 +165,7 @@ mindmap
 | `kb-distill` | 采集条目蒸馏成 KB 语料：trafilatura 抽正文出 article.md（契约 frontmatter + archive_sha 溯源幂等），assets 随行，图片流文章自动补图集；只做格式归一，与学习解耦 | 「入库知识库」「蒸馏文章」「采集转markdown」「文章入库」 |
 | `kb-rag` | KB 语料段落级向量召回：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，--with-docmap 入口层合并关键词腿（不自建 BM25） | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
 | `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats 三工具薄壳，驻留会话热查询，路径逃逸防护；逻辑全在 kb-rag | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
+| `kb-flow` | 知识库流水线编排：kb.mjs 一条命令串 采集→蒸馏→双索引→混合检索，流程纪律与全局配置契约的可见面；纯转发零业务逻辑 | 「知识库流水线」「入库知识库」「知识库检索」「重建索引」「跑一遍知识库」 |
 | `web-harvest` | 网页采集存档：原站内容原样爬回本机（原始 HTML + 图片资产 + metadata sidecar + zip 包），微信公众号一等公民；只管采集，与学习解耦 | 「爬微信文章」「采集这个网页」「存档这个链接」「离线保存文章」 |
 
 KB 四件套互相边界：`web-harvest`/`media-study` 只管采集与学习笔记，`kb-distill` 只管网页条目→markdown 的格式归一，`kb-rag` 只管段落级向量检索（导航级归 doc-map-manager），`kb-mcp` 只是接口面不含逻辑；统一契约见 kb-distill 的 collection-entry-contract。
@@ -201,7 +207,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 二十四个技能分别做什么
+## 二十五个技能分别做什么
 
 ### analysis-codegraph —— 按符号查代码
 
@@ -398,6 +404,14 @@ npx holy-agents-kits install jenkins-cli --force
 
 **边界**：只做接口面不含检索逻辑；MCP 不自动建索引：语料更新后先跑 kb-rag 的 ingest。
 
+### kb-flow —— 知识库流水线编排
+
+**可观察行为**：`node scripts/kb.mjs <命令>` 五命令统一入口：harvest（采集）/ distill（蒸馏，缺省扫 WEB_HARVEST_DIR）/ index（kb-rag 向量 + docmap 导航两连）/ search（向量+关键词两腿合并，带 provenance）/ nav（文档级导航）；失败即中止流水线并透传退出码。纯转发零业务逻辑，配置走用户级环境变量（KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR）。
+
+**用法**：说「知识库流水线」「跑一遍知识库」「重建索引」，agent 按流程纪律走：harvest → distill → index → search；语料有任何更新必先 index（幂等，重复跑无副作用）。
+
+**边界**：只做编排与流程指导，各阶段逻辑全在兄弟技能；数据放置表/配置契约/MCP 注册/扩模态接入位 → `references/pipeline-map.md`。
+
 ### web-harvest —— 网页采集存档
 
 **可观察行为**：给一个 URL 把原站内容原样爬回本机「Web 采集」文件夹：来源文件夹/日期_标题 组织 + Civitai 式 metadata.json sidecar + zip 包（PK 魔数校验）；微信公众号文章一等公民，也支持通用网页与浏览器另存的 HTML；stdout 一行 JSON 契约，进度与警告走 stderr。
@@ -434,7 +448,8 @@ holy-agents-kits/
 │   ├── media-study/                SKILL.md + references/（工具对照 + 笔记格式 + 学习包规范）+ scripts/（产物自检）
 │   ├── kb-distill/                 SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-rag/                     SKILL.md + references/ + scripts/ + tests/ + .env.example
-│   └── kb-mcp/                     SKILL.md + references/ + scripts/kb_mcp.py + .env.example
+│   ├── kb-mcp/                     SKILL.md + references/ + scripts/kb_mcp.py + .env.example
+│   └── kb-flow/                    SKILL.md + references/（流水线全景）+ scripts/kb.mjs + test/
 ├── bin/cli.js                      安装器（零依赖）
 ├── FEEDBACK.md                     issue 上报入口与必填信息
 └── package.json
