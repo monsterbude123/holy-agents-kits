@@ -17,6 +17,10 @@
   旧实现只读 stdout、忽略退出码 ⇒ compose up 因 yaml 解析错失败时脚本照样打印「[PASS] compose up 完成」，
   **失败的部署被报成成功**（远端仍在跑旧镜像，从输出看不出失败）。`mkdir -p` 也补上退出码检查。
 
+* **`deploy-ssh.py` 重传时改覆盖写** — `restart` 分支里 `sftp.remove(remote)` 的异常原先被吞掉，
+  随后仍以 `"ab"` 追加写 ⇒ 远端文件删不掉时（权限/占用）会**重新拼出「旧内容 + 新尾巴」**，
+  正是本次要修的那个 bug。现在删除失败也走 `"wb"` 覆盖写，远端旧内容必被清掉。
+
 ### 修复（死引用）
 
 * **`references/.env.example` 悬空路径**（v0.3.1 删掉重复模板时留下的 4 处引用没跟上）：
@@ -25,10 +29,20 @@
   模板本就只在技能根一份（`.env.example`），全部改为指向根；`publish/config/store.py` 导出
   `SKILL_ROOT` / `ENV_EXAMPLE_FILE`，让 CLI 报错时打印真实绝对路径。
 
+### 修复（模板密钥守卫）
+
+* **`init-publish.sh` 的模板守卫改成真能拦住** — 旧正则 `AccessKeyId.*=.{20,}` 在 ugrep 下会触发
+  复杂度错误（退出码 2），而 `if grep -qE` 只看退出码非 0 ⇒ **守卫静默放行，等于没有**；
+  且旧正则只认阿里云 AK ID 的 `LTAI5` 前缀，Cloudflare token / SSH 密码 / DNSPod secret 一律漏。
+  新正则：`(LTAI5[A-Za-z0-9]{12,}|(AccessKeyId|[A-Z0-9_]*(SECRET|TOKEN|PASSWORD|ACCESS_KEY_ID)[A-Z0-9_]*)=[^[:blank:]<>]{16,})`。
+  字符类只用 POSIX 写法 `[:blank:]` —— `\t` / `\047` 这类转义在 POSIX 字符类里不是转义
+  （`\t` 会被当成字面的字母 t，于是含 t 的密钥整段漏检）。带引号的真值照样能抓到。
+
 ### 测试与门禁
 
-* **新增 `tests/test_deploy_ssh_resume.py`** — 断点续传决策表 5 种字节关系（含事故形态）全覆盖，
-  外加「`run()` 必须取回退出码且两处都判 rc」的断言。跑法：`python -m pytest tests/ -q`（51 passed）。
+* **新增 `tests/test_deploy_ssh_resume.py`** — 断点续传决策表 5 种字节关系（含事故形态）全覆盖；
+  另有 SFTP 级行为用例（存根模拟 remove 失败）：上传完成后**远端字节必须等于本地**，
+  覆盖 restart / resume / truncate / skip 四条路径。跑法：`python -m pytest tests/ -q`（56 passed）。
 * **`check-skill.mjs` 接入 pytest** — 此前单元测试门禁只跑 `scripts/test/*.test.mjs`（node），
   python 技能的用例在 `tests/` 下**根本没人跑**。现在 `check-skill.mjs <skill>` 会跑 `tests/test_*.py`。
 

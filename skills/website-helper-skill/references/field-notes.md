@@ -58,7 +58,7 @@ DNS 记录 → 按正确 include 目录写 `proxy_pass` 配置 → `publish cert
 等 DNS 传播（`nslookup <sub>.<domain> 8.8.8.8`）→ `publish cert renew <sub>.<domain>`。
 证书申请失败九成是 DNS 还没传播，不是配置错。
 
-## 6 certbot 与 vhost 加载：宝塔机的三个坑（2026-11-29 实测）
+## 6 certbot 与 vhost 加载：四个实测坑（2026-11-29）
 
 > 场景：给一台既跑宝塔、又装了 Debian nginx 的机器挂子域名反代。
 

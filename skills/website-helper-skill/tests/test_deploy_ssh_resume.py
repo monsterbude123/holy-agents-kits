@@ -18,6 +18,7 @@ import importlib.util
 import sys
 import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -150,3 +151,145 @@ class TestRemoteCommandExitCode:
         assert "recv_exit_status" in src, "run() 必须取回远端退出码"
         # docker load 与 compose up 两处都要判 rc
         assert src.count("rc != 0") >= 2, "docker load / compose up 两处都必须判退出码"
+
+
+# ───────────────── SFTP 级行为：上传后远端字节必须与本地一致 ─────────────────
+
+REMOTE_PATH = "/remote/compose.yml"
+
+
+class _FakeFile:
+    """最小 SFTP 文件句柄，够 upload_resume 用。语义按真实 SFTP 对齐：
+    'ab' 永远追加到末尾（不按本地位置），'wb' 打开即截断，'r+b' 可 truncate。"""
+
+    def __init__(self, remote, path, mode):
+        self.remote = remote
+        self.path = path
+        self.mode = mode
+        self.buf = bytearray(remote.files.get(path, b""))
+        self.pos = 0
+        if "w" in mode and "a" not in mode:
+            self.buf = bytearray()  # 'wb' 截断
+        elif "a" in mode:
+            self.pos = len(self.buf)
+
+    def read(self, n=-1):
+        if n < 0:
+            n = len(self.buf) - self.pos
+        chunk = bytes(self.buf[self.pos:self.pos + n])
+        self.pos += len(chunk)
+        return chunk
+
+    def write(self, data):
+        if "a" in self.mode:
+            self.buf.extend(data)  # 追加：永远写到最后
+            self.pos = len(self.buf)
+            return len(data)
+        self.buf[self.pos:self.pos + len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+    def truncate(self, size=None):
+        if size is None:
+            size = self.pos
+        del self.buf[size:]
+
+    def close(self):
+        if not self.mode.startswith("r"):
+            self.remote.files[self.path] = bytes(self.buf)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class _FakeRemote:
+    """SFTPClient 存根：文件放内存字典，可模拟 remove 失败（权限/占用）。"""
+
+    def __init__(self, files=None, remove_fails=False):
+        self.files = dict(files or {})
+        self.remove_fails = remove_fails
+
+    def stat(self, path):
+        if path not in self.files:
+            raise FileNotFoundError(path)
+        return SimpleNamespace(st_size=len(self.files[path]))
+
+    def open(self, path, mode="r"):
+        return _FakeFile(self, path, mode)
+
+    def remove(self, path):
+        if self.remove_fails:
+            raise PermissionError(f"cannot remove {path}")
+        del self.files[path]
+
+    def close(self):
+        pass
+
+
+class _FakeCli:
+    def __init__(self, remote):
+        self.remote = remote
+
+    def open_sftp(self):
+        return self.remote
+
+    def close(self):
+        pass
+
+    def connect(self, **kw):
+        pass
+
+    def get_transport(self):
+        return None
+
+
+class TestUploadResumeEndState:
+    """upload_resume 跑完后，远端文件的**最终字节**必须与本地一致。"""
+
+    def _upload(self, remote, local_path):
+        ok = _mod.upload_resume(
+            _FakeCli(remote), {}, str(local_path), REMOTE_PATH,
+            max_attempts=1, label="compose ",
+        )
+        assert ok
+        return remote.files[REMOTE_PATH]
+
+    def test_block_remove_fails_does_not_append(self, local_file):
+        """BLOCK 态: 远端删不掉（权限）时也必须覆盖写，不能退回追加 ——
+        追加就等于把「旧内容 + 新尾巴」又拼一遍，正是本次要修的 bug。"""
+        content = b"NEW-VERSION" * 50
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: b"OLD-VERSION" * 50}, remove_fails=True)
+        assert self._upload(remote, local) == content
+
+    def test_block_same_name_different_content_replaced(self, local_file):
+        """BLOCK 态（事故形态）: 远端同名但内容不同 ⇒ 远端被替换成本地那份。"""
+        content = b"NEW-VERSION" * 50
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: b"OLD-VERSION" * 50})
+        assert self._upload(remote, local) == content
+
+    def test_pass_true_prefix_resumed_to_local(self, local_file):
+        """PASS 态: 远端是本地真前缀 ⇒ 续传后远端 == 本地。"""
+        content = b"A" * 1000 + b"NEW-VERSION-TAIL"
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: content[:400]})
+        assert self._upload(remote, local) == content
+
+    def test_edge_remote_longer_truncated_to_local(self, local_file):
+        """边界态: 远端比本地长 ⇒ 截断后远端 == 本地（多出的尾巴不能留）。"""
+        content = b"A" * 1000 + b"TAIL"
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: content + b"EXTRA"})
+        assert self._upload(remote, local) == content
+
+    def test_edge_identical_is_noop(self, local_file):
+        """边界态: 远端已等于本地 ⇒ 不重传，远端内容不变。"""
+        content = b"identical payload"
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: content})
+        assert self._upload(remote, local) == content
+

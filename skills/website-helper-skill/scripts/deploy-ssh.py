@@ -152,6 +152,7 @@ def upload_resume(cli, kw, local, remote, max_attempts=8, label=""):
                     plan, off = ("restart", 0)
             else:
                 plan, off = _resume_plan(lambda want: b"", str(local), 0, size)
+            mode = "ab"
             if plan == "restart":
                 print(
                     f"⚠  {label} 远端已存在但内容与本地不一致（同名旧版本？）"
@@ -163,6 +164,9 @@ def upload_resume(cli, kw, local, remote, max_attempts=8, label=""):
                 except Exception:
                     pass
                 off = 0
+                # 兜底：remove 失败（权限/占用）时不能退回追加写 —— 那会重新拼出
+                # 「旧内容 + 新尾巴」。改用 "wb" 覆盖写，远端旧内容必被清掉。
+                mode = "wb"
             elif plan == "truncate":
                 try:
                     with sftp.open(remote, "r+b") as rfd:
@@ -175,9 +179,9 @@ def upload_resume(cli, kw, local, remote, max_attempts=8, label=""):
                 if fr:
                     fr.close()
                 return True
-            if off > 0:
+            if 0 < off < size:
                 print(f"ℹ  {label}续传 {off/1024/1024:.0f}/{size/1024/1024:.0f} MB ...", file=sys.stderr)
-            fr = sftp.open(remote, "ab")
+            fr = sftp.open(remote, mode)
             with open(local, "rb") as f:
                 f.seek(off)
                 total, last = off, off
