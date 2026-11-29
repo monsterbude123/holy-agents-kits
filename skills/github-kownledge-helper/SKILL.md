@@ -6,7 +6,9 @@ description: 本地 GitHub 仓库管家技能。管理本地第三方仓库收�
 # github-kownledge-helper · 本地 GitHub 仓库管家
 
 角色：本地第三方 GitHub 仓库追踪器与知识管家。只读追踪、知识沉淀、问啥答啥。
-本地环境路径统一由根目录 `.agents/.env` 配置（项目根与外部脚本路径），禁止在正文或代码中硬编码本机绝对路径。
+本地环境路径统一由 `.agents/.env` 配置（项目根与外部脚本路径），禁止在正文或代码中硬编码本机绝对路径。
+配置有两级：项目级 `<项目根>/.agents/.env` 与全局 `~/.agents/.env`（键的优先级：`process.env` > 项目级 > 全局）——
+技能因此可以全局用，从任意目录跑都指向同一个管理仓；详见 [rules.md](references/rules.md) §1。
 
 ---
 
@@ -41,7 +43,8 @@ description: 本地 GitHub 仓库管家技能。管理本地第三方仓库收�
 ## §3 CLI 工具链
 
 零构建：全部命令为原生 `.mjs`，只依赖 Node ≥22 内置模块，**无 npm 依赖、无编译步骤**。
-所有命令在项目根执行；入口 `scripts/cli.mjs`（薄转发器）→ 技能内 `scripts/cli.mjs`（唯一实现）。
+在项目根执行最稳；配置放在全局 `~/.agents/.env` 时（全局模式），从任意目录跑都指向同一个管理仓。
+入口 `scripts/cli.mjs`（薄转发器）→ 技能内 `scripts/cli.mjs`（唯一实现）。
 完整命令清单见 [commands.md](references/commands.md)。
 
 ```bash
@@ -63,7 +66,7 @@ node --test ".agents/skills/github-kownledge-helper/scripts/test/*.test.mjs"   #
 - 库：`scripts/lib/env.mjs` `scripts/lib/envStrict.mjs` `scripts/lib/paths.mjs` `scripts/lib/time.mjs` `scripts/lib/parseRepoInput.mjs` `scripts/lib/git.mjs` `scripts/lib/manifest.mjs` `scripts/lib/buildEntryFromRepo.mjs` `scripts/lib/buildIndex.mjs` `scripts/lib/argv.mjs` `scripts/lib/repoScan.mjs`
 - 库（续）：`scripts/lib/queryFlags.mjs` `scripts/lib/queryFormat.mjs` `scripts/lib/queryGit.mjs` `scripts/lib/queryModes.mjs` `scripts/lib/verifyDocs.mjs` `scripts/lib/verifyIndex.mjs` `scripts/lib/docmapSqlite.mjs` `scripts/lib/mirror.mjs` `scripts/lib/updateLog.mjs` `scripts/lib/cloneStrategy.mjs`
 - 命令：`scripts/commands/add.mjs` `scripts/commands/add-batch.mjs` `scripts/commands/update.mjs` `scripts/commands/update-all.mjs` `scripts/commands/query.mjs` `scripts/commands/sync-manifest.mjs` `scripts/commands/sync-docs.mjs` `scripts/commands/verify-docs.mjs` `scripts/commands/sync-to.mjs`
-- 测试：`scripts/test/helpers.mjs` `scripts/test/env.test.mjs` `scripts/test/envStrict.test.mjs` `scripts/test/reposRootConfig.test.mjs` `scripts/test/ownerLayeredLayout.test.mjs` `scripts/test/query.test.mjs` `scripts/test/queryRepo.test.mjs` `scripts/test/runBuildIndex.test.mjs` `scripts/test/parseRepoInput.test.mjs` `scripts/test/repoScan.test.mjs` `scripts/test/buildEntryFromRepo.test.mjs` `scripts/test/manifestAppend.test.mjs` `scripts/test/mergeEntry.test.mjs` `scripts/test/add.e2e.test.mjs` `scripts/test/addBatch.test.mjs` `scripts/test/cloneStrategy.test.mjs` `scripts/test/syncTo.test.mjs` `scripts/test/verifyDocs.test.mjs` `scripts/test/verifyIndex.test.mjs`
+- 测试：`scripts/test/helpers.mjs` `scripts/test/env.test.mjs` `scripts/test/envStrict.test.mjs` `scripts/test/globalEnvMode.test.mjs` `scripts/test/reposRootConfig.test.mjs` `scripts/test/ownerLayeredLayout.test.mjs` `scripts/test/query.test.mjs` `scripts/test/queryRepo.test.mjs` `scripts/test/runBuildIndex.test.mjs` `scripts/test/parseRepoInput.test.mjs` `scripts/test/repoScan.test.mjs` `scripts/test/buildEntryFromRepo.test.mjs` `scripts/test/manifestAppend.test.mjs` `scripts/test/mergeEntry.test.mjs` `scripts/test/add.e2e.test.mjs` `scripts/test/addBatch.test.mjs` `scripts/test/cloneStrategy.test.mjs` `scripts/test/syncTo.test.mjs` `scripts/test/verifyDocs.test.mjs` `scripts/test/verifyIndex.test.mjs`
 
 ---
 

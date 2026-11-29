@@ -25,7 +25,9 @@ export function projectRoot() {
  * 跟随 cwd 定位到的项目根解析（不是全局 env 的 project_root）：
  * 测试在 tmpRoot 跑（process.chdir）时，repos 根必须落在 tmpRoot 下，
  * 否则会命中用户全局 ~/.agents/.env 里的配置，解析到真实项目目录去。
- * cwd 找不到项目根时回退到 env 的 project_root。
+ * cwd 找不到项目根时回退到 env 的 project_root —— 这就是技能的**全局模式**：
+ * 项目根由全局 ~/.agents/.env 指定，从任何目录跑都能命中同一个管理仓。
+ * 全局配置只对它自己指定的项目根生效（见 resolveReposDir 第 3 条）。
  */
 export function reposRoot(cwd = process.cwd()) {
   const root = getProjectRoot(cwd);

@@ -11,6 +11,7 @@
 | 文档镜像 | `<项目根>/docs/<owner>__<repo>/` | 与 repos 一一对应，doc-map-manager 索引目标（**始终在项目根，不随 repos_root 外移**） |
 | 仓库清单 | `<项目根>/manifest.json` | 项目根，唯一事实源 |
 | 本地环境配置 | `<项目根>/.agents/.env` | 声明项目根路径与外部脚本位置（不入 git） |
+| 全局环境配置 | `~/.agents/.env` | 技能**全局可用**时的配置源（不入 git，不在本仓） |
 | 知识索引缓存 | `<项目根>/docs/.docmap/` | doc-map-manager 产物 |
 | CLI 工具源码 | `.agents/skills/github-kownledge-helper/scripts/` | 零构建原生 `.mjs`（`lib/` + `commands/` + `cli.mjs`），零 npm 依赖 |
 | CLI 入口 | `scripts/cli.mjs` | 项目根薄转发器 → 技能内 `scripts/cli.mjs`（唯一实现） |
@@ -21,7 +22,36 @@
 
 **repos 根目录可外置**：`GITHUB_KNOWLEDGE_HELPER_REPOS_DIR`（读 `<项目根>/.agents/.env` 或进程环境变量）把仓库本体放到项目根之外，例如统一放某个大盘的 GitHub 目录。
 
-- **归属原则**：repos 根属于**项目自身**，配置只读 `<项目根>/.agents/.env`，**不走 cwd 向上探测** —— 否则在临时目录里跑测试会命中用户全局 `~/.agents/.env`，把 repos 根解析到真实项目目录。
+### 两级配置源：项目级 + 全局
+
+技能支持两种运行形态，靠**配置源**区分，不是靠 cwd 猜：
+
+| 形态 | 触发条件 | 配置源 | 项目根从哪来 |
+|---|---|---|---|
+| 项目模式 | cwd 向上能找到项目级 `.agents/.env` 或含 `manifest.json` 的目录 | 项目级 `<项目根>/.agents/.env` | cwd 探测或该文件 |
+| 全局模式 | cwd 向上什么都没有 | 全局 `~/.agents/.env` | 全局文件里的 `GITHUB_KNOWLEDGE_HELPER_SPACE` |
+
+- **键的优先级**：`process.env` > 项目级 `.env` > 全局 `~/.agents/.env`。
+  在别的项目里跑本技能时，只要那个项目的 `.agents/.env` 没写 GHK 的键，就自动落到全局配置 —— 技能因此可以全局用。
+- **全局配置只对它自己指定的项目根生效**：全局文件里的 `GITHUB_KNOWLEDGE_HELPER_REPOS_DIR`
+  只在「项目根 == 全局文件里的 `GITHUB_KNOWLEDGE_HELPER_SPACE`」时才作为 repos 根；
+  别的项目根（临时目录、其它项目）一律用自己那份 `.agents/.env`，
+  否则在 tmpRoot 跑测试会命中用户全局配置，把 repos 根解析到真实项目目录去。
+- **全局文件路径可换**：`GITHUB_KNOWLEDGE_HELPER_GLOBAL_ENV` 指向别的文件即可替换默认的 `~/.agents/.env`。
+
+### 其他技能/进程怎么拿到 GitHub 资料
+
+本技能是仓库目录的**唯一事实源**，外部只读不写：
+
+1. **读清单**：`GITHUB_KNOWLEDGE_HELPER_SPACE` → `<项目根>/manifest.json` ——
+   收录仓库的 owner/repo/url/path/docs_path/current_commit 全在里面，直接读 JSON。
+2. **读文档镜像**：`<项目根>/docs/<owner>__<repo>/` —— 已镜像到管理仓（入 git），doc-map-manager 索引这一份。
+3. **要 git 实测**（commit/tag/日志/新鲜度）走本技能 CLI，别自己拼路径 ——
+   `node ~/.agents/skills/github-kownledge-helper/scripts/cli.mjs query <owner/repo> --freshness`
+   （全局模式下从任意目录跑都指向同一个管理仓）。
+4. **写操作只在管理仓**：manifest 与 docs 只由本技能的 `sync-manifest` / `sync-docs` 改写。
+
+- **归属原则**：repos 根属于**项目自身**，配置读 `<项目根>/.agents/.env`，**不走 cwd 向上探测** —— 否则在临时目录里跑测试会命中用户全局 `~/.agents/.env`，把 repos 根解析到真实项目目录。全局配置只对全局文件自己指定的项目根生效（见「两级配置源」）。
 - **manifest `path` 语义**：相对 **repos 根**，等于**实际目录层级**（`<owner>/<repo>` 或 `<group>/<owner>__<repo>`），**不带 `repos/` 前缀**。代码一律用 `reposRoot()` 拼接绝对路径。manifest 因此与 repos 根的实际位置解耦，换机器不用改 manifest。
 - **path 由扫描推导，不靠拼装**：`scanRepos()` 产出 `relPath`（相对 repos 根的实际路径），`buildEntry` / `buildEntryFromRepo` 直接采用。
   拼装式（`owner__repo`）在分层布局下会与实际路径不符，导致 update/sync-to 拼出错误绝对路径。
