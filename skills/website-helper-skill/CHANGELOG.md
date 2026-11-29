@@ -1,5 +1,39 @@
 # Changelog — website-helper-skill
 
+## v0.3.3 (2026-11-29)
+
+> SSOT 收敛：把散落在项目副本里、**从未进过仓库**的两处真实事故修复并入母本；补死引用；把 pytest 接进门禁。
+
+### 修复（原本只存在于项目副本，母本与已发布包都缺）
+
+* **`deploy-ssh.py` 断点续传前缀校验** — 抽出 `_prefix_matches()` / `_resume_plan()` 两个纯函数，续传前逐字节确认
+  「远端已写部分 = 本地同一前缀」再决策 `restart` / `truncate` / `skip` / `resume`。
+  旧逻辑直接取远端字节数当续传起点并以追加模式写入 ⇒ 上传**同名但内容已变**的文件时，远端被拼成
+  「旧内容 + 新内容尾巴」的拼接产物（2026-10-31 实测：远端 compose 变成「旧版前 2228 字节 + 新版 434 字节尾巴」，
+  compose 报 `yaml: line 58, column 27: mapping values are not allowed in this context`）；
+  且 `off >= size` 会把「远端比本地大」误判成「已传完」而静默跳过上传。
+* **`deploy-ssh.py` 取回远端退出码** — `run()` 改为返回 `(退出码, stdout)`；`docker load` 与 `compose up`
+  两处都判 `rc != 0` 并以退出码 2 失败退出。
+  旧实现只读 stdout、忽略退出码 ⇒ compose up 因 yaml 解析错失败时脚本照样打印「[PASS] compose up 完成」，
+  **失败的部署被报成成功**（远端仍在跑旧镜像，从输出看不出失败）。`mkdir -p` 也补上退出码检查。
+
+### 修复（死引用）
+
+* **`references/.env.example` 悬空路径**（v0.3.1 删掉重复模板时留下的 4 处引用没跟上）：
+  `scripts/init-publish.sh` ×2、`scripts/install-server.sh` ×1、`publish/cli.py` ×1。
+  后果之一：`init-publish.sh` 的「模板里混入真实 AccessKey」守卫被 `if [[ -f ]]` 静默跳过 ⇒ **从未执行过**。
+  模板本就只在技能根一份（`.env.example`），全部改为指向根；`publish/config/store.py` 导出
+  `SKILL_ROOT` / `ENV_EXAMPLE_FILE`，让 CLI 报错时打印真实绝对路径。
+
+### 测试与门禁
+
+* **新增 `tests/test_deploy_ssh_resume.py`** — 断点续传决策表 5 种字节关系（含事故形态）全覆盖，
+  外加「`run()` 必须取回退出码且两处都判 rc」的断言。跑法：`python -m pytest tests/ -q`（51 passed）。
+* **`check-skill.mjs` 接入 pytest** — 此前单元测试门禁只跑 `scripts/test/*.test.mjs`（node），
+  python 技能的用例在 `tests/` 下**根本没人跑**。现在 `check-skill.mjs <skill>` 会跑 `tests/test_*.py`。
+
+---
+
 ## v0.3.2 (2026-11-25)
 
 > SKILL.md 按「第一屏 = 主轴」重写（skill-creator-v2 §2.2 新规）。

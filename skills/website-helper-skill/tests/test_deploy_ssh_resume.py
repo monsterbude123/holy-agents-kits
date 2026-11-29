@@ -1,0 +1,152 @@
+"""断点续传决策表 —— 2026-10-31 真实事故的回归测试。
+
+事故形态：远端 /opt/vvicat-23000-compose.yml 是上一版同名文件（内容已变），
+旧逻辑「取远端字节数当续传起点 + 以追加模式写入」⇒ 远端被拼成
+「旧版前 2228 字节 + 新版 434 字节尾巴」⇒ compose 报
+`yaml: line 58, column 27: mapping values are not allowed in this context`。
+
+测试三态（AGENTS.md §2.4 Gate 自验收强制）:
+  - PASS 态: 期望行为命中
+  - BLOCK 态: 期望被拒（反例）
+  - 边界态: 边界情况
+
+跑法: python -m pytest tests/test_deploy_ssh_resume.py -v
+"""
+from __future__ import annotations
+
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+_HERE = Path(__file__).resolve().parent
+_SKILL_ROOT = _HERE.parent
+sys.path.insert(0, str(_SKILL_ROOT))
+
+
+def _load_deploy_ssh():
+    """加载 scripts/deploy-ssh.py。
+
+    paramiko 真装了就用真的；没装才打桩（测试机不一定装了 paramiko）。
+    ⚠️ 打桩必须补齐 publish.ssh.client 要的符号，且只在真 import 失败时才替换 sys.modules
+    —— 否则桩会污染同批次的其它测试模块（publish.ssh.client 导入 paramiko 的具名符号）。
+    """
+    try:
+        import paramiko  # noqa: F401
+    except ImportError:
+        stub = types.ModuleType("paramiko")
+        stub.SSHClient = object
+        stub.AutoAddPolicy = object
+        stub.SFTPError = type("SFTPError", (Exception,), {})
+        stub.SSHException = type("SSHException", (Exception,), {})
+        stub.AuthenticationException = type("AuthenticationException", (Exception,), {})
+        stub.Transport = object
+        sys.modules["paramiko"] = stub
+
+    target = _SKILL_ROOT / "scripts" / "deploy-ssh.py"
+    spec = importlib.util.spec_from_file_location("deploy_ssh", target)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_mod = _load_deploy_ssh()
+_resume_plan = _mod._resume_plan
+
+
+@pytest.fixture
+def local_file(tmp_path):
+    """写一个文件，返回其路径。每次调用必须是**不同文件**（同名会互相覆盖）。"""
+    counter = {"n": 0}
+
+    def _make(data: bytes):
+        counter["n"] += 1
+        p = tmp_path / f"f{counter['n']}.bin"
+        p.write_bytes(data)
+        return p
+
+    return _make
+
+
+def _reader(path):
+    """模拟 SFTP 的**同一个**顺序读句柄（每次另开句柄会回到偏移 0）。"""
+    fh = open(path, "rb")
+
+    def _read(want):
+        return fh.read(want)
+
+    _read.close = fh.close  # type: ignore[attr-defined]
+    return _read
+
+
+class TestResumePlan:
+    """_resume_plan 决策表：5 种远端/本地字节关系。"""
+
+    def test_block_same_name_different_content_restarts(self, local_file):
+        """BLOCK 态（事故形态）: 远端同名但内容不同 ⇒ restart(0)，不追加。"""
+        local = local_file(b"A" * 1000 + b"NEW-VERSION-TAIL")
+        remote = local_file(b"OLD" * 100 + b"OLD-TAIL")  # 同名不同内容
+        reader = _reader(remote)
+        try:
+            plan, off = _resume_plan(reader, str(local), remote.stat().st_size,
+                                     local.stat().st_size)
+        finally:
+            reader.close()
+        assert (plan, off) == ("restart", 0)
+
+    def test_pass_remote_is_true_prefix_resumes(self, local_file):
+        """PASS 态: 远端确实是本地的真前缀 ⇒ resume(远端长度)。"""
+        content = b"A" * 1000 + b"NEW-VERSION-TAIL"
+        local = local_file(content)
+        remote = local_file(content[:400])
+        reader = _reader(remote)
+        try:
+            plan, off = _resume_plan(reader, str(local), 400, len(content))
+        finally:
+            reader.close()
+        assert (plan, off) == ("resume", 400)
+
+    def test_pass_identical_skips(self, local_file):
+        """PASS 态: 远端与本地等长且逐字节相同 ⇒ skip。"""
+        content = b"identical payload"
+        local = local_file(content)
+        remote = local_file(content)
+        reader = _reader(remote)
+        try:
+            plan, _ = _resume_plan(reader, str(local), len(content), len(content))
+        finally:
+            reader.close()
+        assert plan == "skip"
+
+    def test_edge_remote_longer_truncates(self, local_file):
+        """边界态: 远端比本地长（本地是远端的真前缀）⇒ truncate(本地大小)。"""
+        content = b"A" * 1000 + b"TAIL"
+        local = local_file(content)
+        remote = local_file(content + b"EXTRA")
+        reader = _reader(remote)
+        try:
+            plan, off = _resume_plan(reader, str(local), len(content) + 5, len(content))
+        finally:
+            reader.close()
+        assert (plan, off) == ("truncate", len(content))
+
+    def test_edge_remote_missing_restarts(self, local_file):
+        """边界态: 远端不存在（0 字节）⇒ 从头传。"""
+        local = local_file(b"payload")
+        plan, off = _resume_plan(lambda want: b"", str(local), 0, local.stat().st_size)
+        assert (plan, off) == ("restart", 0)
+
+
+class TestRemoteCommandExitCode:
+    """远端命令退出码必须被取回 —— 2026-10-31 事故的第二个半边。"""
+
+    def test_run_returns_exit_code_and_stdout(self):
+        """run() 返回 (退出码, stdout)：非 0 退出码不得被吞掉。"""
+        import inspect
+
+        src = inspect.getsource(_mod)
+        assert "recv_exit_status" in src, "run() 必须取回远端退出码"
+        # docker load 与 compose up 两处都要判 rc
+        assert src.count("rc != 0") >= 2, "docker load / compose up 两处都必须判退出码"

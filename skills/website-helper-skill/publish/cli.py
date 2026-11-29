@@ -25,6 +25,7 @@ if sys.platform == "win32":
 from publish.config.store import (
     ENV_FILE,
     _get_env_value,
+    ENV_EXAMPLE_FILE,
     load_dns_config,
     load_ssh_config,
     save_dns_config,
@@ -70,7 +71,10 @@ app.add_typer(config_app, name="config")
 def config_init():
     """从仓库根 .agents/.env 文件自动生成 DNS + SSH 配置（无需交互）."""
     if not ENV_FILE.exists():
-        typer.echo(f"❌ 未找到 {ENV_FILE}，请先复制 references/.env.example 为 .agents/.env 并填值", err=True)
+        typer.echo(
+            f"❌ 未找到 {ENV_FILE}，请先复制 {ENV_EXAMPLE_FILE} 为 .agents/.env 并填值",
+            err=True,
+        )
         raise typer.Exit(code=1)
 
     typer.echo(f"📄 读取 {ENV_FILE} ...")

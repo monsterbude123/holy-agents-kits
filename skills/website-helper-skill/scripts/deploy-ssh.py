@@ -70,10 +70,62 @@ def load_key(key_path):
     return None
 
 
+def _prefix_matches(read_remote, local_path, n):
+    """远端前 n 字节是否与本地前 n 字节逐字节相同。
+
+    断点续传的前提是「远端已写部分 = 本地文件的同一个前缀」——这**只**在续传同一个
+    文件时成立。同名但内容已变的文件不满足该前提：照旧从 off 处追加 ⇒ 远端变成
+    「旧内容 + 新内容尾巴」的拼接产物。
+
+    2026-10-31 实测事故：远端 /opt/vvicat-23000-compose.yml 是上一版（2228 字节），
+    本地新版本 2662 字节 ⇒ 旧逻辑从本地偏移 2228 起追加 ⇒ 远端文件变成
+    「旧版前 2228 字节 + 新版 434 字节尾巴」⇒ compose 报
+    `yaml: line 58, column 27: mapping values are not allowed in this context`
+    （部署失败且远端 compose 被写坏；旧容器继续跑旧镜像，服务未中断）。
+    """
+    if n <= 0:
+        return True
+    try:
+        with open(local_path, "rb") as lf:
+            total = 0
+            while total < n:
+                want = min(256 * 1024, n - total)
+                a = read_remote(want)
+                b = lf.read(want)
+                if a != b:
+                    return False
+                total += len(a)
+                if len(a) != want:
+                    return False
+    except Exception:
+        return False
+    return True
+
+
+def _resume_plan(read_remote, local_path, remote_size, local_size):
+    """断点续传决策（纯函数，可单测）：
+
+    - ('restart', 0)           远端内容与本地不一致（同名旧版本）⇒ 丢弃远端，从头传
+    - ('truncate', local_size) 远端 = 本地 + 多余尾巴 ⇒ 截断到本地大小
+    - ('skip', local_size)     远端已等于本地 ⇒ 无需传
+    - ('resume', remote_size)  远端是本地的真前缀 ⇒ 从该偏移续传
+    """
+    if remote_size <= 0:
+        return ("restart", 0)
+    if not _prefix_matches(read_remote, local_path, min(remote_size, local_size)):
+        return ("restart", 0)
+    if remote_size > local_size:
+        return ("truncate", local_size)
+    if remote_size == local_size:
+        return ("skip", local_size)
+    return ("resume", remote_size)
+
+
 def upload_resume(cli, kw, local, remote, max_attempts=8, label=""):
     """SFTP 断点续传 + 重试。
 
-    - 续传: 远程已存在的字节数作起点(每个 SFTP write 原子, 断在 packet 边界可安全追加)。
+    - 续传: 仅当远端已存在字节**确实是本地的同一前缀**时才续传（见 _resume_plan）；
+      同名但内容已变的文件一律丢弃远端后重传，避免拼出「旧内容 + 新尾巴」。
     - 重试: 传输异常时 close 重连 cli, 从远程已写长度继续, 不整体重传。
     - keepalive: 每次连接后 set_keepalive(15) 防空闲掉线。
     """
@@ -90,7 +142,34 @@ def upload_resume(cli, kw, local, remote, max_attempts=8, label=""):
                 off = sftp.stat(remote).st_size
             except (FileNotFoundError, IOError):
                 off = 0
-            if off >= size:
+            plan, off = ("restart", 0)
+            if off > 0:
+                try:
+                    with sftp.open(remote, "rb") as rfd:
+                        # 同一个句柄顺序读（每次另开句柄会回到偏移 0，且泄漏句柄）
+                        plan, off = _resume_plan(rfd.read, str(local), off, size)
+                except Exception:
+                    plan, off = ("restart", 0)
+            else:
+                plan, off = _resume_plan(lambda want: b"", str(local), 0, size)
+            if plan == "restart":
+                print(
+                    f"⚠  {label} 远端已存在但内容与本地不一致（同名旧版本？）"
+                    f"⇒ 放弃续传，丢弃远端旧文件后重传",
+                    file=sys.stderr,
+                )
+                try:
+                    sftp.remove(remote)
+                except Exception:
+                    pass
+                off = 0
+            elif plan == "truncate":
+                try:
+                    with sftp.open(remote, "r+b") as rfd:
+                        rfd.truncate(size)
+                except Exception:
+                    pass
+            elif plan == "skip":
                 if sftp:
                     sftp.close()
                 if fr:
@@ -208,16 +287,25 @@ def main() -> int:
         cli.close(); return 0
 
     def run(cmd, timeout=600):
+        """执行远端命令并返回 (退出码, stdout)。
+
+        ⚠️ 必须取退出码：2026-10-31 实测 compose up 因 yaml 解析错失败时，旧实现
+        只回 stdout、忽略退出码 ⇒ 脚本照样打印「[PASS] compose up 完成」，
+        **失败的部署被报成成功**（远端仍在跑旧镜像，人从脚本输出看不出失败）。
+        """
         _, out, err = cli.exec_command(cmd, timeout=timeout)
         o = out.read().decode("utf-8", "replace")
         e = err.read().decode("utf-8", "replace")
         if e.strip():
             sys.stderr.write(e)
-        return o
+        return out.channel.recv_exit_status(), o
 
     if not a.up_only:
         # 1) 确保远程目录并上传文件(compose/env 小文件, 断点续传 + 重试)
-        run(f"mkdir -p {bdir}")
+        rc, _ = run(f"mkdir -p {bdir}")
+        if rc != 0:
+            print(f"❌ 创建远端目录 {bdir} 失败（退出码 {rc}）", file=sys.stderr)
+            cli.close(); return 2
         for f in (compose, env_f):
             if f and not upload_resume(cli, kw, str(f), f"{bdir}/{f.name}", max_attempts=3, label="compose "):
                 print(f"❌ 上传 {f.name} 失败", file=sys.stderr); cli.close(); return 2
@@ -280,9 +368,13 @@ def main() -> int:
             cli.close(); return 2
         print("ℹ [XMIT] scp 上传完成", file=sys.stderr)
 
-        out = run(f"gzip -dc {remote_gz} | docker load && rm -f {remote_gz}",
-                  timeout=600)
+        rc, out = run(f"gzip -dc {remote_gz} | docker load && rm -f {remote_gz}",
+                      timeout=600)
         sys.stdout.write(out)
+        if rc != 0:
+            print(f"❌ 镜像 load 失败（退出码 {rc}）—— 远端没有新镜像，compose up 未执行",
+                  file=sys.stderr)
+            cli.close(); return 2
         log(True, f"镜像 {a.image} 已 load")
         time.sleep(2)
 
@@ -290,8 +382,15 @@ def main() -> int:
     bname = os.path.basename(compose.name)
     cmd = f"cd {bdir} && docker compose {projopt} -f {bname} up -d"
     print(f"ℹ $ {cmd}", file=sys.stderr)
-    out = run(cmd, timeout=300)
+    rc, out = run(cmd, timeout=300)
     sys.stdout.write(out)
+    if rc != 0:
+        print(
+            f"❌ compose up 失败（退出码 {rc}）—— 部署未生效，"
+            f"远端仍在跑旧镜像；请看上面的 compose 报错",
+            file=sys.stderr,
+        )
+        cli.close(); return 2
     cli.close()
     log(True, "compose up 完成")
     return 0

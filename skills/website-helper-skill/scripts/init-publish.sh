@@ -14,7 +14,7 @@ cd "$TARGET_DIR"
 if [[ ! -f .env ]]; then
   echo "❌ 未找到 .env（当前目录：$TARGET_DIR）"
   echo ""
-  echo "   cp $SKILL_DIR/references/.env.example .env"
+  echo "   cp $SKILL_DIR/.env.example .env"
   echo "   # 然后编辑 .env 填入你的真实值"
   exit 1
 fi
@@ -25,7 +25,7 @@ if [[ ! -f .gitignore ]] || ! grep -qE "^\.env$" .gitignore 2>/dev/null; then
 fi
 
 # ── 检查 .env.example 是否还是模板 ─
-EXAMPLE="$SKILL_DIR/references/.env.example"
+EXAMPLE="$SKILL_DIR/.env.example"
 if [[ -f "$EXAMPLE" ]]; then
   if grep -qE "(LTAI5[A-Za-z0-9]{12,}|AccessKeyId.*=.{20,})" "$EXAMPLE" 2>/dev/null; then
     echo "❌ $EXAMPLE 里检测到疑似真实 AccessKey 模式"

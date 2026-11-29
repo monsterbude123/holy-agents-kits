@@ -30,7 +30,7 @@ bash $SKILL_DIR/scripts/init-publish.sh [.env所在目录，默认=仓库根 .ag
 检查项：
 - .agents/.env 存在
 - .gitignore 含 .env
-- references/.env.example 无真实 secret 模式
+- .env.example 无真实 secret 模式
 - publish 已安装（否则自动 pip install -e $SKILL_DIR）
 
 ---

@@ -11,6 +11,10 @@ from publish.models import SshConfig, DnsConfig, DnsProvider
 DEFAULT_CONFIG_DIR = Path.home() / ".publish"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.yaml"
 
+# 技能根目录（.../website-helper-skill/）——模板 .env.example 只保留在根一份。
+SKILL_ROOT = Path(__file__).resolve().parents[2]
+ENV_EXAMPLE_FILE = SKILL_ROOT / ".env.example"
+
 # 环境变量文件统一指向仓库根的 .agents/.env（SSH / DNS 凭据 SSOT），
 # 不再用 cwd 下的 .env。若需要指向别处，可用 PUBLISH_ENV_FILE 环境变量覆盖。
 _ENV_FILE_OVERRIDE = os.environ.get("PUBLISH_ENV_FILE")
@@ -19,10 +23,9 @@ if _ENV_FILE_OVERRIDE:
 else:
     # 兼容两种布局：<repo>/skills/<skill>/（源码 checkout）与 <repo>/.agents/skills/<skill>/（安装）。
     # 向上找第一个含 .agents/ 子目录的祖先目录 = 项目根（凭据红线：只读项目根 .agents/.env）。
-    _SKILL_ROOT = Path(__file__).resolve().parents[2]  # .../website-helper-skill/
     _PROJECT_ROOT = next(
-        (p for p in (_SKILL_ROOT, *_SKILL_ROOT.parents) if (p / ".agents").is_dir()),
-        _SKILL_ROOT.parents[2],  # 兜底：旧安装布局口径
+        (p for p in (SKILL_ROOT, *SKILL_ROOT.parents) if (p / ".agents").is_dir()),
+        SKILL_ROOT.parents[2],  # 兜底：旧安装布局口径
     )
     ENV_FILE = _PROJECT_ROOT / ".agents" / ".env"
 
