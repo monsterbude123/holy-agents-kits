@@ -66,4 +66,27 @@ describe('kb-flow 门面', () => {
     assert.ok(steps[1][1][0].includes('doc-map-manager'), '第二步 docmap');
     rmSync(kb, { recursive: true, force: true });
   });
+
+  it('config --json：全链配置、来源层级与存储目标一次列清', () => {
+    const r = spawnSync(process.execPath, [KB_MJS, 'config', '--json'], {
+      encoding: 'utf-8',
+      env: { ...process.env, KB_PYTHON: 'C:/x/python.exe', STORAGE_TARGET_MINIO: 'minio:gss-backup/kb' },
+    });
+    assert.equal(r.status, 0);
+    const line = r.stdout.split('\n').filter((l) => l.trim().startsWith('{')).pop();
+    const d = JSON.parse(line).data;
+    const py = d.config.find((c) => c.key === 'KB_PYTHON');
+    assert.equal(py.value, 'C:/x/python.exe');
+    assert.equal(py.source, '用户级/系统环境变量'); // 走 spawn env 进来 = 系统/用户级
+    assert.ok(d.config.find((c) => c.key === 'KB_DISTILL_DIR'), '含 KB_DISTILL_DIR 行');
+    assert.ok(d.storage_targets.some((t) => t.id === 'minio' && t.endpoint === 'gss-backup/kb'), '含 minio 存储目标');
+    assert.ok(d.config.some((c) => c.key === 'KB_EMBEDDING_MODEL' && c.value.includes('默认')), '未设键标注默认值');
+  });
+
+  it('config 纯文本模式不带 --json 也可读（人类表格）', () => {
+    const r = spawnSync(process.execPath, [KB_MJS, 'config'], { encoding: 'utf-8' });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /kb-flow 配置总览/);
+    assert.match(r.stdout, /存储目标/);
+  });
 });

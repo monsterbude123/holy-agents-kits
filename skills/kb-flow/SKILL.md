@@ -20,8 +20,9 @@ license: MIT
 | `<CLI> index` | 双索引重建：kb-rag 向量 + docmap 导航 | **语料有任何更新后必跑** |
 | `<CLI> search "<问题>" [附加参数...]` | 混合检索：向量 + docmap 关键词腿合并（kb-rag `--with-docmap`），结果带 provenance | 要答案时 |
 | `<CLI> nav "<标题词>"` | 文档级导航（docmap grab，带新鲜度） | 找某篇/某节 |
+| `<CLI> config`（`--json`） | 全链配置总览：各阶段键/当前值/**来源层级**/落盘位置 + 磁盘与网盘存储目标（gss） | 排查配置、看数据放哪、接归档前 |
 
-stdout/stderr 直通各阶段脚本（单行 JSON 或原文）；失败即中止流水线并透传退出码。`--help` 看全表。
+stdout/stderr 直通各阶段脚本（单行 JSON 或原文；config 除外：人类表格/单行 JSON）；失败即中止流水线并透传退出码。`--help` 看全表。
 
 ## 流程纪律（agent 按此走，不自由发挥）
 

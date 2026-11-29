@@ -406,7 +406,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 ### kb-flow —— 知识库流水线编排
 
-**可观察行为**：`node scripts/kb.mjs <命令>` 五命令统一入口：harvest（采集）/ distill（蒸馏，缺省扫 WEB_HARVEST_DIR）/ index（kb-rag 向量 + docmap 导航两连）/ search（向量+关键词两腿合并，带 provenance）/ nav（文档级导航）；失败即中止流水线并透传退出码。纯转发零业务逻辑，配置走用户级环境变量（KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR）。
+**可观察行为**：`node scripts/kb.mjs <命令>` 统一入口：harvest（采集）/ distill（蒸馏，缺省扫 WEB_HARVEST_DIR）/ index（kb-rag 向量 + docmap 导航两连）/ search（向量+关键词两腿合并，带 provenance）/ nav（文档级导航）/ config（全链配置总览：键/值/来源层级/落盘位置 + 磁盘与网盘存储目标，`--json` 机器可读）；失败即中止流水线并透传退出码。纯转发零业务逻辑，配置走用户级环境变量（KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR）。
 
 **用法**：说「知识库流水线」「跑一遍知识库」「重建索引」，agent 按流程纪律走：harvest → distill → index → search；语料有任何更新必先 index（幂等，重复跑无副作用）。
 
