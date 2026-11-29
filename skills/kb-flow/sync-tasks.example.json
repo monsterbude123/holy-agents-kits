@@ -1,0 +1,28 @@
+{
+  "tasks": [
+    {
+      "id": "baidu-web",
+      "type": "baidu",
+      "enable": false,
+      "engine": "transfer",
+      "source": "collection",
+      "source_dir": "D:\\workspace\\ai-video-note\\Web采集",
+      "remote_base": "kb-backup/Web采集",
+      "granularity": "zip",
+      "retention": 10,
+      "excludes": []
+    },
+    {
+      "id": "baidu-kb",
+      "type": "baidu",
+      "enable": false,
+      "engine": "transfer",
+      "source": "kb",
+      "source_dir": "D:\\workspace\\ai-video-note\\知识库",
+      "remote_base": "kb-backup/知识库",
+      "granularity": "tree",
+      "retention": 10,
+      "excludes": []
+    }
+  ]
+}

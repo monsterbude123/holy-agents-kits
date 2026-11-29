@@ -5,11 +5,12 @@
 // 配置: KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR（三级 .env 链，见 references/pipeline-map.md）
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { scanCorpus, readManifest, buildStatus, buildList, verifyCorpus, assembleDoctor } from './kb_ops.mjs';
+import { validateTask, parseTasks, scanBackupFiles, diffState, remotePathFor, pruneBuckets, bucketDirFor, bucketId } from './kb_sync.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = dirname(SCRIPTS_DIR);
@@ -161,7 +162,135 @@ const COMMANDS = {
     native: true,
     run: runRemove,
   },
+  sync: {
+    usage: 'sync [task-id|--all] [--dry-run]',
+    summary: '按 sync-tasks 备份到远端（百度网盘等）：日期桶快照、无变更跳过、保留 N 桶（默认 10）',
+    native: true,
+    run: (rest) => runSync(rest),
+  },
 };
+
+// —— 备份同步（sync-tasks.json 驱动；上传=兄弟技能 baidu-netdisk-mcp 的 transfer.mjs，剪枝=bdpan rm） ——
+
+const SYNC_DIR = () => join(homedir(), '.kb-flow');
+const SYNC_TASKS_PATH = () => process.env.KB_SYNC_TASKS || join(SYNC_DIR(), 'sync-tasks.json');
+const SYNC_STATE_PATH = () => process.env.KB_SYNC_STATE || join(SYNC_DIR(), 'sync-state.json');
+const TRANSFER_MJS = () => join(SIB('baidu-netdisk-mcp'), 'transfer.mjs');
+
+function readJsonSafe(path) {
+  try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
+}
+function saveState(state) {
+  mkdirSync(SYNC_DIR(), { recursive: true });
+  const tmp = `${SYNC_STATE_PATH()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(state, null, 1) + '\n', 'utf8');
+  renameSync(tmp, SYNC_STATE_PATH());
+}
+
+async function runSync(rest) {
+  const dry = rest.includes('--dry-run');
+  const taskFilter = rest.find((a) => !a.startsWith('--'));
+  const raw = readJsonSafe(SYNC_TASKS_PATH());
+  if (!raw) {
+    console.error(`✗ 找不到任务配置: ${SYNC_TASKS_PATH()}（模板见技能目录 sync-tasks.example.json，复制到用户级后按需 enable）`);
+    return 1;
+  }
+  const tasks = parseTasks(raw);
+  const selected = taskFilter ? tasks.filter((t) => t.id === taskFilter) : tasks;
+  if (!selected.length) {
+    console.error(`✗ 没有匹配的 enable 任务${taskFilter ? `（id=${taskFilter}）` : '（全表见 config）'}`);
+    return 1;
+  }
+  let failures = 0;
+  for (const task of selected) {
+    const errs = validateTask(task);
+    if (errs.length) { console.error(`✗ [${task.id}] 任务配置不合法: ${errs.join('; ')}`); failures++; continue; }
+    try { if (!await runSyncTask(task, dry)) failures++; }
+    catch (e) { console.error(`✗ [${task.id}] ${e.message}`); failures++; }
+  }
+  return failures ? 1 : 0;
+}
+
+async function runSyncTask(task, dry) {
+  const log = (...a) => console.error(`[sync:${task.id}]`, ...a);
+  if (!existsSync(task.source_dir)) { log(`✗ source_dir 不存在: ${task.source_dir}`); return false; }
+  const cur = await scanBackupFiles(task.source, task.source_dir, task.excludes);
+  if (!cur.length) { log('跳过：扫描不到可备份文件'); return true; }
+  const state = readJsonSafe(SYNC_STATE_PATH()) || {};
+  const prev = (state[task.id] || {}).files || {};
+  const { changed, unchanged } = diffState(cur, prev);
+  const bucket = bucketId();
+
+  if (!changed.length) {
+    log(`跳过：无变更（${unchanged} 文件与上次快照一致，桶 ${bucket} 不建）`);
+    return true;
+  }
+  log(`变更 ${changed.length} / 不变 ${unchanged} → 桶 ${bucket}${dry ? '（dry-run）' : ''}`);
+  for (const f of changed.slice(0, 5)) log(`  · [${f.reason}] ${f.rel} (${Math.round(f.bytes / 1024)}KB)`);
+  if (changed.length > 5) log(`  … 共 ${changed.length} 个文件`);
+
+  // 远端桶清单（上传后写一份，让桶自描述；不计入下次 diff）
+  const manifest = {
+    task: task.id, source: task.source, bucket, uploadedAt: new Date().toISOString(),
+    files: cur.map((f) => ({ rel: f.rel, sha256: f.sha256, bytes: f.bytes })),
+  };
+
+  if (dry) {
+    log('dry-run 结束：将上传上述文件到 ' + remotePathFor(task.remote_base, bucket, '<rel>'));
+    return true;
+  }
+
+  // 上传（baidu-netdisk-mcp transfer.mjs：分片/续传/sha256；stdout 单行 JSON 信封）
+  const { spawnSync } = await import('node:child_process');
+  let ok = 0;
+  const uploads = [...changed.map((f) => ({ ...f, abs: f.abs })), { rel: '_manifest.json', content: manifest }];
+  for (const f of uploads) {
+    const remote = remotePathFor(task.remote_base, bucket, f.rel);
+    let r;
+    if (f.content) {
+      const { writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
+      const { tmpdir } = await import('node:os');
+      const tmp = mkdtempSync(join(tmpdir(), 'kb-sync-'));
+      const tmpFile = join(tmp, '_manifest.json');
+      writeFileSync(tmpFile, JSON.stringify(f.content, null, 1), 'utf8');
+      r = spawnSync(process.execPath, [TRANSFER_MJS(), 'upload', `--file=${tmpFile}`, `--remote=${remote}`, '--retry=2'], { encoding: 'utf8', timeout: 300_000, windowsHide: true });
+      rmSync(tmp, { recursive: true, force: true });
+    } else {
+      r = spawnSync(process.execPath, [TRANSFER_MJS(), 'upload', `--file=${f.abs}`, `--remote=${remote}`, '--retry=2'], { encoding: 'utf8', timeout: 300_000, windowsHide: true });
+    }
+    const line = (r.stdout || '').split('\n').filter((l) => l.trim().startsWith('{')).pop();
+    let parsed = null;
+    try { parsed = line && JSON.parse(line); } catch { /* 信封解析失败按原始退出码判定 */ }
+    if (r.status !== 0 || !parsed || parsed.ok === false) {
+      log(`✗ 上传失败: ${f.rel} — ${(parsed && parsed.error) || (r.stderr || '').trim().split('\n').slice(-2).join(' ')}`);
+      return false; // 中途失败：不动 state（下次全量补齐），已传对象留在桶内无害
+    }
+    ok++;
+  }
+  log(`上传完成: ${ok}/${uploads.length} → /apps/bdpan/${task.remote_base}/${bucket}/`);
+
+  // 保留剪枝：列远端桶（复用 xpan-api 的 token+listDir），超出 retention 的桶交 bdpan rm
+  try {
+    const { resolveToken, listDir } = await import(pathToFileURL(join(SIB('baidu-netdisk-mcp'), 'xpan-api.mjs')).href);
+    const token = resolveToken();
+    const entries = await listDir(token, `/apps/bdpan/${task.remote_base}`, 200);
+    const buckets = (entries || []).map((e) => (e.server_filename || e.filename || String(e.path || '').split('/').pop()))
+      .filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n));
+    const doomed = pruneBuckets(buckets, task.retention);
+    if (doomed.length) {
+      const rels = doomed.map((b) => `${task.remote_base}/${b}`);
+      const rm = spawnSync('bdpan', ['rm', ...rels, '-f', '--json', '--auth-confirmed'], { encoding: 'utf8', timeout: 120_000, windowsHide: true, shell: true });
+      log(`保留剪枝: 删 ${doomed.length} 个旧桶（${doomed.join('、')}）exit=${rm.status}`);
+    }
+  } catch (e) {
+    log(`⚠ 剪枝跳过（不致命）: ${e.message}`);
+  }
+
+  // 成功才落 state（files=本次全量 sha 表；下次 diff 以此为基准）
+  state[task.id] = { lastBucket: bucket, lastRunAt: new Date().toISOString(), lastStatus: 'ok', files: Object.fromEntries(cur.map((f) => [f.rel, f.sha256])) };
+  saveState(state);
+  return true;
+}
 
 // —— 原生命令实现（状态/清单/体检/对账：读 KB 树与 manifest，渲染表格或 JSON） ——
 
@@ -332,6 +461,17 @@ function printConfig(rest) {
   } else {
     for (const t of targets) console.log(`  [${t.id}] type=${t.type} endpoint=${t.endpoint}`);
   }
+  const tasksRaw = readJsonSafe(SYNC_TASKS_PATH());
+  const state = readJsonSafe(SYNC_STATE_PATH()) || {};
+  console.log('=== 备份同步任务（sync-tasks.json，kb.mjs sync 执行） ===');
+  if (!tasksRaw || !(tasksRaw.tasks || []).length) {
+    console.log('  （未配置——模板见技能目录 sync-tasks.example.json）');
+  } else {
+    for (const t of tasksRaw.tasks) {
+      const st = state[t.id] || {};
+      console.log(`  [${t.enable === true ? '✓启用' : '○停用'}] ${t.id} type=${t.type} source=${t.source} → ${t.remote_base || '?'} | 保留 ${t.retention ?? 10} 桶 | 最近: ${st.lastBucket || '从未'}${st.lastStatus && st.lastStatus !== 'ok' ? ` (${st.lastStatus})` : ''}`);
+    }
+  }
   console.log('提示: 改键用 setx（用户级，新进程生效）或本项目 .agents/.env；语料更新后记得跑 index');
   return 0;
 }
@@ -355,7 +495,14 @@ function main(argv) {
   if (!cmd || cmd === '--help' || cmd === '-h') { printHelp(); return 0; }
   const entry = COMMANDS[cmd];
   if (!entry) { console.error(`✗ 未知命令: ${cmd}（可用: ${Object.keys(COMMANDS).join(' / ')}）`); return 1; }
-  if (entry.native) return entry.run(rest); // 原生命令：kb.mjs 自渲染，不走子进程
+  if (entry.native) {
+    const r = entry.run(rest); // 原生命令：kb.mjs 自渲染；async 命令经 Promise 落退出码
+    if (r && typeof r.then === 'function') {
+      r.then((code) => { process.exitCode = Number(code) || 0; }, (e) => { console.error(`✗ ${e.message}`); process.exitCode = 1; });
+      return 0; // 入口守卫不再覆盖退出码（Promise 完成时另设）
+    }
+    return r;
+  }
 
   let steps;
   try {

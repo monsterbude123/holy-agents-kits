@@ -406,7 +406,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 ### kb-flow —— 知识库流水线编排
 
-**可观察行为**：`node scripts/kb.mjs <命令>` 统一入口十二命令：harvest（采集）/ distill（蒸馏）/ index --rebuild（双索引）/ search（两腿合并带 provenance）/ nav（导航）/ **status**（运营全景：语料/索引/新鲜度，更新未索引标 ⚠）/ **list**（语料清单按来源类型过滤）/ **show**（取全文）/ **related --impact**（引用关联与影响面）/ **verify**（语料↔采集 sha 对账 + zip 在档）/ **doctor**（依赖/索引一致性体检给修复提示）/ **remove --yes**（受控下架自动 reconcile）+ config（全链配置总览含来源层级与存储目标，`--json` 机器可读）；失败即中止流水线并透传退出码。纯转发零业务逻辑，配置走用户级环境变量（KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR）。
+**可观察行为**：`node scripts/kb.mjs <命令>` 统一入口十二命令：harvest（采集）/ distill（蒸馏）/ index --rebuild（双索引）/ search（两腿合并带 provenance）/ nav（导航）/ **status**（运营全景：语料/索引/新鲜度，更新未索引标 ⚠）/ **list**（语料清单按来源类型过滤）/ **show**（取全文）/ **related --impact**（引用关联与影响面）/ **verify**（语料↔采集 sha 对账 + zip 在档）/ **doctor**（依赖/索引一致性体检给修复提示）/ **remove --yes**（受控下架自动 reconcile）+ config（全链配置总览含来源层级与存储目标，`--json` 机器可读）/ **sync**（sync-tasks 驱动备份到网盘：日期桶快照、无变更跳过、保留 N 桶、备份不镜像删除，引擎=百度 transfer.mjs 分片续传）；失败即中止流水线并透传退出码。纯转发零业务逻辑，配置走用户级环境变量（KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR）。
 
 **用法**：说「知识库流水线」「跑一遍知识库」「重建索引」，agent 按流程纪律走：harvest → distill → index → search；语料有任何更新必先 index（幂等，重复跑无副作用）。
 
