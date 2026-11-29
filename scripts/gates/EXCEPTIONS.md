@@ -18,7 +18,7 @@
 
 ## 登记
 
-### check-dead-refs（`skills/rules-layer-governance/templates/check-dead-refs.sh`）
+### check-dead-refs（`skills/vibe-coding-standards/templates/check-dead-refs.sh`）
 
 # `.agents/.env` 是本机运行时凭据文件，由使用者创建、不入库 —— 它不是死引用
 except-dead-refs: .agents/.env

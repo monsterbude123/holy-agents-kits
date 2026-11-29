@@ -97,6 +97,8 @@ python "$HOME/.agents/skills/session-distiller/scripts/emotional-neutralize.py" 
 pass_count 是否真实（主上下文必须自己抽检） / 连续失败 ≥2 换 agent、≥3 出阻塞报告。
 展开 → [distillation-steps.md](references/distillation-steps.md)。
 
+边界：本技能从会话历史蒸馏；从零新建 / 拆分 / 校验技能走 `skill-creator-v2`；规则归宿与规则层治理归 `vibe-coding-standards`。
+
 ---
 
 安装位置：`~/.agents/skills/session-distiller/`（本仓 `skills/session-distiller/` 逐字节一致）。

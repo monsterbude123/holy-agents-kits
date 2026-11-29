@@ -1,31 +1,37 @@
 {
-  "version": "1.0.0",
+  "version": "2.1.0",
+  "doc_gate": {
+    "model": "warn 线 = base_lines × multiplier；线内沉默，超线 warn 不阻断——文档长度不做硬门禁，太离谱的被检测出来交人裁决",
+    "multiplier": 1.5
+  },
   "components": {
     "agents_md": {
-      "max_lines": 200,
-      "counts_body_only": false
-    },
-    "rule": {
-      "max_lines": 120,
+      "base_lines": 200,
+      "max_lines": 300,
       "counts_body_only": false
     },
     "skill_md": {
-      "max_lines": 150,
+      "base_lines": 150,
+      "max_lines": 225,
       "counts_body_only": true,
       "forbid_windows_paths": true,
       "max_reference_depth": 1,
       "enforcement": {
         "forbid_windows_paths": "error",
-        "max_reference_depth": "warn"
+        "max_reference_depth": "warn",
+        "body.length": "warn",
+        "reference.length": "warn"
       }
     },
     "subagent": {
-      "max_lines": 200,
+      "base_lines": 200,
+      "max_lines": 300,
       "counts_body_only": false
     }
   },
   "references": {
-    "max_lines": 300
+    "base_lines": 300,
+    "max_lines": 450
   },
   "name": {
     "max_chars": 64

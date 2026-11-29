@@ -14,8 +14,8 @@
 //   3. python -m pytest <技能>/tests/test_*.py —— python 技能的用例（node --test 覆盖不到）
 //
 // --full 追加（跨技能，改技能可能影响别处时跑；提交/发布前跑）：
-//   3. check-dead-refs.sh —— 死引用是**跨技能**的：改技能会引用别的技能的文档
-//   4. check-doc-hygiene.sh —— 文档底线（机器路径 / gitignore 死链），同样跨技能
+//   4. check-dead-refs.sh —— 死引用是**跨技能**的：改技能会引用别的技能的文档
+//   5. check-doc-hygiene.sh —— 文档底线（机器路径 / gitignore 死链），同样跨技能
 //
 // 不跑什么：其他技能的自检与测试、打包清单检查 —— 它们与本次改动无关，
 // 留给 `npm test`（提交/发布前跑全量）。
@@ -118,7 +118,7 @@ if (full) {
     step(
       "死引用扫描（全仓，跨技能）",
       BASH,
-      ["skills/rules-layer-governance/templates/check-dead-refs.sh"]
+      ["skills/vibe-coding-standards/templates/check-dead-refs.sh"]
     )
   );
 

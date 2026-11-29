@@ -33,7 +33,7 @@ const pyArgs = [
   "--all", "--root", ".", "--json", "--max-lines", String(maxLines),
 ];
 const vibeArgs = ["skills/vibe-coding-standards/scripts/validate_vibe_docs.sh", "."];
-const deadArgs = ["skills/rules-layer-governance/templates/check-dead-refs.sh"];
+const deadArgs = ["skills/vibe-coding-standards/templates/check-dead-refs.sh"];
 const hygArgs = ["skills/human-docs/scripts/check-doc-hygiene.sh", "."];
 const applied = {
   validate_skill_argv: ["python", ...pyArgs],

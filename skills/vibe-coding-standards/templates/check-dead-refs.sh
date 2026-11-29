@@ -16,7 +16,7 @@
 #   bash check-dead-refs.sh --selftest          # 内置样例自测（期望检出 1 条死引用 → exit 1）
 # 退出码:0=无死引用 / 1=发现死引用 / 2=用法或环境错误
 #
-# 放置:skills/rules-layer-governance/templates/;ROOT 自动回退到 git 顶层(脚本位置上溯 3 级)。
+# 放置:skills/vibe-coding-standards/templates/;ROOT 自动回退到 git 顶层(脚本位置上溯 3 级)。
 set -u
 
 # ── node 解析:Git Bash 的 PATH 常常不含 node,直接调会 "command not found" ──

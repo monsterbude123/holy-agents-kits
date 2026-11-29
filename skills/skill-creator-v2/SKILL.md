@@ -149,6 +149,6 @@ python .agents/skills/skill-creator-v2/scripts/split_skill.py skills/new-skill -
 写：[creating-skills.md](references/creating-skills.md)。测：[evaluating.md](references/evaluating.md)、
 [schemas.md](references/schemas.md)、[benchmark-schemas.md](references/benchmark-schemas.md)。
 改：[improving.md](references/improving.md)、[description-optimization.md](references/description-optimization.md)。审：[review-protocol.md](references/review-protocol.md)（三层评审、失败形状分级、检查项须挂历史案例）。
-宿主差异：[environments.md](references/environments.md)。
+宿主差异：[environments.md](references/environments.md)。边界：本技能管「怎么造技能」的工艺，agent 配置层规则（AGENTS.md 铁律 / skill Constraints / 门禁）的归宿与治理归 `vibe-coding-standards`，从会话历史蒸馏技能包走 `session-distiller`。
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new

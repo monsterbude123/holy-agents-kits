@@ -4,6 +4,27 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.18.0
+
+> **破坏性变更：Rule 层退役，`rules-layer-governance` 技能除名，整体并入 `vibe-coding-standards`。**
+> 依据：AGENTS.md 开放标准（23+ 工具原生支持）与 Anthropic Agent Skills 的 progressive disclosure 路线；
+> 规则收敛为四归宿，Always-on 预算只留给跨领域铁律。
+
+### 变更
+
+- **规则归宿改为四分法**（`vibe-coding-standards` SKILL.md §1）：通用铁律→AGENTS.md Non-negotiables（≤5，always-on）｜领域铁律→所属 skill 的 Constraints 节（skill 触发时生效，description 触发词是承重墙）｜流程工艺→skill 主体 + references/｜机器可验证→门禁脚本/hooks。裁决链改为「用户指令 > AGENTS.md > skill/subagent」，**门禁不进裁决链**（执行层，运行时不可被 prose 解除）。
+- **文档门禁改为容忍模型**（`standards.json` v2.1.0 新增 `doc_gate`）：判定线 = 基准 × 容忍指数 1.5，**全 warn 不阻断**——AGENTS.md 300 / SKILL.md 225 / Subagent 300 / references 450。线内沉默、太离谱的被检测出来交人裁决；`validate_skill.py` 的 body.length / reference.length 与 `validate_vibe_docs.sh` 的行数检查同步降为 warn。写作基准不变（AGENTS.md 参考 80、官方目标 200；SKILL.md 150；Subagent 200；references 300）。地图纪律收紧：完整递归目录树/依赖清单禁内联（`ls` 能拿到的不写），linter/hook 已强制的禁写。
+- **`rules-layer-governance` 并入 `vibe-coding-standards`**：治理六步（盘点→立法→模板化→下沉→复核→记账）、出处制、单一归宿、门禁下沉工艺（ratchet / EXCEPTIONS / 6 坑）、三向语义保真复核全部保留——references 迁移：`gate-authoring.md` / `legislation-protocol.md` / `verification.md` + `templates/`（gate-script.sh、check-dead-refs.sh）原样迁入；description 保留原触发词（规则治理/瘦身/门禁/死引用等）。
+- **存量 Rule 文件退役路径**：新增 `references/rule-retirement.md`（分流判定表 + 迁移六步 + .mdc frontmatter 特有内容处置）；`rule-writing-craft.md` 改造为 `rule-craft.md`（去 .mdc 绑定，工艺适用于铁律/Constraints/门禁口径编写）。
+- **门禁与消费方同步**：`standards.json` 删除 `rule` 档；`validate_vibe_docs.sh` 去掉 Rule .mdc 检查、地图关键词改为「技术栈/启动命令/入口/模块/架构」；`check-skill.mjs` / `gates/harness-check.mjs` / `skill-creator-v2/evals/run-evals.mjs` 的 check-dead-refs 路径改指新位置；`EXCEPTIONS.md` 登记节同步。
+- **README 同步**：`rules-layer-governance` 从五面清单移除，`web-harvest` 补录（修复 21/22 漂移）；技能总数 22→21。
+
+### 已装用户的处置
+
+- 删除旧技能目录：`rm -rf ~/.agents/skills/rules-layer-governance`
+- 重装合并后的技能：`npx holy-agents-kits@latest install vibe-coding-standards --force`
+- 项目里有 rules/*.mdc、.cursorrules 的，按新宪法 §7 判定表分流；工具原生规则层（.cursor/rules、.claude/rules）不归仓库管，保持一层指向 AGENTS.md 的转发指针即可。
+
 ## 0.17.0
 
 > **补 `baidu-netdisk-mcp` 的上传幂等口径。** 真实事故：归档 10 个仓到网盘，
