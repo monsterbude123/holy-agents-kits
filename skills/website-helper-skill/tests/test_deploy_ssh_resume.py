@@ -195,7 +195,7 @@ class _FakeFile:
         del self.buf[size:]
 
     def close(self):
-        if not self.mode.startswith("r"):
+        if "+" in self.mode or "w" in self.mode or "a" in self.mode:
             self.remote.files[self.path] = bytes(self.buf)
 
     def __enter__(self):
@@ -206,11 +206,13 @@ class _FakeFile:
 
 
 class _FakeRemote:
-    """SFTPClient 存根：文件放内存字典，可模拟 remove 失败（权限/占用）。"""
+    """SFTPClient 存根：文件放内存字典，可模拟 remove 失败（权限/占用），
+    并记录每次 open 的模式 —— 用来断言**走了哪条分支**。"""
 
     def __init__(self, files=None, remove_fails=False):
         self.files = dict(files or {})
         self.remove_fails = remove_fails
+        self.opened = []  # 每次 open 的模式序列
 
     def stat(self, path):
         if path not in self.files:
@@ -218,6 +220,7 @@ class _FakeRemote:
         return SimpleNamespace(st_size=len(self.files[path]))
 
     def open(self, path, mode="r"):
+        self.opened.append(mode)
         return _FakeFile(self, path, mode)
 
     def remove(self, path):
@@ -292,4 +295,65 @@ class TestUploadResumeEndState:
         local = local_file(content)
         remote = _FakeRemote({REMOTE_PATH: content})
         assert self._upload(remote, local) == content
+
+
+class TestUploadResumeTakesTheRightBranch:
+    """断言**走了哪条分支**。
+
+    只断言「远端最终字节 == 本地」是不够的：决策表整张失效、每次都退化成
+    restart+覆盖写时，那个断言照样成立（对的原因是错的）。
+    这里断言每次 open 的模式序列 —— 它能区分四条分支。
+    """
+
+    def _upload(self, remote, local_path):
+        ok = _mod.upload_resume(
+            _FakeCli(remote), {}, str(local_path), REMOTE_PATH,
+            max_attempts=1, label="compose ",
+        )
+        assert ok
+        return remote.opened
+
+    def test_true_prefix_resumes_by_append(self, local_file):
+        """真前缀 ⇒ 读('rb') + 追加('ab')，不能覆盖写。"""
+        content = b"A" * 1000 + b"TAIL"
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: content[:400]})
+        opened = self._upload(remote, local)
+        assert "rb" in opened, "必须先读远端前缀做校验"
+        assert opened[-1] == "ab", "真前缀应续传追加，不是覆盖写"
+        assert "wb" not in opened, "真前缀不该走覆盖写（那会丢掉已传部分）"
+
+    def test_identical_is_skipped_without_writing(self, local_file):
+        """远端已等于本地 ⇒ 只读校验，不写。"""
+        content = b"identical payload"
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: content})
+        opened = self._upload(remote, local)
+        assert opened == ["rb"], f"skip 分支不该写任何东西，实得 {opened}"
+
+    def test_remote_longer_truncates_without_overwrite(self, local_file):
+        """远端比本地长 ⇒ 读 + 截断('r+b')，不该覆盖写。"""
+        content = b"A" * 1000 + b"TAIL"
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: content + b"EXTRA"})
+        opened = self._upload(remote, local)
+        assert "r+b" in opened, "多出的尾巴应靠 truncate 处理"
+        assert "wb" not in opened, "截断分支不该退化成覆盖写"
+
+    def test_different_content_overwrites(self, local_file):
+        """同名但内容不同 ⇒ 读 + 覆盖写('wb')。"""
+        content = b"NEW-VERSION" * 50
+        local = local_file(content)
+        remote = _FakeRemote({REMOTE_PATH: b"OLD-VERSION" * 50})
+        opened = self._upload(remote, local)
+        assert opened == ["rb", "wb"], f"应是 校验+覆盖写，实得 {opened}"
+
+    def test_missing_remote_uploads_with_write(self, local_file):
+        """远端不存在 ⇒ 直接写，不该做前缀校验读取。"""
+        content = b"brand new"
+        local = local_file(content)
+        remote = _FakeRemote({})
+        opened = self._upload(remote, local)
+        assert "rb" not in opened, "远端不存在时不该去读"
+        assert opened[-1] in ("wb", "ab"), f"应走写入分支，实得 {opened}"
 

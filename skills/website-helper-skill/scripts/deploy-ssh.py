@@ -142,7 +142,10 @@ def upload_resume(cli, kw, local, remote, max_attempts=8, label=""):
                 off = sftp.stat(remote).st_size
             except (FileNotFoundError, IOError):
                 off = 0
-            plan, off = ("restart", 0)
+            # ⚠ off 必须保留 sftp.stat() 取到的真实远端大小 —— 下面 _resume_plan
+            # 要用它判断「远端是本地的真前缀」。早前一版在这里写
+            # `plan, off = ("restart", 0)`，把 off 覆盖成 0 ⇒ `if off > 0` 恒假 ⇒
+            # 决策表整张是死代码，每次上传都退化成 restart（不续传、还会误报告警）。
             if off > 0:
                 try:
                     with sftp.open(remote, "rb") as rfd:
@@ -151,9 +154,27 @@ def upload_resume(cli, kw, local, remote, max_attempts=8, label=""):
                 except Exception:
                     plan, off = ("restart", 0)
             else:
-                plan, off = _resume_plan(lambda want: b"", str(local), 0, size)
+                plan, off = ("restart", 0)
             mode = "ab"
-            if plan == "restart":
+            if plan == "skip":
+                if sftp:
+                    sftp.close()
+                if fr:
+                    fr.close()
+                return True
+            if plan == "truncate":
+                try:
+                    with sftp.open(remote, "r+b") as rfd:
+                        rfd.truncate(size)
+                except Exception:
+                    # 截断失败不能落到追加写：此时 off 已是本地长度，追加是空操作，
+                    # 远端会留着多出来的尾巴而函数仍返回成功 ⇒ 升级为覆盖写。
+                    print(
+                        f"⚠  {label} 远端截断失败，改为覆盖写",
+                        file=sys.stderr,
+                    )
+                    plan, off, mode = "restart", 0, "wb"
+            elif plan == "restart":
                 print(
                     f"⚠  {label} 远端已存在但内容与本地不一致（同名旧版本？）"
                     f"⇒ 放弃续传，丢弃远端旧文件后重传",
@@ -167,18 +188,6 @@ def upload_resume(cli, kw, local, remote, max_attempts=8, label=""):
                 # 兜底：remove 失败（权限/占用）时不能退回追加写 —— 那会重新拼出
                 # 「旧内容 + 新尾巴」。改用 "wb" 覆盖写，远端旧内容必被清掉。
                 mode = "wb"
-            elif plan == "truncate":
-                try:
-                    with sftp.open(remote, "r+b") as rfd:
-                        rfd.truncate(size)
-                except Exception:
-                    pass
-            elif plan == "skip":
-                if sftp:
-                    sftp.close()
-                if fr:
-                    fr.close()
-                return True
             if 0 < off < size:
                 print(f"ℹ  {label}续传 {off/1024/1024:.0f}/{size/1024/1024:.0f} MB ...", file=sys.stderr)
             fr = sftp.open(remote, mode)

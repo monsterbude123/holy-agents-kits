@@ -20,6 +20,26 @@
 * **`deploy-ssh.py` 重传时改覆盖写** — `restart` 分支里 `sftp.remove(remote)` 的异常原先被吞掉，
   随后仍以 `"ab"` 追加写 ⇒ 远端文件删不掉时（权限/占用）会**重新拼出「旧内容 + 新尾巴」**，
   正是本次要修的那个 bug。现在删除失败也走 `"wb"` 覆盖写，远端旧内容必被清掉。
+* **`deploy-ssh.py` 决策表曾经整张是死代码**（自审 + 独立复核各查出一遍）—
+  上一行 `plan, off = ("restart", 0)` 把 `sftp.stat()` 取到的 `off` **覆盖成 0**，
+  于是 `if off > 0:` 恒假 ⇒ 远端前缀永远读不到 ⇒ `_resume_plan` 永远收到
+  `remote_size=0` ⇒ 只剩 `restart` 一条路，续传 / 截断 / 跳过全部失效，
+  且「远端内容不一致」的告警在**每次**上传时都误报（含远端根本不存在时）。
+  该缺陷是从来源副本原样继承的（副本自己有同样的 bug 与同样的测试盲区）。
+  已改为保留 `off`，只在该分支内部才置 0。
+* **`deploy-ssh.py` 截断失败不再静默留尾巴** — `truncate` 分支的 `rfd.truncate(size)`
+  失败原先被 `except: pass` 吞掉，随后落到 `"ab"` 追加写；而此时 `off` 已是本地长度，
+  追加是空操作 ⇒ 远端保留多出来的尾巴，函数却返回成功。
+  现在截断失败会升级为 `"wb"` 覆盖写并打印告警。
+
+### 已知残留（有意不改）
+
+* **`docker load` 的管道会掩盖 `gzip` 侧的失败** — `gzip -dc x | docker load` 的 `$?`
+  取的是管道最后一段（`docker load`）的状态。现实中这条路被两道闸门挡住：
+  `scp` 的退出码已校验（失败会重传 5 次），且 gzip 失败时 `docker load` 读到截断的 tar
+  也会非零退出。剩下的理论缺口（gzip 失败而 docker load 仍成功）需要「截断但恰好合法」的
+  tar，代价是引入新的失败模式（先解包到文件 ⇒ 远端多占一份镜像大小的磁盘），
+  故保留现状，在此登记。
 
 ### 修复（死引用）
 
@@ -42,7 +62,10 @@
 
 * **新增 `tests/test_deploy_ssh_resume.py`** — 断点续传决策表 5 种字节关系（含事故形态）全覆盖；
   另有 SFTP 级行为用例（存根模拟 remove 失败）：上传完成后**远端字节必须等于本地**，
-  覆盖 restart / resume / truncate / skip 四条路径。跑法：`python -m pytest tests/ -q`（56 passed）。
+  覆盖 restart / resume / truncate / skip 四条路径；
+  再加一组**断言走了哪条分支**的用例（记录每次 open 的模式）——
+  只断言「最终字节 == 本地」在决策表整张失效时照样会绿（对的原因是错的），
+  这组用例专门堵这个盲区。跑法：`python -m pytest tests/ -q`（61 passed）。
 * **`check-skill.mjs` 接入 pytest** — 此前单元测试门禁只跑 `scripts/test/*.test.mjs`（node），
   python 技能的用例在 `tests/` 下**根本没人跑**。现在 `check-skill.mjs <skill>` 会跑 `tests/test_*.py`。
 
