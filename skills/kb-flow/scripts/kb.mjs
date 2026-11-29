@@ -5,10 +5,11 @@
 // 配置: KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR（三级 .env 链，见 references/pipeline-map.md）
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { scanCorpus, readManifest, buildStatus, buildList, verifyCorpus, assembleDoctor } from './kb_ops.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = dirname(SCRIPTS_DIR);
@@ -78,12 +79,13 @@ const COMMANDS = {
     },
   },
   index: {
-    usage: 'index',
+    usage: 'index [--rebuild]',
     summary: '双索引重建：向量（kb-rag ingest）+ 导航（docmap build-index）；语料更新后必跑',
-    build: () => {
+    build: (rest) => {
       const kb = kbRootOrDie();
+      const rebuild = rest.includes('--rebuild');
       return [
-        [PY(), [join(SIB('kb-rag'), 'ingest.py'), kb]],
+        [PY(), [join(SIB('kb-rag'), 'ingest.py'), kb, ...(rebuild ? ['--rebuild'] : [])]],
         [PY(), [join(SIB('doc-map-manager'), 'build-index.py'), '--docs-dir', kb]],
       ];
     },
@@ -110,8 +112,185 @@ const COMMANDS = {
     usage: 'config [--json]',
     summary: '查看全链配置：各阶段键/当前值/来源层级/落盘位置 + 磁盘与网盘存储目标',
     native: true,
+    run: printConfig,
+  },
+  status: {
+    usage: 'status [--json]',
+    summary: '语料/索引/新鲜度/docmap/git 一眼全景（运营前提）',
+    native: true,
+    run: renderStatus,
+  },
+  list: {
+    usage: 'list [--source <来源>] [--type article|transcript|study-note] [--limit N] [--json]',
+    summary: '浏览语料清单（带索引状态标注）',
+    native: true,
+    run: renderList,
+  },
+  show: {
+    usage: 'show <路径>',
+    summary: '取条目全文（目录自动解析到 article/note/transcript）',
+    native: true,
+    run: runShow,
+  },
+  related: {
+    usage: 'related <路径> [--impact]',
+    summary: '知识关联：入站/出站链接（--impact 为影响面分析）',
+    build: (rest) => {
+      kbRootOrDie();
+      if (!rest[0]) { console.error('✗ 缺路径'); process.exit(1); }
+      const mode = rest.includes('--impact') ? '--impact' : '--context-mode';
+      const target = rest.filter((a) => !a.startsWith('--'))[0];
+      return [[PY(), [join(SIB('doc-map-manager'), 'query-index.py'), '--docs-dir', kbRootOrDie(), mode, target]]];
+    },
+  },
+  verify: {
+    usage: 'verify [--json]',
+    summary: '语料↔采集条目完整性对账（archive_sha + zip 在档；对账基准=WEB_HARVEST_DIR）',
+    native: true,
+    run: runVerify,
+  },
+  doctor: {
+    usage: 'doctor',
+    summary: '环境与索引一致性体检（依赖/新鲜度/孤儿/git 覆盖），给修复提示',
+    native: true,
+    run: runDoctor,
+  },
+  remove: {
+    usage: 'remove <来源>/<条目> --yes',
+    summary: 'KB 侧受控下架（删语料并自动重建索引；采集条目 SSOT 不动；必须显式 --yes）',
+    native: true,
+    run: runRemove,
   },
 };
+
+// —— 原生命令实现（状态/清单/体检/对账：读 KB 树与 manifest，渲染表格或 JSON） ——
+
+function corpusSnapshot() {
+  const kb = kbRootOrDie();
+  return { kb, entries: scanCorpus(kb), manifest: readManifest(kb) };
+}
+function jsonOut(data) { process.stdout.write(JSON.stringify({ ok: true, data }) + '\n'); return 0; }
+
+function renderStatus(rest) {
+  const { kb, entries, manifest } = corpusSnapshot();
+  const s = buildStatus(entries, manifest, process.env.KB_EMBEDDING_MODEL || 'BAAI/bge-small-zh-v1.5', kb);
+  if (rest.includes('--json')) return jsonOut(s);
+  console.log('=== KB 状态 ===');
+  console.log(`  KB 根: ${kb}`);
+  console.log(`  语料: ${s.mdFiles} md | 索引: ${s.indexedFiles} 文件 / ${s.chunks} chunks | 模型: ${s.model}`);
+  console.log(`  按类型: ${JSON.stringify(s.byDocType)} | 按来源: ${JSON.stringify(s.bySource)}`);
+  console.log(`  最近索引: ${s.lastIndexedAt || '从未'}`);
+  console.log(`  新鲜度: ${s.staleCount === 0 ? '✓ 一致' : `⚠ ${s.staleCount} 个未索引（先跑 index）`}`);
+  console.log(`  docmap: ${s.docmapBuilt ? '✓ 已建' : '✗ 未建'}`);
+  if (s.staleSample.length) console.log(`  未索引样例: ${s.staleSample.join(' | ')}`);
+  return 0;
+}
+
+function renderList(rest) {
+  const flag = (name, dft) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : dft; };
+  const { entries, manifest } = corpusSnapshot();
+  const { total, rows } = buildList(entries, manifest, {
+    source: flag('--source', ''), type: flag('--type', ''), limit: Number(flag('--limit', 50)),
+  });
+  if (rest.includes('--json')) return jsonOut({ total, rows });
+  console.log(`=== KB 语料清单（${total} 条${total > rows.length ? `，显示前 ${rows.length}` : ''}） ===`);
+  for (const r of rows) {
+    console.log(`  ${r.indexed ? '✓' : '⚠'} [${r.docType}] ${r.title}  (${r.relpath.split('/')[0]}, ${r.sizeKB}KB, ${r.mtime})`);
+  }
+  console.log('过滤: --source <来源> --type article|transcript|study-note --limit N');
+  return 0;
+}
+
+function runShow(rest) {
+  const kb = kbRootOrDie();
+  const target = rest.find((a) => !a.startsWith('--'));
+  if (!target) { console.error('✗ 缺路径（条目目录或 .md 文件）'); return 1; }
+  const abs = join(kb, ...target.split('/'));
+  const cands = [abs, join(abs, 'article.md'), join(abs, 'note.md'), join(abs, 'transcript.md')];
+  const file = cands.find((c) => existsSync(c) && statSync(c).isFile());
+  if (!file) { console.error(`✗ 找不到条目: ${target}`); return 1; }
+  const buf = readFileSync(file);
+  const cap = 1_000_000;
+  if (!rest.includes('--json')) {
+    process.stdout.write(buf.subarray(0, cap).toString('utf8'));
+    if (buf.length > cap) console.error(`\n[截断：全文 ${buf.length} 字节，上限 ${cap}]`);
+    return 0;
+  }
+  process.stdout.write(JSON.stringify({ ok: true, data: { path: target, bytes: buf.length, truncated: buf.length > cap, content: buf.toString('utf8', 0, cap) } }) + '\n');
+  return 0;
+}
+
+function runVerify(rest) {
+  const kb = kbRootOrDie();
+  const col = process.env.WEB_HARVEST_DIR || '';
+  const { entries } = corpusSnapshot();
+  const report = verifyCorpus(entries, kb, col || null);
+  const bad = report.filter((r) => !r.ok);
+  const notice = col ? null : '未配置 WEB_HARVEST_DIR——本次只查 KB 内部自洽，未做语料↔采集 sha 对账';
+  if (rest.includes('--json')) {
+    process.stdout.write(JSON.stringify({ ok: bad.length === 0, data: { collection_root: col || null, notice, entries: report } }) + '\n');
+    return bad.length ? 1 : 0;
+  }
+  console.log(`=== 语料完整性对账（基准采集根: ${col || '未配置 WEB_HARVEST_DIR'}） ===`);
+  if (notice) console.log(`  ⚠ ${notice}`);
+  for (const r of report) {
+    console.log(`  ${r.ok ? '✓' : '✗'} ${r.entry}`);
+    for (const [name, ok, detail] of r.checks) if (!ok || detail) console.log(`      ${ok ? '·' : '✗'} ${name}${detail ? `: ${detail}` : ''}`);
+  }
+  console.log(`共 ${report.length} 条目，异常 ${bad.length}`);
+  return bad.length ? 1 : 0;
+}
+
+function runDoctor(rest) {
+  const kb = kbRootOrDie();
+  const envChecks = [];
+  envChecks.push({ name: 'uv（蒸馏运行时）', ok: existsSyncUnknown('uv'), detail: existsSyncUnknown('uv') ? '' : 'pip install uv' });
+  const dep = spawnSync(PY(), ['-c', 'import chromadb, sentence_transformers'], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  envChecks.push({ name: '检索依赖（chromadb/sentence-transformers）', ok: dep.status === 0, detail: dep.status === 0 ? '' : (dep.stderr || '').trim().split('\n').slice(-1)[0] + ' ← 装到 KB_PYTHON 指向的环境' });
+  const mcOk = existsSyncUnknown(process.env.MINIO_MC_PATH || 'mc');
+  envChecks.push({ name: 'mc（MinIO 归档，可选）', ok: mcOk, detail: mcOk ? '' : '未安装——磁盘/网盘归档需 mc' });
+  const gitRoot = spawnSync('git', ['-C', kb, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', windowsHide: true });
+  let gitInfo = null;
+  if (gitRoot.status === 0) {
+    const dirty = spawnSync('git', ['-C', kb, 'status', '--porcelain'], { encoding: 'utf8', windowsHide: true });
+    gitInfo = `git 在档，未提交 ${((dirty.stdout || '').trim().split('\n').filter(Boolean).length)} 项`;
+    const gi = readFileSync(join(kb, '.gitignore'), 'utf8');
+    if (!/\.docmap/.test(gi) || !/\.kb/.test(gi)) envChecks.push({ name: '派生物 gitignore', ok: false, detail: '.gitignore 未覆盖 .kb/.docmap——快照会带上派生索引' });
+  } else {
+    envChecks.push({ name: '语料 git', ok: false, detail: 'KB 根未 git init——建议版本化' });
+  }
+  const { entries, manifest } = { entries: scanCorpus(kb), manifest: readManifest(kb) };
+  const s = buildStatus(entries, manifest, process.env.KB_EMBEDDING_MODEL || 'BAAI/bge-small-zh-v1.5', kb);
+  const checks = assembleDoctor(envChecks, s, gitInfo);
+  const bad = checks.filter((c) => !c.ok);
+  if (rest.includes('--json')) {
+    process.stdout.write(JSON.stringify({ ok: bad.length === 0, data: { kb_root: kb, checks } }) + '\n');
+    return bad.length ? 1 : 0;
+  }
+  console.log(`=== kb-flow doctor（${checks.length - bad.length}/${checks.length} 通过） ===`);
+  for (const c of checks) {
+    console.log(`  ${c.ok ? '✓' : '✗'} ${c.name}${c.detail ? ` — ${c.detail}` : ''}`);
+  }
+  return bad.length ? 1 : 0;
+}
+
+function runRemove(rest) {
+  if (!rest.includes('--yes')) {
+    console.error('✗ 删除是破坏性操作：确认无误请加 --yes（采集条目 SSOT 不受影响；索引随后自动 reconcile）');
+    return 1;
+  }
+  const kb = kbRootOrDie();
+  const target = rest.find((a) => !a.startsWith('--'));
+  if (!target || target.split('/').length < 2) { console.error('✗ 缺 <来源>/<条目>（两级路径）'); return 1; }
+  const dir = join(kb, ...target.split('/'));
+  if (!existsSync(dir)) { console.error(`✗ 条目不存在: ${target}`); return 1; }
+  rmSync(dir, { recursive: true, force: true });
+  console.log(`已下架 KB 条目: ${target}（采集条目未动；开始自动 reconcile 索引…）`);
+  const kbRoot = kb;
+  const r = spawnSync(PY(), [join(SIB('kb-rag'), 'ingest.py'), kbRoot], { stdio: 'inherit', shell: false, windowsHide: true });
+  if (r.status !== 0) { console.error('⚠ 索引 reconcile 失败——重跑 index 清理残留 chunk'); return 1; }
+  return 0;
+}
 
 /** config 命令：全链配置总览（默认人类可读表格，--json 单行 JSON） */
 function printConfig(rest) {
@@ -176,7 +355,7 @@ function main(argv) {
   if (!cmd || cmd === '--help' || cmd === '-h') { printHelp(); return 0; }
   const entry = COMMANDS[cmd];
   if (!entry) { console.error(`✗ 未知命令: ${cmd}（可用: ${Object.keys(COMMANDS).join(' / ')}）`); return 1; }
-  if (entry.native) return printConfig(rest); // config 等原生命令：不 spawn，直接渲染
+  if (entry.native) return entry.run(rest); // 原生命令：kb.mjs 自渲染，不走子进程
 
   let steps;
   try {

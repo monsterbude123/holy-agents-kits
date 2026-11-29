@@ -82,6 +82,22 @@ def rag_scripts() -> Path:
     return p
 
 
+def flow_cli() -> Path:
+    """kb-flow 门面（运营命令 status/list/show 在那里；同仓同级自动探测）。"""
+    v = os.environ.get("KB_FLOW_SCRIPTS", "")
+    p = Path(v) if v else SKILL_DIR.parent / "kb-flow" / "scripts"
+    if not (p / "kb.mjs").exists():
+        raise RuntimeError(f"kb-flow 门面未找到: {p}（用 KB_FLOW_SCRIPTS 指到 kb-flow 的 scripts 目录）")
+    return p
+
+
+def run_flow(args: list[str]) -> str:
+    """转发 kb-flow 门面（node 子进程；config/status/list 等运营命令住那里）。"""
+    r = subprocess.run(["node", str(flow_cli() / "kb.mjs"), *args],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    return r.stdout or r.stderr
+
+
 def run_rag(script: str, args: list[str]) -> dict:
     """在系统 Python 上跑 kb-rag 脚本（chromadb/torch 在宿主环境，不在本进程）。"""
     r = subprocess.run(
@@ -175,6 +191,29 @@ def kb_stats() -> str:
     return json.dumps({"ok": True, "data": {"kb_root": str(root), "model": model, "md_files": md_files,
                                             "indexed_files": len(manifest), "chunks": chunks,
                                             "by_doc_type": by_type, "server": f"kb-mcp/{VERSION}"}}, ensure_ascii=False)
+
+
+@mcp.tool()
+def kb_list(source: str = "", doc_type: str = "", limit: int = 50) -> str:
+    """浏览语料清单：可按来源/doc_type 过滤，带索引状态标注（✓ 已索引 / ⚠ 未索引）。"""
+    args = ["list", "--limit", str(max(1, min(limit, 200))), "--json"]
+    if source:
+        args += ["--source", source]
+    if doc_type:
+        args += ["--type", doc_type]
+    return run_flow(args)
+
+
+@mcp.tool()
+def kb_status() -> str:
+    """知识库运营状态全景：语料量/索引量/模型/新鲜度（语料更新未索引会标 ⚠）/docmap。"""
+    return run_flow(["status", "--json"])
+
+
+@mcp.tool()
+def kb_show(path: str) -> str:
+    """取知识条目全文（相对 KB 根的 <来源>/<条目>/ 或 .md 路径）。"""
+    return run_flow(["show", "--json", path])
 
 
 if __name__ == "__main__":

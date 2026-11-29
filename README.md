@@ -164,7 +164,7 @@ mindmap
 | `media-study` | 把一个媒体（视频/播客/音频/图片图集）加工成可直接用的学习材料：转写+全量摸底 → 按章节/主题深挖关键段并抽关键帧 → 图文笔记 note.md（含 kb-entry 契约 frontmatter）+ 学习包 study/（导航、原理深挖、术语速查必产，概念迁移表、题库、验收标准、前置清单按需组合）；机械层复用宿主已有工具，不剪辑不渲染 | 「视频学习」「看视频学」「整理视频笔记」「视频转学习包」「这个视频讲了什么」「播客笔记」「图片讲解」「媒体转学习包」 |
 | `kb-distill` | 采集条目蒸馏成 KB 语料：trafilatura 抽正文出 article.md（契约 frontmatter + archive_sha 溯源幂等），assets 随行，图片流文章自动补图集；只做格式归一，与学习解耦 | 「入库知识库」「蒸馏文章」「采集转markdown」「文章入库」 |
 | `kb-rag` | KB 语料段落级向量召回：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，--with-docmap 入口层合并关键词腿（不自建 BM25） | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
-| `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats 三工具薄壳，驻留会话热查询，路径逃逸防护；逻辑全在 kb-rag | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
+| `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show 六工具薄壳，驻留会话热查询，路径逃逸防护；检索逻辑在 kb-rag、运营逻辑在 kb-flow | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
 | `kb-flow` | 知识库流水线编排：kb.mjs 一条命令串 采集→蒸馏→双索引→混合检索，流程纪律与全局配置契约的可见面；纯转发零业务逻辑 | 「知识库流水线」「入库知识库」「知识库检索」「重建索引」「跑一遍知识库」 |
 | `web-harvest` | 网页采集存档：原站内容原样爬回本机（原始 HTML + 图片资产 + metadata sidecar + zip 包），微信公众号一等公民；只管采集，与学习解耦 | 「爬微信文章」「采集这个网页」「存档这个链接」「离线保存文章」 |
 
@@ -406,7 +406,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 ### kb-flow —— 知识库流水线编排
 
-**可观察行为**：`node scripts/kb.mjs <命令>` 统一入口：harvest（采集）/ distill（蒸馏，缺省扫 WEB_HARVEST_DIR）/ index（kb-rag 向量 + docmap 导航两连）/ search（向量+关键词两腿合并，带 provenance）/ nav（文档级导航）/ config（全链配置总览：键/值/来源层级/落盘位置 + 磁盘与网盘存储目标，`--json` 机器可读）；失败即中止流水线并透传退出码。纯转发零业务逻辑，配置走用户级环境变量（KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR）。
+**可观察行为**：`node scripts/kb.mjs <命令>` 统一入口十二命令：harvest（采集）/ distill（蒸馏）/ index --rebuild（双索引）/ search（两腿合并带 provenance）/ nav（导航）/ **status**（运营全景：语料/索引/新鲜度，更新未索引标 ⚠）/ **list**（语料清单按来源类型过滤）/ **show**（取全文）/ **related --impact**（引用关联与影响面）/ **verify**（语料↔采集 sha 对账 + zip 在档）/ **doctor**（依赖/索引一致性体检给修复提示）/ **remove --yes**（受控下架自动 reconcile）+ config（全链配置总览含来源层级与存储目标，`--json` 机器可读）；失败即中止流水线并透传退出码。纯转发零业务逻辑，配置走用户级环境变量（KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR）。
 
 **用法**：说「知识库流水线」「跑一遍知识库」「重建索引」，agent 按流程纪律走：harvest → distill → index → search；语料有任何更新必先 index（幂等，重复跑无副作用）。
 

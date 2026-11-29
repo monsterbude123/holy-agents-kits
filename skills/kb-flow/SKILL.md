@@ -17,12 +17,19 @@ license: MIT
 |---|---|---|
 | `<CLI> harvest "<url>"` | 采集网页/微信文章（web-harvest） | 给了新链接 |
 | `<CLI> distill [采集根]` | 采集条目 → KB 语料（kb-distill，缺省扫 `WEB_HARVEST_DIR`） | 采集后 / 语料未入库 |
-| `<CLI> index` | 双索引重建：kb-rag 向量 + docmap 导航 | **语料有任何更新后必跑** |
+| `<CLI> index [--rebuild]` | 双索引重建：kb-rag 向量 + docmap 导航 | **语料有任何更新后必跑** |
 | `<CLI> search "<问题>" [附加参数...]` | 混合检索：向量 + docmap 关键词腿合并（kb-rag `--with-docmap`），结果带 provenance | 要答案时 |
 | `<CLI> nav "<标题词>"` | 文档级导航（docmap grab，带新鲜度） | 找某篇/某节 |
+| `<CLI> status`（`--json`） | 运营全景：语料/索引/模型/新鲜度/docmap（更新未索引会标 ⚠） | 每次开工先看一眼 |
+| `<CLI> list [--source] [--type] [--limit]`（`--json`） | 浏览语料清单，带索引状态标注 | 「库里有什么」 |
+| `<CLI> show <路径>` | 取条目全文（目录自动解析到 article/note/transcript） | 读某篇知识 |
+| `<CLI> related <路径> [--impact]` | 知识关联：入站/出站链接（`--impact` 影响面） | 看引用关系/删改前评估 |
+| `<CLI> verify`（`--json`） | 语料↔采集条目完整性对账（archive_sha + zip 在档；基准=`WEB_HARVEST_DIR`） | 怀疑语料损坏/搬移后 |
+| `<CLI> doctor` | 环境与索引一致性体检（依赖/新鲜度/孤儿/git 覆盖），给修复提示 | 装完/出怪事先体检 |
+| `<CLI> remove <来源>/<条目> --yes` | KB 侧受控下架 + 自动 reconcile 索引（采集条目 SSOT 不动） | 删一篇知识 |
 | `<CLI> config`（`--json`） | 全链配置总览：各阶段键/当前值/**来源层级**/落盘位置 + 磁盘与网盘存储目标（gss） | 排查配置、看数据放哪、接归档前 |
 
-stdout/stderr 直通各阶段脚本（单行 JSON 或原文；config 除外：人类表格/单行 JSON）；失败即中止流水线并透传退出码。`--help` 看全表。
+stdout/stderr 直通各阶段脚本（单行 JSON 或原文；原生命令输出人类表格/单行 JSON）；失败即中止流水线并透传退出码。`--help` 看全表。
 
 ## 流程纪律（agent 按此走，不自由发挥）
 
