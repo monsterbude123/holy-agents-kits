@@ -1,5 +1,42 @@
 # Changelog — website-helper-skill
 
+## v0.4.0 (2026-11-29)
+
+> 多套机器 / 多套域名：拆成 **SSH 池** 与 **DNS 池** 两个独立池（可自由组合），
+> 部署前由 agent 问用户选哪套，CLI 不猜也不交互提问。
+
+### 新增
+
+* **两个独立池** —— `~/.publish/config.yaml` 增加 `ssh_profiles:` 与 `dns_profiles:`。
+  一套 SSH = 一台机器，一套 DNS = 一个主域；两池**不绑定**，部署时自由组合。
+  顶层 `ssh:` / `dns:` 保留为 `default` 套（仍走 `.agents/.env` 回退链，向后兼容）。
+* **选套参数** —— `deploy` / `rollback` / `cert status` / `cert renew` / `config init|show`
+  支持 `--ssh-profile` 与 `--dns-profile`。
+* **`publish profiles`** —— 列出两池的套名与摘要（机器 `user@host:port`、主域、凭据是否已设），
+  **密钥值永不回显**。
+* **选套规则** —— 指定了名字就用它；池里只有一套就自动用并打印用了哪套；
+  **多于一套而没指定时，CLI 打印可选清单并以退出码 1 结束**（不猜、不交互提问 ——
+  agent 跑命令没有 TTY，交互会卡住）；名字不存在则报错并列出可选。
+* **池条目自包含** —— 具名条目不从默认套或 `.agents/.env` 继承字段（多套并存时悄悄继承
+  会指向错的机器/域名）；缺必需字段的条目不进池。
+* **主域归属前置校验** —— `deploy` 时若子域不属于所选 DNS 套的主域，在动 SSH 之前就拦下，
+  避免「DNS 建在 A 域、nginx 配在 B 域」。
+* **用法报错收成一行** —— `deploy` 的入参校验异常原先冒泡成裸 traceback，现在是一行提示。
+
+### 清理
+
+* **删掉 `publish/commands/`（255 行死代码）** —— `config` / `cert` / `list` 的真实现一直在
+  `cli.py` 里，`commands/` 那份从未被 import（v0.3.0 的拆分没做完，留下了平行副本）。
+  留着它是给下一个人埋坑：改 `commands/config.py` 不生效。`references/usage.md` §4
+  的模块表同步更新。
+
+### 测试
+
+* **新增 `tests/test_profiles.py`**（19 例）—— 池条目往返、两池互相独立、选套四种分支、
+  自包含性、掩码不回显密钥。
+
+---
+
 ## v0.3.3 (2026-11-29)
 
 > SSOT 收敛：把散落在项目副本里、**从未进过仓库**的两处真实事故修复并入母本；补死引用；把 pytest 接进门禁。

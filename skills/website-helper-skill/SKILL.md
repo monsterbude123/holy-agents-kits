@@ -1,6 +1,6 @@
 ---
 name: website-helper-skill
-description: "把本地网页或已有后端发布到子域名（HTTPS 自动证书）——自带 publish CLI，DNS / Nginx / SSL 一条命令走完，也能给反代后端挂域名。用户说发布、上线、部署子域名、加子域名、更新网站、回滚上一版、申请/续签证书、设计并部署页面、给 docker 服务挂域名、反向代理时用。凭据源：仓库根 .agents/.env 与 ~/.publish/config.yaml，绝不回显。"
+description: "把本地网页或已有后端发布到子域名（HTTPS 自动证书）——自带 publish CLI，DNS / Nginx / SSL 一条命令走完，也能给反代后端挂域名；支持多套 SSH 机器与多套主域（两个独立池，部署前问用户用哪套）。用户说发布、上线、部署子域名、加子域名、更新网站、回滚上一版、申请/续签证书、设计并部署页面、给 docker 服务挂域名、反向代理时用。凭据源：仓库根 .agents/.env 与 ~/.publish/config.yaml，绝不回显。"
 ---
 
 # website-helper-skill — 子域名发布
@@ -31,6 +31,16 @@ publish rollback blog.example.com                                    # 退回上
 2. 填配置：`cp $SKILL_DIR/.env.example <仓库根>/.agents/.env`，让用户自己填真值
 3. 确认：`publish config init && publish config show`（密钥已掩码，字段齐就行）
 
+**多套机器 / 多套域名**：再加两个池（每套一条命令，密钥由用户自己填/自己敲）：
+
+```bash
+publish config ssh --ssh-profile cn-prod --host 1.2.3.4 --user root --key ~/.ssh/id_rsa
+publish config dns --dns-profile site-com --provider aliyun     # 交互式填凭据
+publish profiles                                                 # 确认两池内容
+```
+
+也可以 `publish config init --ssh-profile X --dns-profile Y` 从 `.agents/.env` 灌一套进池。
+
 `$SKILL_DIR` = 本技能安装目录的绝对路径（如 `~/.agents/skills/website-helper-skill`），执行前替换成真实值。
 
 ---
@@ -47,12 +57,41 @@ publish rollback blog.example.com                                    # 退回上
 ## 命令速查
 
 ```bash
+publish profiles                                          # 看有哪些套（SSH 池 + DNS 池）
 publish config init | show
 publish deploy NAME -d DOMAIN (-w DIR | --upstream URL) [--ip IP] [--no-ssl] [--force]
-publish rollback DOMAIN
+                     [--ssh-profile NAME] [--dns-profile NAME]
+publish rollback DOMAIN [--ssh-profile NAME]
 publish list
-publish cert status | publish cert renew <DOMAIN>
+publish cert status | publish cert renew <DOMAIN> [--ssh-profile NAME]
 ```
+
+---
+
+## 多套机器 / 多套域名：先问用户，再带参数执行
+
+用户往往有**好几台机器**和**好几个主域**。它们分成两个**独立池**（可自由组合，不绑定）：
+
+- **SSH 池** —— 一条一套连接（机器 + 用户 + 端口 + 认证方式）
+- **DNS 池** —— 一套一个主域（含该域的 DNS 凭据）
+
+`deploy` / `rollback` / `cert` 都可以带 `--ssh-profile <名>` 与 `--dns-profile <名>`。
+
+**执行顺序（不要跳）**：
+
+1. 先跑 `publish profiles` —— 列出两个池的套名与摘要（密钥值永不回显）。
+2. **池里多于一套时，必须先问用户用哪一套** —— 把 `publish profiles` 里的
+   「机器 user@host:port」和「主域」报给用户认，让用户挑。**不要替用户猜**，
+   部署到错的机器/域名比不部署严重得多。
+3. 用户选定后，带 `--ssh-profile <名> --dns-profile <名>` 执行。
+4. 池里只有一套时，CLI 会自动用它并打印「ℹ 使用 DNS 套「x」· SSH 套「y」」——
+   这行输出要念给用户听，让对方知道发到哪了。
+
+没指定而池里有多套时，CLI **不会替你选也不会交互提问**（agent 跑命令没有 TTY，
+交互会卡住）—— 它会打印可选清单并以退出码 1 结束。看到这个输出就是「该去问用户了」。
+
+`default` 是保留套名，指 `.agents/.env` / `~/.publish/config.yaml` 顶层那套默认配置；
+池里的具名条目**自包含**，不会从默认套悄悄继承字段（多套并存时继承会指向错的机器）。
 
 ---
 
@@ -73,6 +112,7 @@ publish cert status | publish cert renew <DOMAIN>
 [ ] pip install -e $SKILL_DIR 成功，publish --help 有输出
 [ ] <仓库根>/.agents/.env 存在、已填、在 .gitignore 里
 [ ] publish config show 字段齐且密钥掩码
+[ ] publish profiles 看过了；用了哪套机器 / 哪个主域，用户确认过（多套时必须问）
 [ ] 用户给了：子域名 + （本地目录 或 后端 URL）
 [ ] 首次部署给了 --ip；DNS_PROVIDER 不是 dnspod（未实现）
 [ ] 目标机 nginx include 目录已确认（面板环境尤其）

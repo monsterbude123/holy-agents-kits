@@ -14,7 +14,7 @@ from publish.dns.base import (
     CloudflareProvider,
     DnspodProvider,
 )
-from publish.models import DnsConfig, DnsProvider
+from publish.models import DnsConfig, DnsProvider, SshConfig
 
 
 def get_dns_provider(config: DnsConfig) -> AbstractDnsProvider:
@@ -40,3 +40,22 @@ def get_dns_provider(config: DnsConfig) -> AbstractDnsProvider:
             domain=config.domain or "",
         )
     raise ValueError(f"未知 DNS 提供商: {config.provider}")
+
+
+def describe_ssh(config: SshConfig) -> str:
+    """SSH 套的一行摘要（不含任何密钥值）。"""
+    auth = "密钥" if config.key_path else ("密码" if config.password else "无认证")
+    return f"{config.user}@{config.host}:{config.port}  [{auth}]"
+
+
+def describe_dns(config: DnsConfig) -> str:
+    """DNS 套的一行摘要（不含任何密钥值）。"""
+    parts = [config.provider.value]
+    parts.append(config.domain or "-")
+    if config.provider == DnsProvider.CLOUDFLARE:
+        parts.append("token" if config.api_token else "缺 token")
+    elif config.provider == DnsProvider.ALIYUN:
+        parts.append("AK" if config.access_key_id else "缺 AK")
+    else:
+        parts.append("Secret" if config.secret_id else "缺 Secret")
+    return "  ".join(parts)

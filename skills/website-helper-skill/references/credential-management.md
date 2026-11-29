@@ -22,7 +22,20 @@
 
 ---
 
-## 5.3 `publish config show` 的输出
+## 5.3 池里的凭据（多套机器 / 多套域名）
+
+`~/.publish/config.yaml` 的 `ssh_profiles` / `dns_profiles` 段里也是**明文凭据**，
+与 `.agents/.env` 同等对待：
+
+1. `publish profiles` 与 `publish config show` 一律掩码（只显示"是否已设置 + 长度"）。
+2. **不要 `cat ~/.publish/config.yaml`** —— 它现在装着多套机器的密码/密钥。
+3. 建套时让**用户自己敲**（`publish config ssh/dns --*-profile` 的交互提示会隐藏输入），
+   不要让用户把 secret 贴进对话。
+4. 用户贴了真实 secret 到对话里 → 视为泄露，走 §5.5 的处置流程。
+
+---
+
+## 5.4 `publish config show` 的输出
 
 **当前实现风险**：`config show` 可能在 show 里打印明文密码。
 
@@ -39,7 +52,7 @@ def masked_config(cfg):
 
 ---
 
-## 5.4 紧急情况：用户已暴露 secret
+## 5.5 紧急情况：用户已暴露 secret
 
 如果用户不小心把 secret 贴到了对话：
 
@@ -55,7 +68,7 @@ def masked_config(cfg):
 
 ---
 
-## 5.5 `.env` 与 `.env.example` 边界
+## 5.6 `.env` 与 `.env.example` 边界
 
 | 文件 | 内容 | 可提交 |
 |------|------|--------|
