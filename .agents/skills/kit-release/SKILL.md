@@ -11,7 +11,7 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 |---|---|---|
 | npm registry | `npm publish` | npx / npm 装不到新版 |
 | GitHub 仓库 | `git push` | README、反馈入口指向的仓库永远是旧代码 |
-| 本机全局 skills | `install --force` | 本机 agent 用不上新版 |
+| 本机全局 skills | `npx holy-agents-kits@latest install <skills> --force` + sha256 核对 | 本机 agent 用不上新版 |
 
 **npm publish 不会触发 push，push 也不会刷新 npx 缓存。** 每条通道单独验证，缺一不可。
 
@@ -25,7 +25,7 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 | 4 | `npm publish`（prepublishOnly 自动再跑一遍门禁） | `+ holy-agents-kits@x.y.z` |
 | 5 | 等 registry 传播后再验证：`npm view holy-agents-kits version` | 显示新版本才许宣布「已发布」 |
 | 6 | `git push` 后 `git log origin/main..HEAD` | **必须为空**（不为空 = 还有 commit 没上去） |
-| 7 | 全局覆盖：`node bin/cli.js install <skills> --force`，再 `diff -r skills/<s> ~/.agents/skills/<s>` | diff 无输出 = 逐字节一致 |
+| 7 | 全局覆盖：`npx holy-agents-kits@latest install <skills> --force`（授权长期有效，标记 `.agents/.env`）；核对 = `npm pack holy-agents-kits@<装时解析到的版本>` 解开 tarball，对安装目录逐文件 `sha256sum` 比对（排除 config.json / .env / node_modules / 各缓存目录）。**禁止**从仓库工作树复制或 `diff -r` 文字比对——工作树可能含未发布改动 | 哈希逐文件一致（install 与 pack 必须同一版本） |
 
 ## npx / 旧副本语义（「装了没生效」的头号根因）
 
@@ -46,7 +46,7 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 | install 提示没生效，输出里有「跳过」 | 目标已存在、未带 --force | 补 `--force` |
 | GitHub 上看不到新版本 | publish 不等于 push | `git push`，验 `origin/main..HEAD` 为空 |
 | 刚 publish 完 `npm view` 还是旧版 | CDN 传播延迟 | 等几分钟重验，别重复 publish |
-| 装完 diff 不一致 | 装的是旧缓存包 | 先解决 npx 缓存，再 --force 重装 |
+| 装完 sha256 与发布包不一致 | 装错来源（工作树复制 / install 与 pack 版本不同） | 用 `npx <pkg>@<同一版本>` 重装，对同一 tarball 重新核对 |
 
 ## 一键复检
 
@@ -54,7 +54,11 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 npm view holy-agents-kits version        # registry 真值 = package.json 版本
 git log --oneline origin/main..HEAD      # 必须为空
 npx holy-agents-kits@latest list         # 技能数与内容 = 本仓库 skills/
-diff -r skills/<s> ~/.agents/skills/<s>  # 无输出 = 全局与本仓一致
+# 本机覆盖核对（第 7 步展开，授权标记 .agents/.env: SKILL_INSTALL_AUTH=npx@latest+sha256）：
+#   V=<装时解析到的版本>
+#   npm pack holy-agents-kits@$V && tar -xzf holy-agents-kits-$V.tgz
+#   (cd package/skills/<s> && find . -type f ! -name config.json ! -name .env | sort | xargs sha256sum)
+#   (cd ~/.agents/skills/<s> && 同上)   # 两份哈希 diff 为空 = 一致
 ```
 
 四条全绿，发布才算完成。任何一条红，按上表对号入座，不要宣布完成。

@@ -3,6 +3,7 @@
 
 - skills需要一下环境变量配置的时候，留一个.env.example在skills目录做示范；
 - skills运行时新增 `.agents/.env` 的优先级的概念,解析脚步去读取对应的配置；
+- 本机技能覆盖一律走 `npx holy-agents-kits@latest install <技能> --force`（禁止从仓库工作树复制或手工 cp），装完用 sha256（或 b2sum/md5sum）逐文件核对与发布包一致；授权标记见 `.agents/.env`（本机生效、不入库）。
 
 # 验证入口（改一个技能只跑相关的）
 - 改一个技能：`node scripts/check-skill.mjs <技能名>` —— 只跑该技能自己的规范校验与用例；
