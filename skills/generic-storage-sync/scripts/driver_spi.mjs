@@ -66,7 +66,7 @@ export class BaseDriver {
     this.root = normalizeStoragePath(this.options.root ?? this.options.endpoint ?? '');
   }
 
-  /** 驱动标识：'local' | 'sftp' | 'smb' | 'baidu' | 'quark' */
+  /** 驱动标识：'local' | 'sftp' | 'smb' | 'baidu' | 'quark' | 'minio' */
   get driverType() { return 'base'; }
 
   // ---------- 子类可复用工具 ----------
