@@ -12,6 +12,8 @@ skills/*/config.json
 # 技能本地密钥（运行时协议：只入库 .env.example；校验器见真实 .env 直接判错）
 skills/*/.env
 .agents/skills/*/.env
+# 本机技能安装授权标记（本地生效，不入库）
+.agents/.env
 
 # autoresearch 会话状态（不入库）
 # 用 `.auto/*` 而不是 `.auto/`：后者会让 git 把 .auto 判为"被忽略的目录"，
