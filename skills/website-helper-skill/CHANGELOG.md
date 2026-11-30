@@ -1,5 +1,29 @@
 # Changelog — website-helper-skill
 
+## v0.5.0 (2026-11-30)
+
+> 抢救：全局安装副本里独有、母本没有的一段能力。
+
+### 新增
+
+* **`scripts/dns-add.py` —— 只改 DNS（不动 Nginx / SSL）** —— `publish deploy` 是
+  DNS + Nginx + SSL 一条龙；当 Nginx 与 SSL 由别的体系管时（如 deploy-services 包的
+  vhost、已签好的证书），用这个脚本单独加 / 改 A 记录，幂等。
+* 凭据取全局 `~/.agents/.env`，支持第二把钥匙（`ALIYUN_ACCESS_KEY_ID_2`）。
+* **权限自证**：逐把候选钥匙用域级只读 API `DescribeDomainRecords` 探测目标域名，
+  403 就是该钥匙策略不覆盖此域，换下一把；全部不覆盖就报错，绝不跨账号动域名。
+  （不能用账号级 `DescribeDomains` 自证，域级策略下它必然 403。）
+* `references/field-notes.md` 补 §7：403 Forbidden.RAM 的真因是 RAM 子账号自定义策略的
+  `Resource` 没覆盖目标域名，解法是改自定义策略而不是挂系统策略。
+
+### 说明
+
+这段能力原先只存在于全局安装副本（`~/.agents/skills/website-helper-skill/`）里，母本从未有过 ——
+下一次 `npx holy-agents-kits@latest install <技能> --force` 就会把它冲掉。
+已搬进母本，示例里的真实域名与 IP 换成占位符。
+
+---
+
 ## v0.4.0 (2026-11-29)
 
 > 多套机器 / 多套域名：拆成 **SSH 池** 与 **DNS 池** 两个独立池（可自由组合），

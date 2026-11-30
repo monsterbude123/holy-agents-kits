@@ -106,6 +106,23 @@ publish cert status | publish cert renew <DOMAIN> [--ssh-profile NAME]
 
 ---
 
+## 只改 DNS（不动 Nginx/SSL 时）
+
+`publish deploy` 是 DNS + Nginx + SSL 一条龙。**当 Nginx/SSL 由别的体系管**
+（比如 deploy-services 包的 vhost、已签好的证书），只改解析记录用：
+
+```bash
+python $SKILL_DIR/scripts/dns-add.py <域名> <子域> <IP>
+# 例：python $SKILL_DIR/scripts/dns-add.py <你的主域> images <服务器IP>
+```
+
+幂等：记录已存在且指向同一 IP 就跳过。凭据取全局 `~/.agents/.env`；
+**权限自证**用域级 `DescribeDomainRecords`（账号级 `DescribeDomains` 在域级策略下必然 403）。
+域名不在 RAM 子账号策略里时，去 RAM 控制台**改自定义策略**的 `Resource`，
+别挂系统策略 `AliyunDNSFullAccess`（会触发主账号短信/扫码安全验证）。
+
+---
+
 ## 交付前检查
 
 ```

@@ -124,3 +124,29 @@ SSL 步骤被跳过（`partial` 置位后 Step 3 不再执行）。
 
 备份一律放 `/var/backups/`。宝塔 vhost 目录的 glob 是 `*.conf`，
 `xxx.conf.bak-<ts>` 这种后缀反而安全——但别赌，换个目录最省事。
+
+## 7 阿里云 DNS：403 不是账号不对，是策略的 Resource 没覆盖这个域名
+
+RAM 子账号挂自定义策略时，策略的 `Resource` 往往只列了**一个**域名。拿这把钥匙去动
+别的域名，域级 API 直接返回 **403 Forbidden.RAM**。账号归属对、密钥也对，就是策略范围没到。
+
+```json
+{
+  "Version": "1",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["alidns:DescribeDomainRecords", "alidns:AddDomainRecord",
+               "alidns:UpdateDomainRecord", "alidns:DeleteDomainRecord"],
+    "Resource": "acs:alidns:*:*:domain/<你的主域>"
+  }]
+}
+```
+
+**权限自证用域级只读 API**（`DescribeDomainRecords` 读目标域名，读得通即有权限）。
+**不能用账号级 `DescribeDomains` 自证**——它在域级策略下必然 403，会把「有权限」误判成「没权限」。
+
+**解法**：去 RAM 控制台**改自定义策略**的 `Resource`，把目标域名加进去（不用 MFA）。
+**别挂系统策略 `AliyunDNSFullAccess`**——挂系统策略会触发主账号的短信/扫码安全验证。
+
+`scripts/dns-add.py` 按这套逻辑实现：逐把候选钥匙用域级 API 自证，403 就换下一把，
+全部不覆盖就报错，绝不跨账号动域名。
