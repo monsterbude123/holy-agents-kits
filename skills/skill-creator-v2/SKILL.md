@@ -81,6 +81,9 @@ description: 创建、改造、校验与评审 Agent Skill——生成技能骨�
 重复出现 / 有固定 schema / 顺序可机械检查 ⇒ 写成脚本，别让模型每次现编。
 技术栈与 I/O 契约（Node 默认、Python 标准库、uv 按需；stdout 单行 JSON）见 `references/structure.md` §5。
 
+**CLI 产品分叉**：脚本主体达到 CLI 产品级（≥3 子命令 / 有运营面如 status/config/doctor / 管持久状态，任一命中），
+在运行时协议之上再按 [cli-product.md](references/cli-product.md) 的产品工艺设计；单命令无状态脚本不触发，不要过度设计。
+
 ### 2.5 description 决定生死
 
 技能会不会被用，只看 `description`。它必须同时写清「**做什么**」和「**什么时候用**」，
@@ -149,6 +152,6 @@ python .agents/skills/skill-creator-v2/scripts/split_skill.py skills/new-skill -
 写：[creating-skills.md](references/creating-skills.md)。测：[evaluating.md](references/evaluating.md)、
 [schemas.md](references/schemas.md)、[benchmark-schemas.md](references/benchmark-schemas.md)。
 改：[improving.md](references/improving.md)、[description-optimization.md](references/description-optimization.md)。审：[review-protocol.md](references/review-protocol.md)（三层评审、失败形状分级、检查项须挂历史案例）。
-宿主差异：[environments.md](references/environments.md)。边界：本技能管「怎么造技能」的工艺，agent 配置层规则（AGENTS.md 铁律 / skill Constraints / 门禁）的归宿与治理归 `vibe-coding-standards`，从会话历史蒸馏技能包走 `session-distiller`。
+宿主差异：[environments.md](references/environments.md)。CLI 产品工艺（§2.4 分叉命中时读）：[cli-product.md](references/cli-product.md)；Windows 专用坑（转义/编码/tar/MSYS 参数）：[windows-cli-pitfalls.md](references/windows-cli-pitfalls.md)。发版三通道走 `kit-release`。边界：本技能管「怎么造技能」的工艺，agent 配置层规则（AGENTS.md 铁律 / skill Constraints / 门禁）的归宿与治理归 `vibe-coding-standards`，从会话历史蒸馏技能包走 `session-distiller`。
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new

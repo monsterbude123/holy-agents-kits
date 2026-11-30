@@ -8,6 +8,7 @@
   项目内（`<项目>/.agents/skills/`、git worktree、市场目录、备份目录）**不留技能副本** ——
   项目副本会遮蔽全局版，agent 在那个项目里加载到的是旧版。发现副本先 diff 确认无独有内容再删。
   需要技能时按上面那条 npx 装。
+- 禁止一个commit就发一次release！需要同用户确认工作收敛了，再发release!
 
 # 验证入口（改一个技能只跑相关的）
 - 改一个技能：`node scripts/check-skill.mjs <技能名>` —— 只跑该技能自己的规范校验与用例；
