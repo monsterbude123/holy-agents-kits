@@ -22,6 +22,8 @@ nginx -T 2>&1 | grep -E 'server_name\s+<子域名>'   # 没结果 = 配置没被
 | OpenLiteSpeed | `/usr/local/lsws/conf/vhosts/<vhost>/vhost.conf` |
 
 部署前先 `nginx -T | head -40` 看 include 行，别默认 sites-enabled。
+面板目录存在 ≠ 面板的 nginx 在跑（§6 的机器上宝塔目录齐全但 systemd 跑的是 Debian nginx）——
+以运行中的 master 进程为准，publish 已按此探测。
 
 ## 2 `.env` 的三个坑
 
@@ -39,9 +41,11 @@ grep -E '^[A-Z]' .agents/.env | cut -d= -f1
 
 ## 3 反代部署别走 `deploy` 的一体化流程？
 
-现在可以走：`publish deploy NAME -d DOMAIN --upstream http://127.0.0.1:8088`。历史教训是——
-当目标机不是原生 nginx（见 §1）时，`deploy` 写的配置不会被加载，此时应拆成三步手工做：
-DNS 记录 → 按正确 include 目录写 `proxy_pass` 配置 → `publish cert renew`。
+`deploy --ssl` 现在是**两阶段实现**（先部署 80 块 → certonly 签证书 → 再切带 443 的 vhost），
+一体化安全。历史教训仍是有效的排障入口：目标机不是原生 nginx（见 §1 与 §6）时，配置写错树
+就不会被加载；旧版技能里 `--ssl` 先写带证书路径的 vhost 再签证书，必然半途失败——遇到
+「Nginx ok 但 SSL 被跳过」先查技能版本。手工三步（DNS 记录 → 按正确 include 目录写
+`proxy_pass` 配置 → 签证书切 443）仍是保底路径，见 [usage.md](usage.md) §2.7。
 
 ## 4 凭据三条（不可破）
 
@@ -54,74 +58,66 @@ DNS 记录 → 按正确 include 目录写 `proxy_pass` 配置 → `publish cert
 
 ## 5 首次部署的顺序
 
-`install-server.sh` 装机 → `.agents/.env` 填值 → `publish config init` → `publish deploy`（A 记录）→
-等 DNS 传播（`nslookup <sub>.<domain> 8.8.8.8`）→ `publish cert renew <sub>.<domain>`。
+`install-server.sh` 装机 → `.agents/.env` 填值 → `publish config init` →
+`publish deploy --ssl`（DNS + 80 块 + 签证书 + 切 443，一条命令两阶段内部自动走）→
+等 DNS 传播（`nslookup <sub>.<domain> 8.8.8.8`）。
 证书申请失败九成是 DNS 还没传播，不是配置错。
+`publish cert renew` 只用于**已有证书的续期**——证书从未签出过时它必然失败（先签发再谈续期）。
 
-## 6 certbot 与 vhost 加载：四个实测坑（2026-11-29）
+## 6 certbot 与 vhost 加载：先认机器，再签证书（2026-11-29 宝塔+Debian 双 nginx 实战）
 
-> 场景：给一台既跑宝塔、又装了 Debian nginx 的机器挂子域名反代。
-
-### 6.1 跑的是哪个 nginx，决定 vhost 写哪
+一台机器可以同时存在宝塔 nginx 和 systemd 管的 Debian nginx，**目录存在 ≠ 在跑**。
+`publish deploy` 已按运行中的 master 探测（`ps` → 二进制路径 → `-T` 验证 include 树），
+反代 `--ssl` 也是两阶段（先 80 块 → certonly 签证书 → 切 443）。手工操作或排查时，
+先跑这三条确认「跑的是哪个 nginx、include 哪些目录」：
 
 ```bash
-systemctl show nginx -p ExecStart --value   # 真实可执行文件
-ps -eo pid,cmd | grep '[n]ginx: master'     # 实际在跑的 master
+systemctl show nginx -p ExecStart --value          # systemd 到底拉起哪个二进制
+ps -eo pid,cmd | grep '[n]ginx: master'            # 实际在跑的 master
 nginx -T 2>&1 | grep -oE "include [^;]+;" | grep -E "sites-enabled|vhost/nginx" | sort -u
 ```
 
-实测这台机器跑的是 **`/usr/sbin/nginx`（Debian 版，配置 `/etc/nginx/nginx.conf`）**，
-它只 include `/etc/nginx/{sites-enabled,conf.d}`，**不读宝塔的
-`/www/server/panel/vhost/nginx/`**。宝塔目录里那份必须再软链一份过去才生效：
+### 6.1 跑的是哪个 nginx，决定 vhost 写哪
+
+实测（宝塔 + Debian 并存机）跑的是 **`/usr/sbin/nginx`（Debian 版，配置 `/etc/nginx/nginx.conf`）**，
+它只 include `/etc/nginx/{sites-enabled,conf.d}`，**不读宝塔的 `/www/server/panel/vhost/nginx/`**。
+漏软链的后果很隐蔽：域名落到 `conf.d/` 的 `default_server`，**握手拿到别人的证书**，
+浏览器报证书错误，curl 直接 000。补救：
 
 ```bash
 ln -sfn /www/server/panel/vhost/nginx/<sub>.conf /etc/nginx/sites-enabled/<sub>.conf
 ```
 
-漏了这一步的后果很隐蔽：域名会落到 `/etc/nginx/conf.d/` 里某个 `default_server` 上，
-**握手拿到别人的证书**，浏览器报证书错误，curl 直接返回 000。
-
 ### 6.2 `certbot --nginx` 会挑中共享的 `default` 块
 
-`/etc/nginx/sites-enabled/default`（`server_name _`）常被 certbot 选为目标，
-于是它**改写的是那个共享块**——本次实测把原本服务 `<另一站点域名>`
-的段替换成了新域名，等于动了别人的站点。还原：
-`cp /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default`。
-
-稳妥做法：绕开 nginx 插件，用 webroot 自己签，并让续期不再碰 nginx 配置：
+`/etc/nginx/sites-enabled/default`（`server_name _`）常被 certbot 选为目标并**就地改写**——
+实测把原本服务另一站点的段替换成了新域名。技能已改 `certbot certonly --webroot`
+（模板内置 ACME location），手工签发照此形态：
 
 ```bash
-mkdir -p /www/wwwroot/<sub>
-certbot certonly --webroot -w /www/wwwroot/<sub> -d <sub> \
-  --cert-name <sub> --force-renewal --non-interactive --agree-tos --email admin@<domain>
+certbot certonly --webroot -w /var/www/<sub> -d <sub> --cert-name <sub> \
+  --non-interactive --agree-tos --email admin@<domain>
 ```
 
-配套要在 vhost 里留一条 ACME 路径（且必须在 301 之前）：
+配套在 vhost 里留 ACME 路径（**必须在 301 之前**）：
 
 ```nginx
-location ^~ /.well-known/acme-challenge/ { root /www/wwwroot/<sub>; }
+location ^~ /.well-known/acme-challenge/ { root /var/www/<sub>; }
 ```
 
-### 6.3 `publish deploy --upstream --ssl` 在新域名上必然半途失败（反代路径专属）
+### 6.3 反代 `--ssl` 在旧版上必然半途失败（已修，留排障入口）
 
-反代路径 `generate_proxy_server_block(..., with_ssl=True)` 会**先写带 `ssl_certificate`
-的 vhost**，再去申请证书——证书这会儿还不存在，`nginx -t` 直接失败，于是 nginx 步骤报错、
-SSL 步骤被跳过（`partial` 置位后 Step 3 不再执行）。
-
-静态 webroot 路径不受影响：它写的是 `generate_server_block(..., with_ssl=False)`，
-由 `certbot --nginx` 事后自己把 443 与跳转补上。
-
-反代场景新域名要分两步：
+旧版先写带 `ssl_certificate` 的 vhost 再签证书 → `nginx -t` 必失败 → SSL 步被 partial 跳过。
+现版 deploy 已自动化两阶段。手工保底仍按序两步：
 
 1. `publish deploy <name> -d <domain> --upstream <url> --ip <ip> --no-ssl`（DNS + HTTP vhost）
 2. 单独签证书（§6.2），再把 vhost 换成带 443 的最终版
 
 ### 6.4 备份文件别留在通配 include 目录里
 
-`/etc/nginx/sites-enabled/*` 是 `include *`，**放进去的任何文件都会被当配置读**。
-把 `default.bak-<ts>` 留在那儿 → `nginx -t` 报 `duplicate default server` → reload 失败。
-（reload 失败不会杀掉正在跑的 nginx，旧配置继续生效，但新配置上不去。）
-
+`/etc/nginx/sites-enabled/*` 是 `include *`，放进去的任何文件都会被当配置读——
+`default.bak-<ts>` 留在那儿 → `nginx -t` 报 `duplicate default server` → reload 失败。
+reload 失败**不会**杀运行中的 nginx（旧配置继续生效），别把静默误判成成功。
 备份一律放 `/var/backups/`。宝塔 vhost 目录的 glob 是 `*.conf`，
 `xxx.conf.bak-<ts>` 这种后缀反而安全——但别赌，换个目录最省事。
 
@@ -150,3 +146,4 @@ RAM 子账号挂自定义策略时，策略的 `Resource` 往往只列了**一�
 
 `scripts/dns-add.py` 按这套逻辑实现：逐把候选钥匙用域级 API 自证，403 就换下一把，
 全部不覆盖就报错，绝不跨账号动域名。
+

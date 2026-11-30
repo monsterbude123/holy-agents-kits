@@ -14,6 +14,25 @@ from publish.ssh.client import SshClient
 MAX_BACKUPS = 5  # VR-007
 
 
+def _reload_nginx(ssh: SshClient, nginx_bin: str) -> None:
+    """Reload nginx 并校验退出码（issue #38c）。
+
+    reload 失败**不会**杀掉运行中的 nginx——旧配置继续生效，静默放过就是
+    「改了没生效也报 OK」。systemctl 不在/单元不存在时（宝塔自编译常见），
+    退回 ``<binary> -s reload``。
+    """
+    exit_code, _, _ = ssh.exec_command("systemctl reload nginx")
+    if exit_code == 0:
+        return
+    exit_code, _, _ = ssh.exec_command(f"{nginx_bin} -s reload")
+    if exit_code != 0:
+        raise RuntimeError(
+            f"nginx reload 失败（退出码 {exit_code}）——旧配置仍在生效，不要误判成功。"
+            f"排查：{nginx_bin} -t 看语法；include 目录（sites-enabled 等）里有没有"
+            f"备份文件（*.bak）混进被通配加载"
+        )
+
+
 def _install_config(
     ssh: SshClient, subdomain: str, config_content: str, is_redeploy: bool
 ) -> None:
@@ -34,11 +53,11 @@ def _install_config(
     if different_dirs:
         ssh.exec_command(f"ln -sf {config_path} {enabled_path}")
 
-    ok, output = validate_nginx_config(ssh)
+    ok, output = validate_nginx_config(ssh, binary=target.nginx_bin)
     if not ok:
         raise RuntimeError(f"Nginx 配置语法错误（{target.family}: {config_path}）:\n{output}")
 
-    ssh.exec_command("systemctl reload nginx")
+    _reload_nginx(ssh, target.nginx_bin)
 
 
 def deploy_proxy(
@@ -141,5 +160,25 @@ def rollback(ssh: SshClient, subdomain: str) -> str:
     if not ok:
         raise RuntimeError(f"Nginx 配置语法错误（回滚后）:\n{output}")
 
-    ssh.exec_command("systemctl reload nginx")
+    _reload_nginx(ssh, "nginx")
     return timestamp
+
+
+def enable_proxy_ssl(ssh: SshClient, subdomain: str, upstream: str) -> None:
+    """证书就位后切换到带 443 的反代 vhost（issue #38b 拆步的第二步）。"""
+    _install_config(
+        ssh,
+        subdomain,
+        generate_proxy_server_block(subdomain, upstream, with_ssl=True),
+        is_redeploy=True,
+    )
+
+
+def enable_webroot_ssl(ssh: SshClient, subdomain: str) -> None:
+    """证书就位后切换到带 443 的静态站 vhost（issue #38b 拆步的第二步）。"""
+    _install_config(
+        ssh,
+        subdomain,
+        generate_server_block(subdomain, f"/var/www/{subdomain}", with_ssl=True),
+        is_redeploy=True,
+    )

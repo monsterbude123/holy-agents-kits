@@ -19,8 +19,9 @@ publish rollback blog.example.com                                    # 退回上
 
 | 现象 | 先查 |
 |---|---|
-| 证书申请失败 | DNS 还没传播 → `nslookup <子域> 8.8.8.8`，等 5–30 分钟再 `publish cert renew` |
+| 证书申请失败 | DNS 还没传播 → `nslookup <子域> 8.8.8.8`，生效后重跑 `publish deploy … --ssl`（站点已在 80 端口正常服务；`cert renew` 只用于已有证书的续期，首签用它必失败） |
 | 域名 404 且 `server: nginx`、`content-length: 138` | 配置没被加载 → 面板机（宝塔等）不读 `sites-enabled`，见 [field-notes.md](references/field-notes.md) §1 |
+| SSL 显示被跳过 / 握手拿到**别人的证书** | vhost 写错了树或没软链 → 见 [field-notes.md](references/field-notes.md) §6（先认机器上跑的是哪个 nginx） |
 | 浏览器连不上 | 云厂商安全组没放行 80/443 |
 
 ---

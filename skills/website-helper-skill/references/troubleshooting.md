@@ -75,10 +75,12 @@ systemctl enable --now nginx
 ```powershell
 nslookup <sub>.<domain> 8.8.8.8
 ```
-看到正确 IP 后：
+看到正确 IP 后**重跑部署**（站点此时已在 80 端口正常服务，重跑只补 SSL）：
 ```powershell
-publish cert renew <sub>.<domain>
+publish deploy <name> -d <sub>.<domain> --upstream <url> --ssl
 ```
+注意 `publish cert renew` 只用于**已有证书的续期**——证书从未签出过时它必然失败
+（首签走 deploy --ssl 或手动 `certbot certonly --webroot`）。
 
 ---
 
@@ -89,3 +91,20 @@ publish cert renew <sub>.<domain>
 阿里云：ECS 控制台 → 安全组 → 入方向：
 - `80/80`   TCP, `0.0.0.0/0`
 - `443/443` TCP, `0.0.0.0/0`
+
+---
+
+## 4.7 SSL 被跳过 / 握手拿到别人的证书
+
+两种表现同根：**vhost 没有被真正跑着的 nginx 加载**（机器上常同时存在宝塔与 Debian
+两套 nginx，目录存在 ≠ 在跑）。域名落到别家的 `default_server`，握手拿到别人的证书，
+curl 直接 000。
+
+先认机器（三条命令），再按它的 include 树落配置/软链：
+```bash
+systemctl show nginx -p ExecStart --value
+nginx -T 2>&1 | grep -E '^\s*include' | sort -u
+ps -eo pid,cmd | grep '[n]ginx: master'
+```
+详细坑与补救（含宝塔目录软链命令）→ [field-notes.md](field-notes.md) §6。
+`publish deploy` 已按运行中的 master 自动探测，不再按目录猜。

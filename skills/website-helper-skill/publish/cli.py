@@ -49,6 +49,8 @@ from publish.models import (
 from publish.nginx.deploy import (
     deploy_proxy,
     deploy_webroot,
+    enable_proxy_ssl,
+    enable_webroot_ssl,
     rollback as nginx_rollback,
 )
 from publish.certs.cert_manager import request_cert, get_cert_status, renew_cert
@@ -444,13 +446,14 @@ def deploy(
         log_publish(domain, PublishOperation.DEPLOY, PublishStatus.FAILED)
         raise typer.Exit(code=1)
 
-    # Step 2: Nginx
+    # Step 2: Nginx（只部署 80 块——issue #38b:先写带 ssl_certificate 的 vhost,
+    # 证书还不存在,nginx -t 必失败,SSL 步被 partial 跳过 → 证书永远签不出来）
     try:
         with SshClient(ssh_config) as ssh:
             if upstream is not None:
-                deploy_proxy(ssh, domain, upstream, with_ssl=ssl)
+                deploy_proxy(ssh, domain, upstream, with_ssl=False)
             else:
-                deploy_webroot(ssh, domain, webroot, with_ssl=ssl)
+                deploy_webroot(ssh, domain, webroot, with_ssl=False)
         target = f"反代 → {upstream}" if upstream else f"文件上传到 /var/www/{domain}/"
         typer.echo(f"✅ Nginx: 配置已部署，{target}")
         results.append(("Nginx", "ok"))
@@ -464,11 +467,15 @@ def deploy(
         results.append(("Nginx", "failed"))
         partial = True
 
-    # Step 3: SSL
+    # Step 3: SSL（先签证书再切带 443 的 vhost——两阶段,issue #38b）
     if ssl and not partial:
         try:
             with SshClient(ssh_config) as ssh:
-                request_cert(ssh, domain)
+                request_cert(ssh, domain, f"/var/www/{domain}")
+                if upstream is not None:
+                    enable_proxy_ssl(ssh, domain, upstream)
+                else:
+                    enable_webroot_ssl(ssh, domain)
                 cert_info = get_cert_status(ssh, domain)
             typer.echo(f"✅ SSL: Let's Encrypt 证书已申请 (有效期至 {cert_info.not_after})")
             results.append(("SSL", "ok"))
