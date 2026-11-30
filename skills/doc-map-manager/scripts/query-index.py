@@ -578,6 +578,41 @@ def grab_results(results: list[dict], top_n: int, docs_dir: Path, context_lines:
     _print_anti_hallucination_footer()
 
 
+# ── TAG 模式（issue #41）───────────────────────────────────────
+
+def search_tag_from_db(tag: str, docs_dir: Path, as_json: bool) -> None:
+    """按标签查文档（tags 表）。精确匹配优先，无命中退化子串。"""
+    db_path = docs_dir / DOCMAP_DIR / DB_NAME
+    if not db_path.exists():
+        print("[INFO] 无可用索引，请先运行 build-index.py 构建索引。")
+        return
+
+    conn = sqlite3.connect(str(db_path))
+    rows = conn.execute(
+        "SELECT file_path, tag, source FROM tags WHERE tag = ? ORDER BY file_path",
+        (tag,),
+    ).fetchall()
+    if not rows:
+        rows = conn.execute(
+            "SELECT file_path, tag, source FROM tags WHERE tag LIKE ? ORDER BY file_path",
+            (f"%{tag}%",),
+        ).fetchall()
+    conn.close()
+
+    if not rows:
+        print(f"[INFO] 标签「{tag}」无命中。可先看有哪些标签："
+              f"sqlite3 {db_path} 'SELECT DISTINCT tag FROM tags WHERE tag != \"\"' ")
+        return
+
+    if as_json:
+        print(json.dumps([{"file": r[0], "tag": r[1], "source": r[2]} for r in rows],
+                         ensure_ascii=False, indent=2))
+        return
+
+    for r in rows:
+        print(f"  🏷 {r[1]:<30} {r[0]}  ({r[2]})")
+
+
 # ── LOOKUP 模式 ───────────────────────────────────────────────
 
 def search_lookup_from_db(keyword: str, docs_dir: Path, top_n: int, as_json: bool) -> None:
@@ -846,6 +881,8 @@ def main() -> None:
     parser.add_argument("--grab", type=str, default=None,
                         help="GRAB 模式：搜索后直接输出匹配章节的正文内容")
     parser.add_argument("--lookup", type=str, default=None, help="关键词匹配查询")
+    parser.add_argument("--tag", type=str, default=None,
+                        help="按标签查文档（tags 表;精确匹配,无命中退化子串）——issue #41")
     parser.add_argument("--level", type=int, default=0, help="只搜索指定标题层级")
     parser.add_argument("--top", type=int, default=15, help="最多返回 N 条结果")
     parser.add_argument("--json", action="store_true", default=False, help="JSON 输出")
@@ -907,6 +944,11 @@ def main() -> None:
     # Impact 模式（v2 新增）
     if args.impact:
         show_impact(docs_dir, args.impact)
+        return
+
+    # TAG 模式（issue #41:标签进了库就该有按标签查的入口）
+    if args.tag:
+        search_tag_from_db(args.tag, docs_dir, args.json)
         return
 
     # LOOKUP 模式

@@ -25,6 +25,7 @@ import multiprocessing as mp
 import os
 import re
 import sqlite3
+import sys
 import subprocess
 import sys
 import time
@@ -287,15 +288,26 @@ def _parse_frontmatter(lines: list[str]) -> dict:
         return {}
 
     result: dict[str, Any] = {}
+    pending_list_key: str | None = None   # 块列表待收:key:\n  - item（issue #41）
     for line in lines[1:end]:
         line = line.rstrip()
         if not line or line.startswith("#"):
+            continue
+        # 块列表项:缩进 + "- item"，归属上一个空值 key
+        m_item = re.match(r'^\s+-\s+(.*)', line)
+        if m_item and pending_list_key:
+            item = m_item.group(1).strip().strip("\"'")
+            if item:
+                if not isinstance(result.get(pending_list_key), list):
+                    result[pending_list_key] = []   # 升级覆盖此前的空串占位
+                result[pending_list_key].append(item)
             continue
         # 简单 YAML: key: value 或 key: [list] 或 key:\n  - item
         m = re.match(r'^(\w[\w_-]*)\s*:\s*(.*)', line)
         if not m:
             continue
         key, value = m.group(1), m.group(2).strip()
+        pending_list_key = None
         if value.startswith("[") and value.endswith("]"):
             # 行内列表: key: [a, b, c]
             inner = value[1:-1]
@@ -307,7 +319,9 @@ def _parse_frontmatter(lines: list[str]) -> dict:
         elif value in ("true", "false"):
             result[key] = value == "true"
         elif value == "":
+            # 空值 key 先落空串占位;后续若跟缩进列表项则升级为列表（issue #41）
             result[key] = ""
+            pending_list_key = key
         else:
             result[key] = value
     return result
@@ -403,14 +417,21 @@ def _extract_tags_and_metadata(frontmatter: dict) -> tuple[list[str], list[dict]
 
     for key, value in frontmatter.items():
         if key in _FRONTMATTER_TAG_KEYS:
+            raw: list[str] = []
             if isinstance(value, list):
-                tags_list.extend(value)
+                raw.extend(value)
             elif isinstance(value, str):
                 # 可能是 "a, b, c" 或 "a"
-                if "," in value:
-                    tags_list.extend([t.strip() for t in value.split(",")])
-                else:
-                    tags_list.append(value)
+                raw.extend([t.strip() for t in value.split(",")] if "," in value else [value])
+            for t in raw:
+                t = str(t).strip()
+                if not t:
+                    # issue #41: 空标签以前静默落库成空串行,标签索引不可用还无提示
+                    print(f"[warn] frontmatter {key} 含空标签,已跳过"
+                          f"（块列表写法请检查缩进:tags: 下每行 '  - 标签'）", file=sys.stderr)
+                    continue
+                if t not in tags_list:
+                    tags_list.append(t)
         elif key in ("name", "description", "requires", "version"):
             # 技能元数据，忽略（噪音大）
             continue
