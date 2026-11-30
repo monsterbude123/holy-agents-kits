@@ -1,6 +1,6 @@
 # holy-agents-kits
 
-> 24 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
+> 28 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
 > 一个命令装一个，或一次装多个。
 
 ```bash
@@ -109,10 +109,25 @@ mindmap
       两阶段提交协调
       生命周期淘汰清理
     media-study
-      视频音频图片转学习笔记
+      视频音频图片转可溯源笔记
       章节深挖抽关键帧
-      学习包按画像裁剪
+      kb-entry 标签与入库
       复用宿主媒体工具
+    study-plan
+      笔记按画像裁剪学习包
+      原理深挖与术语速查
+      题库验收标准前置清单
+      不可溯源笔记打回
+    win-shell-craft
+      Windows 跑任务的工程坑
+      stdin 挂死与限时
+      正则引擎风味差异
+      路径形态与转义
+    gate-craft
+      检查器假阴性优先
+      截断视图禁删
+      活实例探测
+      文档口径纪律
     web-harvest
       网页原样搬回本机
       微信文章一等公民
@@ -161,7 +176,10 @@ mindmap
 | `baidu-netdisk-mcp` | 盘点并整理百度网盘：目录树灌进本地 SQLite 后做体量汇总、md5 重复检测、路径深度检查，再执行隔离/重排/索引；传输走百度原生分片协议（进度/速度/断点续传/sha256 校验） | 「网盘很乱」「网盘占了多少」「找重复文件」「整理网盘」「腾空间」「上传看不到进度」「大文件传到一半断了」 |
 | `github-kownledge-helper` | 把 GitHub 仓库做成可检索的本地知识库：全量镜像 + 索引 + 文档地图，按需生成版本快照，沉淀讨论产出的知识；带 CLI 直接查仓、查索引、算影响面 | 「把这个仓的代码拉到本地」「这个仓有哪些文档」「这个改动会影响什么」「把这个仓的某个版本存下来」 |
 | `generic-storage-sync` | 通用异构存储同步引擎：驱动 SPI 抽象（本地/网盘/云盘各写一份即可接入）、索引账本、两阶段提交协调器、快照生命周期淘汰与安全清理；物理删除只有一个出口且需显式确认 | 「把这些东西同步到网盘」「同步失败了怎么续上」「旧快照什么时候能清」「接一个新介质怎么写驱动」 |
-| `media-study` | 把一个媒体（视频/播客/音频/图片图集）加工成可直接用的学习材料：转写+全量摸底 → 按章节/主题深挖关键段并抽关键帧 → 图文笔记 note.md（含 kb-entry 契约 frontmatter）+ 学习包 study/（导航、原理深挖、术语速查必产，概念迁移表、题库、验收标准、前置清单按需组合）；机械层复用宿主已有工具，不剪辑不渲染 | 「视频学习」「看视频学」「整理视频笔记」「视频转学习包」「这个视频讲了什么」「播客笔记」「图片讲解」「媒体转学习包」 |
+| `media-study` | 把一个媒体（视频/播客/音频/图片图集）加工成可溯源、可入库的图文笔记：转写+摸底+深挖抽帧 → `note.md`（kb-entry frontmatter、`[mm:ss]` 时间戳、tags）+ `transcript.md` + 关键帧，可选建索引入知识库；机械层复用宿主已有工具，不剪辑不渲染 | 「整理视频」「收录」「入库」「归档」「做笔记」「打标签」「这个视频讲了什么」「播客笔记」 |
+| `study-plan` | 把一份可溯源笔记（media-study 产物）按学习者画像加工成结构化学习包 `study/`：导航、原理深挖、术语速查必产；概念迁移表、题库、动手验收标准、前置知识清单按画像裁剪；不可溯源的笔记打回不加工 | 「学」「消化」「教我」「面试」「上手」「学习计划」「出题」「验收标准」 |
+| `win-shell-craft` | Windows/Git Bash/MSYS 环境跑 agent 任务的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味、printf 与内联脚本转义、usage 切片联动——每条对应真实翻车案例 | 「后台跑测试卡住」「命令挂住」「grep 结果可疑」「脚本转义报错」「Windows 写检查器」 |
+| `gate-craft` | 写检查器/门禁脚本与做代码审计的工程铁律：路径防逃逸真包含、截断视图禁删、活实例探测、selftest 契约、豁免标记双消费者、文档口径四反模式——假阴性比误报贵 | 「写检查器」「门禁脚本」「selftest」「代码审计」「路径防逃逸」「文档口径」 |
 | `kb-distill` | 采集条目蒸馏成 KB 语料：trafilatura 抽正文出 article.md（契约 frontmatter + archive_sha 溯源幂等），assets 随行，图片流文章自动补图集；只做格式归一，与学习解耦 | 「入库知识库」「蒸馏文章」「采集转markdown」「文章入库」 |
 | `kb-rag` | KB 语料段落级向量召回：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，--with-docmap 入口层合并关键词腿（不自建 BM25） | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
 | `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show 六工具薄壳，驻留会话热查询，路径逃逸防护；检索逻辑在 kb-rag、运营逻辑在 kb-flow | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
@@ -207,218 +225,175 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 二十五个技能分别做什么
+## 二十八个技能分别做什么
 
 ### analysis-codegraph —— 按符号查代码
 
-**可观察行为**：一次查询返回按文件分组的源码、调用关系与影响面；能定位符号、追调用链、评估改名或删除的波及范围。
-
-**用法**：说「这个函数谁在调」「改这个接口会影响哪些地方」，agent 调 codegraph 查询，而不是反复 Grep + Read。
+**做什么**：一次查询返回按文件分组的源码、调用关系与影响面；定位符号、追调用链、评估改名/删除的波及范围。
 
 **边界**：git 历史、文档、配置文件和字面量搜索不走它。
 
 ### idea-backend —— 把本机 IDEA 当 agent 的多语言语义后端
 
-**可观察行为**：分两段用同一套机器事实。**接进 IDEA**（配置侧）：按语言分册给出可执行清单，每条带**真跑**的 `verify` 与官方文档出处。已建册：TS/JS（64 条，真实大型 Next.js + pnpm 仓库回归过一轮）、JVM（检视侧）、Python（建册中）；分册探测器判项目形态并筛出适用条目。**调 IDEA 能力**（运行侧）：调用本机 IDEA 的两个 MCP server（内置 + Index 插件）做 PSI 语义检索与 inspection 检视：按符号取定义/引用/调用链，按范围批检视并产出 XML 清单；再按「审查 → 修复」流水线把清单按文件边界分簇，精确投递给子代理修完，避免整组返工。新能力按固定扩展模式长进来：给 MCP 插件加一个工具。
+**做什么**：两段式——配置侧：按语言分册给出可执行接入清单，每条带真跑的 `verify` 与官方出处；运行侧：经 IDEA 的两个 MCP server 做 PSI 检索、inspection 检视（含阿里 P3C）、「审查 → 修复」流水线。语言不是前提，档位才是：装上对应插件就能用，能到哪一档由能力矩阵判定并可探测。
 
-**用法**：说「用 IDEA 查一下这个符号」「按 P3C 规范审一遍，改完再验一遍」，agent 走 `scripts/audit-baseline.sh` 拿基线清单 → 分簇派发修复 → `scripts/inspect-diff.sh` 复检；说「这个仓怎么接进 IDEA」，agent 走 `scripts/inspect-project.mjs` 判语言与形态 → 按语言分册逐条落配置 → `scripts/verify-item.sh --lang <lang> --all` 逐条自证。
-
-**边界**：**语言不是前提，档位才是**。装上对应插件就能用这门语言，但支持到哪一档由「IDE 版本 + 插件栈 + 插件构建」共同决定，逐档可探测（档位定义与探测判据见技能内 `references/capability-matrix.md`）。例如 TS/JS 与 Python 的**语言插件**在社区版都装不了（Marketplace 兼容列表只有 `IDEA_PRO`），只能换 Ultimate/WebStorm/PyCharm；而 Go 语言插件、Ruff 这类**工具插件**社区版可装。**门禁是每个插件一行，不是每门语言一行**。机器事实由技能内 `setup-env.sh` 探测写入本地 `config.json`（不入库、不分发）。P3C 的 65 条规则里只有 11 条能经 MCP 驱动，其余需走 GUI 或 PMD CLI。**工具面随插件版本变**：上游版只有 16 个工具（没有 `ide_inspect`），流水线会自动降级到文件级检视，权威判据是 `mcp-call.sh list index`。
-
-> **旧版迁移**：早前的独立技能 `idea-ts-setup` 已并入本技能，成为 **TS / JavaScript 语言分册**（`references/langs/ts/`）：清单、模板、探测器、引文快照原样保留，路径改为分册目录；`setup-env.sh` 两个脚本合并为一个（机器事实只有一份），`inspect-project.mjs` 改为通用分发器（按 marker 判语言 → 调该语言分册探测器 → 过滤该语言清单）。命令变化：`bash scripts/verify-item.sh --all` 改成 `bash scripts/verify-item.sh --lang ts --all`；`scripts/init-ts-project.sh` 改成 `scripts/init-project.sh --lang ts`。装过旧版的机器删掉那份（`rm -rf ~/.agents/skills/idea-ts-setup`）并重装 `idea-backend`。
+**边界**：语言插件社区版装不了的要换 Ultimate/WebStorm 等对应产品；门禁是每个插件一行，不是每门语言一行；机器事实写本地 `config.json`（不入库）。旧版 `idea-ts-setup` 已并入为 TS 语言分册，装过旧版的机器删旧目录重装本技能。
 
 ### git-selective-branch-sync —— 只搬该搬的那部分
 
-**可观察行为**：三方合并保住目标分支的既有改动；不迁的部分进入台账可核对；迁移后用逐路径比对证明「该迁的都迁了、不该迁的没动」。
-
-**用法**：说「把 A 分支的功能并到 B，那些文档不要」，agent 列清单、跑三方合并、核对完整性。
+**做什么**：三方合并保住目标分支既有改动；不迁的部分进台账可核对；迁移后逐路径比对证明「该迁的迁了、不该迁的没动」。
 
 **边界**：跨仓库搬运不适用。
 
 ### jenkins-cli —— 流水线怎么写
 
-**可观察行为**：让 agent 产出结构完整、能过 lint 的 Jenkinsfile；判断 lint 告警该不该修；按症状定位流水线故障。
-
-**用法**：直接说需求（「写条拉 GitLab 代码、构建镜像、部署到 dev 的流水线」），agent 会选型、套模板、跑校验。
+**做什么**：让 agent 产出结构完整、能过 lint 的 Jenkinsfile；判断 lint 告警该不该修；按症状定位流水线故障。
 
 **边界**：控制器容器本身的问题不归它管；K8s、云厂商托管 Jenkins、插件开发不在范围内。
 
 ### jenkins-controller —— 控制器容器的生命周期
 
-**可观察行为**：五个阶段（prepare / migrate / deploy / switch / finalize）可单独重跑；每次判断都落到真实断言：容器 healthy、匿名 403、登录 200、上游指向新端口。
-
-**用法**：说「部署一套带账密的 Jenkins」「把宿主 Jenkins 迁到容器」「切回宿主」，agent 调对应脚本；先 `--dry-run` 看计划。
+**做什么**：五个阶段（prepare / migrate / deploy / switch / finalize）可单独重跑；每次判断都落到真实断言：容器 healthy、匿名 403、登录 200、上游指向新端口。
 
 **边界**：写流水线、改 Jenkinsfile 用 `jenkins-cli`。
 
 ### fy-new-api-app-framework —— 用 new-api 做身份与 AI 网关
 
-**可观察行为**：产出一套可运行的外部 Web 应用：new-api 登录（OAuth 2.0 / OIDC）、AI relay 调用、配额与充值/订阅计费，附带一份 Next.js + Supabase + Vercel 的参考 demo（虚拟试衣）。
+**做什么**：产出一套可运行的外部 Web 应用：new-api 登录（OAuth 2.0 / OIDC）、AI relay 调用、配额与计费，附 Next.js + Supabase + Vercel 参考 demo。
 
-**用法**：说「用 new-api 做登录和计费，搭个外部 Web 应用」，agent 会先读身份与计费契约，再按默认技术栈落地；换栈时契约仍然有效。
-
-**边界**：new-api 自身的后台功能不在这里改；默认栈（Next.js / Supabase / Vercel）只是默认值，不是强制项。
+**边界**：new-api 自身的后台功能不在这里改；默认栈只是默认值，不是强制项。
 
 ### fy-newapi-cli —— new-api 的终端运维
 
-**可观察行为**：用一条命令管理运行中的 new-api：登录、看/改用户、渠道、API Token、日志、服务器选项、订阅套餐、OAuth 应用；也能给 agent 建 API key，或把管理 API 脚本化。
+**做什么**：一条命令管理运行中的 new-api：用户、渠道、API Token、日志、服务器选项、订阅套餐、OAuth 应用；也能给 agent 建 API key。
 
-**用法**：说「登进 new-api 看下渠道状态」「给我建个 API key」，agent 用 `fy-newapi-cli` 直连管理 API（服务器地址 + `nap_` 开头的个人访问令牌）。
-
-**边界**：不改 new-api 源码，不直接碰数据库；这些问题交给应用开发技能或 new-api 本身的技能。
+**边界**：不改 new-api 源码，不直接碰数据库。
 
 ### human-docs —— 文档按读者分离
 
-**可观察行为**：文档分两层：面向人的表达层（渐进披露、图形与伪代码、过程产物禁入、单一事实来源）与面向 agent 的记忆层（DAG 任务表、分层索引地图、临时 todos、冻结/活跃/临时时效分层与「用完即焚」）。落地时附一份机器自检清单：禁词扫描靠脚本，不靠自觉。
+**做什么**：文档分两层：面向人的表达层（渐进披露、图形与伪代码、过程产物禁入、单一事实来源）与面向 agent 的记忆层（DAG 任务表、分层索引地图、时效分层与「用完即焚」）；落地附机器自检清单——禁词扫描靠脚本不靠自觉。
 
-**用法**：说「写份给用户看的文档」「这些笔记留到下个上下文就忘了」，agent 先按读者选层，再检查正文里有没有混进只有开发过程的人才懂的记号。
-
-**边界**：不管文档内容的正确性，也不替项目决定文档放哪；它管的是表达方式与记忆结构。
+**边界**：不管文档内容正确性，也不替项目决定文档放哪；管的是表达方式与记忆结构。
 
 ### knowledge-surface —— 文档库变成一眼全图的可探索界面
 
-**可观察行为**：一条命令把 Markdown 目录构建成单文件 HTML（数据内嵌、双击即开）：canvas 树布局、分组配色、hover 出一句话摘要、点开见渲染后的全文、Esc 关闭；关联边只由共享概念词推出，位置关系的边明确标注「同文件相邻」；自带构建自检（摘要缺失、孤儿节点必须为 0）。
+**做什么**：一条命令把 Markdown 目录构建成单文件 HTML（双击即开）：canvas 树、hover 摘要、点开全文；关联边只由共享概念词推出；自带构建自检（摘要缺失、孤儿节点必须为 0）。
 
-**用法**：说「把这堆文档做成能点的知识图谱」，agent 先盘结构写 `surface.config.json`（分组 / 摘要段），再跑 `scripts/build_surface.mjs`，按 QA 清单全图体检 + 披露体检后交付。
-
-**边界**：只管「结构 → 图 → 披露」的呈现范式；不做检索索引、不产出内容。语料超过 800 节点要按组拆多张图，不是硬塞一张画布。
+**边界**：只管「结构 → 图 → 披露」的呈现；语料超 800 节点要按组拆多张图。
 
 ### vscode-backend —— 把 VS Code 与语言服务器当语义后端
 
-**可观察行为**：两条腿并行用。① 窗口开着时借 VS Code 自己的能力（BifrostMCP 扩展的原生 MCP 通道：定义/引用/工作区符号/文档符号/语义 token）；② 窗口关着也能查（agent-lsp 直跑 LSP：引用/单文件诊断/改名删除前的影响面）。能力按 L0-L5 档位逐格实测，数字与凭证入库可对账。没有的能力写清「无此能力 + 可核对的来源」。
+**做什么**：两条腿并行：窗口开着借 VS Code 自身能力（BifrostMCP 原生通道），窗口关着直跑 LSP（agent-lsp：引用/诊断/影响面/改名）；全项目问题清单与抽方法落盘走扩展与仓内脚本。能力按 L0-L5 档位逐格实测，数字可对账。
 
-**用法**：说「这个仓里谁在调这个符号」「关掉 VS Code 还能查吗」「改名会影响哪些文件」「**这个仓有哪些问题**」「**把这段抽成一个函数**」，agent 走 `skills/vscode-backend/references/runtime.md` 的档位表选腿，再按 `setup.md` 装好对应通道（`install-vscode-mcp.sh` 生成 `.mcp.json`；agent-lsp 的 server spec 必须带 `,--stdio`；全项目清单与改名落盘要装 `CJL.lsp-mcp` 扩展；抽方法用仓内 `scripts/lsp-refactor.mjs`）。
-
-**边界**：要 VS Code 窗口开着的那条腿，诊断与改名两个工具在扩展 0.0.14 实测是坏的；窗口外那条腿的诊断单文件要 25 秒。全项目批检视是协议级缺口（LSP 没有 scope 参数）。
+**边界**：窗口腿的诊断与改名两个工具在扩展 0.0.14 实测是坏的；全项目批检视是协议级缺口（LSP 无 scope 参数）。
 
 ### skill-creator-v2 —— 技能本身的开发与评测
 
-**可观察行为**：生成技能骨架（`--runtime node/python/uv`，脚本模板自带 .env 三级查找、BOM 兼容与 stdout 单行 JSON 契约；`--source` 指定反馈来源，默认中性占位不误标本仓）；把超长正文拆到 `references/` 并在原处留指针；跑规范校验（行数、frontmatter、引用完整性、代码外泄、.env 密钥泄漏）；按反馈迭代 `description`。
-
-**用法**：说「写一个 skill」「SKILL.md 太长」「校验一下这个技能」，agent 会调用技能自带的脚本。
+**做什么**：生成技能骨架（`--runtime` 三选一、`--source` 指定反馈来源）；超长正文拆到 `references/` 原处留指针；规范校验（行数、frontmatter、引用完整性、密钥泄漏）；按反馈迭代 description。
 
 **边界**：不生产业务技能的内容，只提供生产技能的方法。
 
 ### codebase-slimming —— 巨石代码库消肿与安全拔除
 
-**可观察行为**：产出互斥四桶、src 分域排行、巨型模糊桶二阶下钻、跨域依赖矩阵、死代码可达闭包等五张全景账本；按三权分立锁定唯一拔除靶心；先在新端内建自包含组件剪断寄生引用，再对老地层整包物理拔除（UI + API 路由 + 专属测试），最后用增量门禁棘轮锁死，`git diff --stat` 数万行真实净减。
+**做什么**：五张全景账本摸底 → 三权分立锁定唯一拔除靶心 → 新端建自包含组件剪断寄生 → 老地层整包物理拔除 → 增量门禁棘轮锁死，数万行真实净减。
 
-**用法**：说「代码库太臃肿」「老代码整包下线」「死代码排查」「代码分布摸底」，agent 先出摸底账本，再走四步拔除闭环。
-
-**边界**：只管巨石治理主线（摸底 → 分立 → 拔除 → 棘轮），不做单模块小型重构与性能优化；语义判定（引用 / 诊断 / 影响面）委托 `vscode-backend`；提炼自单项目复盘，比例数字仅作量级先验。
+**边界**：只管巨石治理主线，不做单模块小型重构与性能优化；语义判定委托 `vscode-backend`；比例数字仅作量级先验。
 
 ### session-distiller —— 会话蒸馏成技能包
 
-**可观察行为**：从完整会话历史中蒸馏出可验证、可复用、非空泛的技能包（SKILL.md + references + templates）；做去重检查、错误路径诊断（反复道歉 → 反向提示词）、输入端情绪中性化与温度值（保留严重程度信号）。
-
-**用法**：说「把这次会话提炼成 skill」「蒸馏会话」「诊断 agent 反复道歉」，agent 按会话历史产出技能包并过校验。
+**做什么**：从完整会话历史蒸馏出可验证、可复用、非空泛的技能包（SKILL.md + references + templates）；附错误路径诊断（反复道歉 → 反向提示词）与输入端情绪中性化。
 
 ### vibe-coding-standards —— Vibe Coding 宪法与规则治理
 
-**可观察行为**：规则四归宿（通用铁律→AGENTS.md Non-negotiables / 领域铁律→skill 的 Constraints 节 / 流程→skill 主体 / 机器可验证→门禁脚本）+ 体积阶梯与容忍门禁（基准 × 容忍指数 1.5：AGENTS.md 300 / SKILL.md 225 / Subagent 300 / references 450，线内沉默、超线 warn 不阻断）+ 治理六步（盘点 → 立法 → 模板化 → 下沉 → 复核 → 记账：出处制、单一归宿、三向语义保真复核、门禁棘轮与 EXCEPTIONS 豁免）+ 存量 Rule 文件（rules/*.mdc、.cursorrules）退役迁移。
+**做什么**：规则四归宿（通用铁律→AGENTS.md / 领域铁律→skill Constraints / 流程→skill 主体 / 机器可验证→门禁脚本）+ 体积阶梯与容忍门禁（线内沉默、超线 warn 不阻断）+ 治理六步（盘点→立法→模板化→下沉→复核→记账）+ 存量 Rule 文件退役迁移。
 
-**用法**：说「写 AGENTS.md」「编写 skill」「写子代理」「防上下文击穿」「规则治理」「AGENTS.md 太肥了」「把规则下沉成脚本门禁」，agent 按归宿判定表定规则去向；立法那步须人批准后才生效。
-
-**边界**：只治 agent 配置层（AGENTS.md / SKILL.md / 门禁）；代码规范怎么写归项目自己的技能，经验记账归经验账本类技能。门禁脚本由技能内的 `templates/` 生成，落到项目里再按项目自己的路径改。
+**边界**：只治 agent 配置层（AGENTS.md / SKILL.md / 门禁）；代码规范归项目自己的技能。门禁脚本由技能内 `templates/` 生成，落到项目里再按项目路径改。
 
 ### baidu-netdisk-mcp —— 百度网盘的盘点与治理
 
-把网盘目录树灌进**本地 SQLite**，之后所有分析（体量汇总、md5 重复检测、路径深度、重复副本）
-都是本地查询，不再反复打网盘接口。治理动作走「隔离 → 重排 → 索引」三步，
-全部是服务端 move，可逆。
+**做什么**：网盘目录树灌进本地 SQLite，体量汇总/md5 重复/路径深度全是本地查询，不再反复打接口；治理走「隔离 → 重排 → 索引」三步全是服务端 move、可逆。传输走百度原生分片协议（进度/ETA/服务端驱动断点续传/sha256 端到端校验）；哈希两级：片级标准 md5 对齐协议，文件级 sha256 记自己的账；自带 27 个反例避坑清单。
 
-- **目录体积用网盘自己的 `dirsize` 接口**，不要自己枚举文件累加，深层树上枚举会少算一半
-- **传输走百度原生分片协议**（precreate → 分片 → 建档），不是黑盒 CLI：
-  每片一个进度刻度、实时速度与 ETA、**服务端驱动的断点续传**（它告诉你还缺哪几片）、
-  sha256 端到端校验；同一远端路径并发上传有锁保护
-- **哈希分两级**：片级用标准 md5（对齐百度 `block_list` 协议），文件级用 sha256 记我们自己的账；
-  网盘返回的 md5 是**闭源变种**（≠ 标准 md5），只当身份标识、不参与本地校验
-- **反例清单**带路：分页每页 10 条、`make_dir` 默认重命名、`file_move` 的 async 语义等 27 个已踩过的坑
-- 盘点器（`scripts/baidu-netdisk-db.mjs`）+ 移动器（`scripts/baidu-netdisk-move.mjs`）+
-  传输层（`scripts/transfer.mjs`）零依赖
+**边界**：网盘返回的 md5 是闭源变种，只当身份标识不参与本地校验；盘点器/移动器/传输层零依赖。
 
 ### website-helper-skill —— 子域名发布
 
-**可观察行为**：自带 publish CLI，把本地网页或已有后端发布到子域名（HTTPS 自动证书），DNS / Nginx / SSL 一条命令走完；也能给反代后端挂域名，支持更新与回滚上一版。多台机器与多个主域拆成两个独立的池：SSH 池按机器分，DNS 池按主域分，部署时用 `--ssh-profile` 与 `--dns-profile` 各选一套。Nginx/SSL 由别的体系管时，`scripts/dns-add.py` 只改 DNS 解析记录（幂等、逐把钥匙做域级权限自证），不动 Nginx 与证书。
-
-**用法**：说「发布上线」「部署子域名」「更新网站」「回滚上一版」「续签证书」。池里多于一套时 CLI 不猜也不交互提问，它列出可选套名并停下，agent 据此问用户用哪套，确认后带参数重跑。
+**做什么**：自带 publish CLI，本地网页或已有后端发布到子域名（HTTPS 自动证书），DNS / Nginx / SSL 一条命令；多台机器与多个主域拆成两个独立的池，部署前列出可选套名停下让用户选，不猜。Nginx/SSL 由别的体系管时，`scripts/dns-add.py` 只改 DNS 解析记录（幂等、逐把钥匙做域级权限自证），不动 Nginx 与证书。
 
 **边界**：凭据只从仓库根 `.agents/.env` 与 `~/.publish/config.yaml` 读取，绝不回显。
 
 ### doc-map-manager —— 文档结构化索引与新鲜度验证
 
-**可观察行为**：为 docs/ 目录构建 SQLite 索引（标题/章节行号/面包屑 + 链接图谱 + 标签 + 新鲜度评分）；agent 用 `--grab`/`--lookup` 毫秒级取正文、`--context-mode` 查入站/出站链接、`--impact` 做修改前影响面分析、`--detect-changes` 找需要同步的关联文档；语义检索（ChromaDB/Zvec）可选增强，缺失自动降级标准库。
+**做什么**：为 docs/ 建 SQLite 索引（标题/行号/面包屑 + 链接图谱 + 标签 + 新鲜度评分）；`--grab`/`--lookup` 毫秒级取正文、`--impact` 影响面分析、`--detect-changes` 找需同步的关联文档、`--tag` 按标签检索；语义检索可选增强，缺失自动降级标准库。
 
-**用法**：说「文档索引」「这篇文档被谁引用」「改它影响哪些文档」「语义搜索文档」，agent 建索引后按问题选 grab/lookup/impact。
-
-**边界**：只管「建索引 + 查询 + 新鲜度/影响面」，给人看的可视化全图走 `knowledge-surface`，代码符号图走 `analysis-codegraph`；索引库 SQLite 禁止直接 Read，必须走 `query-index.py`。
+**边界**：只管「建索引 + 查询 + 新鲜度/影响面」；可视化全图走 `knowledge-surface`，代码符号图走 `analysis-codegraph`；索引库 SQLite 禁止直接 Read，必须走 `query-index.py`。
 
 ### github-kownledge-helper —— 本地 GitHub 仓库管家
 
-> **拼写说明**：`kownledge` 是历史拼写，目录名与安装名都用它，**不要**修正为 `knowledge`：改名会断已装用户的安装路径与全部引用。见到这个「错拼」保持原样。
+> **拼写说明**：`kownledge` 是历史拼写，目录名与安装名都用它，**不要**修正为 `knowledge`：改名会断已装用户的安装路径。见到保持原样。
 
-**可观察行为**：把第三方仓库收录成可检索的本地知识库：完整克隆进 `repos/`、同步顶层文档到 `docs/`、建索引与文档地图、原子维护 `manifest.json` 唯一事实源；`query` 走本地 git 实测回答 commit / tag / 版本号问题并附新鲜度标注（🟢/🟡/🔴）；`sync-to` 可把单个仓镜像到任意绝对路径（含 `.git`）。
+**做什么**：把第三方仓库收录成可检索的本地知识库：完整克隆、同步顶层文档、建索引与文档地图、原子维护 `manifest.json` 唯一事实源；`query` 走本地 git 实测回答 commit/tag/版本号问题并附新鲜度标注；`sync-to` 镜像到任意绝对路径。
 
-**用法**：说「把这个仓收录进来」「这仓最近动了什么」「这仓有哪些文档」「把 X 仓镜像到 D 盘」，agent 走 CLI（`add` / `update` / `update-all` / `query` / `query-all` / `sync-manifest` / `sync-docs` / `verify-docs` / `sync-to`）。
-
-**边界**：只读追踪，**绝不改第三方仓库源码**（除非显式要求 patch）；本机路径一律走项目根 `.agents/.env`，正文与代码零硬编码；跨介质快照归档交给 `generic-storage-sync`，本技能只出指针不直接调介质。技能装到用户项目后，`repos/`、`docs/`、`manifest.json` 是使用者项目的数据，不随技能分发。
+**边界**：只读追踪，绝不改第三方仓库源码；本机路径一律走项目根 `.agents/.env`；`repos/`、`docs/`、`manifest.json` 是使用者项目的数据，不随技能分发。
 
 ### generic-storage-sync —— 通用异构存储同步
 
-**可观察行为**：介质透明的快照引擎。`pack` 把仓库打成 git bundle + SHA-256 进缓冲盘，`push` 两阶段提交推到介质（物理盘 / 挂载盘 / SFTP / SMB / 网盘），`pull` 拉回还原；索引账本只记每仓当前版本，历史版本以介质目录为准；`diff` 出漂移清单（toUpload / toTrash / upToDate），`prune` 淘汰超量旧版本，`clean-trash` 回收冷却期满的残卷。
-新介质只需按驱动 SPI 继承 `BaseDriver` 并跑合规套件。
+**做什么**：介质透明的快照引擎：`pack`（git bundle + SHA-256）→ `push` 两阶段提交到介质 → `pull` 还原；索引账本记每仓当前版本，`diff` 出漂移清单，`prune`/`clean-trash` 淘汰与回收；新介质按驱动 SPI 继承 `BaseDriver` 跑合规套件即接入。
 
-**用法**：说「把这个仓备份到网盘」「同步断了怎么续」「旧快照什么时候能清」「接夸克网盘怎么写驱动」，agent 走 `scripts/sync_cli.mjs`（`target` / `pack` / `push` / `pull` / `status` / `diff` / `prune` / `clean-trash` / `clean-staging`）。
+**边界**：**物理删除只有一个出口**（`clean-trash --yes` 且冷却期满），其余一律软删除进 `.trash/`；`prune`/`clean-trash` 默认 dry-run。第三方网盘驱动必须跑通合规套件。
 
-**边界**：**物理删除只有一个出口**：`clean-trash --yes` 且冷却期满（窗口 `[0, TTL)`，恰好等于 TTL 即到期）才真正删文件，其它路径一律软删除进 `.trash/`；`prune` 与 `clean-trash` 默认 dry-run，只报清单与可释放字节数。索引 schema 的唯一事实源是 `index_store.mjs`，驱动层只做字节透传。第三方网盘驱动（百度 / 夸克）由对应 Agent 按驱动 SPI 实现并接入，必须跑通技能自带的合规套件；没有自定义驱动时用内置本地驱动也能跑通全链路。
+### media-study —— 媒体 → 笔记 + 标签 + 入库（视频/播客/音频/图片图集）
 
-### media-study —— 媒体学习加工（视频/播客/音频/图片图集）
+**做什么**：转写+摸底+逐章深挖抽帧 → `note.md`（kb-entry frontmatter、`[mm:ss]` 时间戳、tags）+ `transcript.md` + 关键帧；时间戳按「画面编号卡/烧录字幕 > 转写时间轴」取；交付前跑自检（note-only 自动降级）；建索引后按标签可检索。**不问学习者画像**——入库归档是无状态沉淀。
 
-**可观察行为**：把一个媒体文件加工成可直接用的学习材料：转写+全片采样摸底 → 按章节深挖关键段并抽关键帧 → 产出图文笔记 `note.md` 与结构化学习包 `study/`（必产导航、逐主题原理深挖、术语速查；选配概念迁移表、题库、动手验收标准、前置知识清单）。每个数字标时间戳可溯源，`[填空]` 标出必须学习者本人补真实经历的位置。时间戳来源按「画面编号卡/烧录字幕 > 转写自带时间轴」取（静态图片/图集走无时间轴档，锚换成图号/页码），交付前跑 `scripts/check-output.py` 自检四类机械项。note.md 头部带 kb-entry 契约 frontmatter（doc_type=study-note），转写另存 transcript.md，kb-rag 靠这两个直接索引。
+**边界**：机械层复用宿主已有媒体工具，既无 ASR 又无字幕文件才停下；不做剪辑渲染；**不做定制学习**——走 study-plan。
 
-**用法**：说「视频学习」「看视频学」「整理视频笔记」「视频转学习包」「这个视频讲了什么」，agent 先问学习者画像（背景/目标/缺口），再走五步：立档 → 摸底 → 深挖 → 笔记 → 学习包 → 自检交付。画像只影响选配模块，必产三件可先开工。
+### study-plan —— 笔记 → 学习计划（按画像裁剪学习包）
 
-**边界**：机械层复用宿主已有媒体工具（video-agent-kit / video2code / 宿主自带多模态 ASR / OCR / ffmpeg 降级），既无 ASR 又无字幕文件才停下报告，不手搓 ASR；不做剪辑渲染，不管出题评分训练循环。
+**做什么**：输入可溯源笔记，按学习者画像三问裁剪产出 `study/` 学习包——导航、原理深挖、术语速查必产；迁移表、题库、验收标准、前置清单按画像选配。不可溯源的笔记打回补锚，不加工。
+
+**边界**：输入是**笔记而非媒体**；笔记太薄时明说「学习包质量受笔记质量上限约束」；学习目标没说必问。
+
+### win-shell-craft —— Windows/MSYS 环境跑 agent 任务的工程坑
+
+**做什么**：可判定的环境铁律与反例对照——后台跑链喂 EOF 加限时；正则扫描不信机器 grep；含 `\` 的脚本落成文件；printf 数据走 `%s`；原生 git 走 cygpath 真实路径；`$0` 先绝对化；usage 切片联动。
+
+**边界**：只覆盖 Windows/Git Bash/MSYS/PowerShell 环境差异层；业务域的坑在各域技能自己的 references 里。
+
+### gate-craft —— 检查器/门禁脚本与代码审计的工程铁律
+
+**做什么**：检查器可信度 = 假阴性率，铁律全由此推出——路径防逃逸真包含；截断视图禁删；活实例探测；lookbehind 承重墙 + 阴性样本集；外部命令逐条查退出码；selftest 契约；豁免标记双消费者；文档口径四反模式（权威表滞后/fix 禁 docs-only/合并回潮/工具面不同步）。
+
+**边界**：管检查器与审计工程纪律；规则立法流程归 vibe-coding-standards，文档读者口径归 human-docs，会话蒸馏归 session-distiller。
 
 ### kb-distill —— 采集条目蒸馏成 KB 语料
 
-**可观察行为**：读 web-harvest 采集条目（raw.html + metadata.json sidecar）→ trafilatura 抽正文出 `article.md`（契约 frontmatter：archive_sha 回指采集条目、doc_type、来源/作者/发布时间）→ assets 随行复制、图片引用重写为本地路径；图片流文章自动补「图集」节。幂等判据 = 内容 sha + 蒸馏版本，技能升级自动刷新语料。
+**做什么**：读 web-harvest 采集条目 → trafilatura 抽正文出 `article.md`（契约 frontmatter + archive_sha 溯源幂等）→ assets 随行、图片引用重写为本地路径；图片流文章自动补图集节。增量扫描有界。
 
-**用法**：说「入库知识库」「蒸馏文章」，agent 跑 `uv run scripts/distill.py "<采集条目或采集根>" --out "<KB根>"`；增量扫描有界（默认 200 条/次）。
-
-**边界**：只做格式归一，不做摘要/学习蒸馏（学习技能的事）；质量信号（ratio<0.3）照常入库只标 warning；KB 是派生层，随时可用采集 zip 全量重建。
+**边界**：只做格式归一，不做摘要/学习蒸馏；KB 是派生层，随时可用采集 zip 全量重建。
 
 ### kb-rag —— KB 语料段落级向量检索
 
-**可观察行为**：扫 KB 树按 doc_type 分块嵌入 ChromaDB（article 按标题层级+递归 ~500 字；transcript/study-note 按时间窗/段落、chunk 带时间戳可回跳媒体位置），manifest（内容 sha+模型+分块版本）幂等增量、自动清理失效条目；search 输出带 provenance（路径/doc_type/标题/来源 URL/时间戳/引句/score），`--with-docmap` 在入口层合并 docmap 关键词腿。
+**做什么**：按 doc_type 分块嵌入 ChromaDB（article 按标题层级、transcript/study-note 按时间窗、chunk 带时间戳可回跳）；manifest 幂等增量、自动清理失效条目；search 带 provenance，`--with-docmap` 入口层合并关键词腿。
 
-**用法**：说「知识库检索」「语义搜索」，先 `python scripts/ingest.py "<KB根>"` 建索引，再 `python scripts/search.py -q "…" --kb "<KB根>"`；重跑 ingest 应全 skip。`--serve` 常驻模式供 kb-mcp 热查询（模型只加载一次）。
-
-**边界**：只做段落级召回，文档导航/新鲜度/影响面归 doc-map-manager（入口层合并、互不改造）；不自建 BM25；换 embedding 模型 = 全量重建 collection。
+**边界**：只做段落级召回，导航/新鲜度/影响面归 doc-map-manager；不自建 BM25；换 embedding 模型 = 全量重建。
 
 ### kb-mcp —— 知识库 MCP 接口面
 
-**可观察行为**：stdio MCP 服务器暴露三工具：kb_search（带 provenance 的语义命中）、kb_fetch（取条目全文，防路径逃逸、上限 1MB）、kb_stats（语料概览）。薄壳零状态：转发兄弟技能 kb-rag，`--serve` 驻留会话让后续查询毫秒级。
+**做什么**：stdio MCP 服务器暴露六工具（kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show），薄壳零状态转发兄弟技能 kb-rag；`--serve` 驻留会话热查询。
 
-**用法**：宿主 MCP 配置 `command: uv, args: ["run", <技能目录>/scripts/kb_mcp.py], env: {KB_DISTILL_DIR: <KB根>}`；检索子进程跑在宿主 Python 上（`KB_PYTHON` 须装有 chromadb/sentence-transformers）。
-
-**边界**：只做接口面不含检索逻辑；MCP 不自动建索引：语料更新后先跑 kb-rag 的 ingest。
+**边界**：只做接口面不含检索逻辑；MCP 不自动建索引——语料更新后先跑 kb-rag 的 ingest。
 
 ### kb-flow —— 知识库流水线编排
 
-**可观察行为**：`node scripts/kb.mjs <命令>` 统一入口十二命令：harvest（采集）/ distill（蒸馏）/ index --rebuild（双索引）/ search（两腿合并带 provenance）/ nav（导航）/ **status**（运营全景：语料/索引/新鲜度，更新未索引标 ⚠）/ **list**（语料清单按来源类型过滤）/ **show**（取全文）/ **related --impact**（引用关联与影响面）/ **verify**（语料↔采集 sha 对账 + zip 在档）/ **doctor**（依赖/索引一致性体检给修复提示）/ **remove --yes**（受控下架自动 reconcile）+ config（全链配置总览含来源层级与存储目标，`--json` 机器可读）/ **sync**（sync-tasks 驱动备份到网盘：日期桶快照、无变更跳过、保留 N 桶、备份不镜像删除，引擎=百度 transfer.mjs 分片续传）；失败即中止流水线并透传退出码。纯转发零业务逻辑，配置走用户级环境变量（KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR）。
+**做什么**：`node scripts/kb.mjs <命令>` 统一入口（harvest / distill / index / search / nav / status / list / show / related / verify / doctor / remove / config / sync），失败即中止并透传退出码；纯转发零业务逻辑，配置走用户级环境变量。
 
-**用法**：说「知识库流水线」「跑一遍知识库」「重建索引」，agent 按流程纪律走：harvest → distill → index → search；语料有任何更新必先 index（幂等，重复跑无副作用）。
-
-**边界**：只做编排与流程指导，各阶段逻辑全在兄弟技能；数据放置表/配置契约/MCP 注册/扩模态接入位 → `references/pipeline-map.md`。
+**边界**：各阶段逻辑全在兄弟技能；语料有任何更新必先 index（幂等）；数据放置表/配置契约/MCP 注册 → `references/pipeline-map.md`。
 
 ### web-harvest —— 网页采集存档
 
-**可观察行为**：给一个 URL 把原站内容原样爬回本机「Web 采集」文件夹：来源文件夹/日期_标题 组织 + Civitai 式 metadata.json sidecar + zip 包（PK 魔数校验）；微信公众号文章一等公民，也支持通用网页与浏览器另存的 HTML；stdout 一行 JSON 契约，进度与警告走 stderr。
+**做什么**：给一个 URL 把原站内容原样爬回本机「Web 采集」文件夹：来源/日期_标题组织 + metadata sidecar + zip 包（PK 魔数校验）；微信公众号一等公民；stdout 一行 JSON 契约。
 
-**用法**：说「爬微信文章」「采集这个网页」「存档这个链接」，agent 直接执行 `scripts/harvest.mjs`；JS 渲染页抓不全时走浏览器路线，拿到渲染后完整 HTML 再 `pack`。
-
-**边界**：只管采集，学习/摘要/markdown 转换归学习技能（从条目的 `index.html` / `raw.html` 自行解析），两边不耦合。
+**边界**：只管采集，学习/摘要/markdown 转换归学习技能，两边不耦合；JS 渲染页需先经浏览器拿到渲染后完整 HTML。
 
 ## 仓库结构
 
@@ -445,7 +420,10 @@ holy-agents-kits/
 │   ├── github-kownledge-helper/    SKILL.md + references/ + scripts/（CLI + 库 + 命令 + 测试）
 │   ├── generic-storage-sync/       SKILL.md + references/ + SPEC.md + scripts/（驱动 + 协调器 + 生命周期 + CLI）
 │   ├── web-harvest/                SKILL.md + references/ + scripts/（含 test/）+ .env.example
-│   ├── media-study/                SKILL.md + references/（工具对照 + 笔记格式 + 学习包规范）+ scripts/（产物自检）
+│   ├── media-study/                SKILL.md + references/（工具对照 + 笔记格式 + frontmatter 模板）+ scripts/（产物自检）
+│   ├── study-plan/                 SKILL.md + references/（学习包规范）
+│   ├── win-shell-craft/            SKILL.md + references/（环境坑案例集）
+│   ├── gate-craft/                 SKILL.md + references/（审计翻车案例集）
 │   ├── kb-distill/                 SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-rag/                     SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-mcp/                     SKILL.md + references/ + scripts/kb_mcp.py + .env.example
@@ -467,11 +445,7 @@ https://github.com/monsterbude123/holy-agents-kits/issues/new
 npx holy-agents-kits feedback
 ```
 
-这个入口跟着技能走，其他机器上的 agent 也能看到：
-
-- 本仓每个 `SKILL.md` 末尾有一行仓库级反馈入口，技能被复制到哪都带着它（自产技能走 skill-creator-v2 的 `scaffold --source` 写自己的来源，不会误标本仓）
-- 安装器每次安装都会打印入口，并在安装目录根下写一份 `FEEDBACK.md`
-- `list` 与 `feedback` 命令都会打印入口
+这个入口跟着技能走：每个 `SKILL.md` 末尾自带它（自产技能走 skill-creator-v2 的 `scaffold --source` 写自己的来源），安装器装完打印入口并写 `FEEDBACK.md`，`list`/`feedback` 命令也会打印。
 
 标题前缀写技能名（如 `[git-selective-branch-sync]`），跨技能问题写 `[kit]`。正文写清：哪份文件、任务原话、实际报错原文、期望结果、环境。不要贴凭据、token、内网地址或私有代码。
 
