@@ -11,7 +11,7 @@
 
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { get, load_env, resolveReposDir } from './envStrict.mjs';
+import { get, load_env, resolveReposDir, REPOS_DIR_ENV } from './envStrict.mjs';
 
 /** env 提供的项目根（保证存在 + 含 manifest.json） */
 export function projectRoot() {
@@ -30,6 +30,11 @@ export function projectRoot() {
  * 全局配置只对它自己指定的项目根生效（见 resolveReposDir 第 3 条）。
  */
 export function reposRoot(cwd = process.cwd()) {
+  // 显式 REPOS_DIR 完整决定了 repos 根,不再要求 SPACE 配置(issue:测试密封性——
+  // 测试用 beforeEach 把 REPOS_DIR 指到 tmp 夹具即可自足;此前会先在 load_env 的
+  // SPACE 强校验上炸掉,轮不到 REPOS_DIR 生效,新环境 npm test 直接红)
+  const fromEnv = String(process.env[REPOS_DIR_ENV] ?? '').trim();
+  if (fromEnv) return resolveReposDir(cwd);
   const root = getProjectRoot(cwd);
   return resolveReposDir(root);
 }
