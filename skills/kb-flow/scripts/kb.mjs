@@ -381,8 +381,8 @@ function runDoctor(rest) {
   const kb = kbRootOrDie();
   const envChecks = [];
   envChecks.push({ name: 'uv（蒸馏运行时）', ok: existsSyncUnknown('uv'), detail: existsSyncUnknown('uv') ? '' : 'pip install uv' });
-  const dep = spawnSync(PY(), ['-c', 'import chromadb, sentence_transformers'], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
-  envChecks.push({ name: '检索依赖（chromadb/sentence-transformers）', ok: dep.status === 0, detail: dep.status === 0 ? '' : (dep.stderr || '').trim().split('\n').slice(-1)[0] + ' ← 装到 KB_PYTHON 指向的环境' });
+  const dep = spawnSync(PY(), ['-c', 'import chromadb, fastembed'], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  envChecks.push({ name: '检索依赖（chromadb/fastembed）', ok: dep.status === 0, detail: dep.status === 0 ? '' : (dep.stderr || '').trim().split('\n').slice(-1)[0] + ' ← pip install chromadb fastembed（装到 KB_PYTHON 指向的环境）' });
   const mcOk = existsSyncUnknown(process.env.MINIO_MC_PATH || 'mc');
   envChecks.push({ name: 'mc（MinIO 归档，可选）', ok: mcOk, detail: mcOk ? '' : '未安装——磁盘/网盘归档需 mc' });
   const gitRoot = spawnSync('git', ['-C', kb, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', windowsHide: true });

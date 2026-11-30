@@ -105,10 +105,16 @@ function walkFiles(dir, out, depth) {
   for (const e of entries) {
     if (out.length >= MAX_FILES_PER_SKILL) return;
     const p = join(dir, e.name);
-    if (e.isDirectory()) {
+    let st;
+    try {
+      st = statSync(p); // 悬空符号链接会 ENOENT——跳过即可，不能让整门以堆栈崩掉
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) {
       if (SKIP_DIRS.has(e.name)) continue;
       walkFiles(p, out, depth + 1);
-    } else if (e.isFile() && TEXT_EXT.has(extname(e.name)) && statSync(p).size <= MAX_FILE_BYTES) {
+    } else if (st.isFile() && TEXT_EXT.has(extname(e.name)) && st.size <= MAX_FILE_BYTES) {
       out.push(p);
     }
   }
@@ -194,6 +200,22 @@ export function findHardCycle(adj) {
   return cycle;
 }
 
+// G3 邻接表：所有写了 requires-skills 的技能都进图（不看 owns——半声明技能的硬边同样构成环）
+export function hardAdjacency(registry) {
+  const adj = new Map();
+  for (const reg of registry) {
+    if (reg.requiresSkills.length) adj.set(reg.name, reg.requiresSkills);
+  }
+  return adj;
+}
+
+// G4：棘轮判定（纯函数，selftest 直测边界）
+export function ratchetViolations(undeclaredCount, baseline) {
+  return undeclaredCount > baseline
+    ? `未登记技能 ${undeclaredCount} 个 > 基线 ${baseline}（G4 棘轮只减不增）`
+    : null;
+}
+
 // ---------------------------------------------------------------------------
 // 自检：--selftest（夹具断言，不动仓库）
 // ---------------------------------------------------------------------------
@@ -235,15 +257,26 @@ function selftest() {
   ok("G2 optional 覆盖放行",
     uncoveredMentions(mk({ requiresOptional: ["b"], mentions: [{ target: "b", file: "f", line: 1 }] })).length === 0);
 
-  // ④ G3：硬依赖环 → 抓；经 optional 的互指不构成环
+  // ④ G3：硬依赖环 → 抓；经 optional 的互指不进硬图；半声明（无 owns）技能的硬边同样进图
   const cyc = new Map([["a", ["b"]], ["b", ["a"]]]);
   ok("G3 抓硬依赖环", Array.isArray(findHardCycle(cyc)));
   ok("G3 空图无环", findHardCycle(new Map()) === null);
-  const line = new Map([["a", ["b"]], ["b", ["c"]]]);
-  ok("G3 链式无环", findHardCycle(line) === null);
+  ok("G3 链式无环", findHardCycle(new Map([["a", ["b"]], ["b", ["c"]]])) === null);
+  const soft = hardAdjacency([
+    { name: "a", owns: ["x"], requiresSkills: ["b"], requiresOptional: [] },
+    { name: "b", owns: ["y"], requiresSkills: [], requiresOptional: ["a"] },
+  ]);
+  ok("G3 optional 互指不构成环", findHardCycle(soft) === null);
+  const half = hardAdjacency([
+    { name: "a", owns: [], requiresSkills: ["b"], requiresOptional: [] },
+    { name: "b", owns: ["y"], requiresSkills: ["a"], requiresOptional: [] },
+  ]);
+  ok("G3 半声明技能的硬边也进环检测", Array.isArray(findHardCycle(half)));
 
-  // ⑤ G4：基线边界（=放行 / >抓由调用方比较，这里钉死语义）
-  ok("G4 语义：等于基线放行", 16 <= UNDECLARED_BASELINE && UNDECLARED_BASELINE === 16);
+  // ⑤ G4：棘轮边界（基线 = UNDECLARED_BASELINE）
+  ok("G4 棘轮：等于基线放行", ratchetViolations(UNDECLARED_BASELINE, UNDECLARED_BASELINE) === null);
+  ok("G4 棘轮：低于基线放行", ratchetViolations(UNDECLARED_BASELINE - 1, UNDECLARED_BASELINE) === null);
+  ok("G4 棘轮：超基线拦截", ratchetViolations(UNDECLARED_BASELINE + 1, UNDECLARED_BASELINE) !== null);
 
   if (failures.length) {
     console.error("check-skill-graph 自检失败：");
@@ -315,20 +348,16 @@ function main() {
     }
   }
 
-  // G3：硬依赖无环
-  const adj = new Map();
-  for (const reg of registry) {
-    if (reg.owns.length && reg.requiresSkills.length) adj.set(reg.name, reg.requiresSkills);
-  }
-  const cycle = findHardCycle(adj);
+  // G3：硬依赖无环（半声明技能的硬边同样进图）
+  const cycle = findHardCycle(hardAdjacency(registry));
   if (cycle) problems.push(`硬依赖成环（G3）：${cycle.join(" → ")} —— 上层可调下层，下层不得反向硬依赖（改 optional 或收敛职责）`);
 
   // G4：未登记棘轮
   const undeclared = registry.filter((r) => !r.owns.length).map((r) => r.name);
-  if (undeclared.length > UNDECLARED_BASELINE) {
+  const ratchet = ratchetViolations(undeclared.length, UNDECLARED_BASELINE);
+  if (ratchet) {
     problems.push(
-      `未登记技能 ${undeclared.length} 个 > 基线 ${UNDECLARED_BASELINE}（G4 棘轮只减不增）：` +
-      `${undeclared.join(", ")} —— 新技能必须自带 owns/requires 声明；存量补声明见 AGENTS.md`
+      `${ratchet}：${undeclared.join(", ")} —— 新技能必须自带 owns/requires 声明；存量补声明见 AGENTS.md`
     );
   }
 

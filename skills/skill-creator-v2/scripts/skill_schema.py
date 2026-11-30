@@ -554,6 +554,13 @@ def validate_skill(
             add("error", "frontmatter.owns",
                 "`owns` 必须非空——空列表不算登记（不想登记就不声明，由 check-skill-graph 棘轮管）")
 
+    # 登记成套：写了 requires-* 却不写 owns = 半声明（门禁 G2 对它静默、依赖信息半真、环检测漏边）
+    fm = info.frontmatter or {}
+    has_requires = any(k in fm for k in ("requires-skills", "requires-optional"))
+    if has_requires and not _frontmatter_list(fm.get("owns")):
+        add("error", "frontmatter.requires",
+            "声明了 requires-* 就必须同时声明非空 `owns`（登记成套；不想登记就两个都别写）")
+
     # ---- name ----------------------------------------------------------
     name = info.name
     if not name:

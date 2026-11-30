@@ -209,19 +209,17 @@ def docmap_hits(kb_root: Path, query: str) -> list[dict]:
     titles = [h["title"] for h in headings]
     scored: dict[str, dict] = {}
     for kw in probes:
-        # partial_ratio：短词命中长标题里的子串也给满分（默认 WRatio 有长度惩罚，只给 60 分）
-        best = rf_process.extractOne(kw, titles, scorer=fuzz.partial_ratio, score_cutoff=55)
-        if not best:
-            continue
-        choice, score = (best[0], best[1]) if isinstance(best, tuple) else (best, 100.0)
-        idx = titles.index(choice)
-        h = headings[idx]
-        s = round(float(score) / 100, 3)
-        prev = scored.get(h["relpath"])
-        if not prev or s > prev["score"]:
-            scored[h["relpath"]] = {"path": h["relpath"], "doc_type": "keyword-heading",
-                                    "heading": h["title"], "lines": f"L{h['line']}",
-                                    "score": s, "quote": ""}
+        # partial_ratio：短词命中长标题里的子串也给满分（默认 WRatio 有长度惩罚，只给 60 分）。
+        # extract（非 extractOne）取前 3：并列分时 extractOne 永远只回第一个——同名标题条目被无声吞掉
+        for choice, score, idx in rf_process.extract(kw, titles, scorer=fuzz.partial_ratio,
+                                                     score_cutoff=55, limit=3):
+            h = headings[idx]
+            s = round(float(score) / 100, 3)
+            prev = scored.get(h["relpath"])
+            if not prev or s > prev["score"]:
+                scored[h["relpath"]] = {"path": h["relpath"], "doc_type": "keyword-heading",
+                                        "heading": h["title"], "lines": f"L{h['line']}",
+                                        "score": s, "quote": ""}
     hits = sorted(scored.values(), key=lambda x: -x["score"])[:8]
     return hits or [{"note": "关键词腿无命中（标题模糊匹配未过阈值）"}]
 
@@ -229,7 +227,9 @@ def docmap_hits(kb_root: Path, query: str) -> list[dict]:
 def corpus_headings(kb_root: Path) -> list[dict]:
     """扫 KB 树的 md 文件取标题（含行号）——关键词腿的数据源；上限 2000 文件防无界扫描。"""
     out: list[dict] = []
-    skip = {".kb", ".docmap", ".git", "node_modules", "images", "study"}
+    # 不跳 study/：向量腿（ingest）索引全树，关键词腿同边界——两腿对同一棵树给一致的覆盖，
+    # 任何一边多跳一个目录都会造成「向量腿能中、关键词腿无命中」的静默不一致
+    skip = {".kb", ".docmap", ".git", "node_modules", "images"}
     for path in sorted(kb_root.rglob("*.md")):
         if any(part in skip for part in path.parts):
             continue
