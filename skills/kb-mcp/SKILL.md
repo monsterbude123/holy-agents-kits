@@ -2,6 +2,9 @@
 name: kb-mcp
 description: 知识库 MCP 服务器（kb-mcp）——把 kb-rag 检索能力以 MCP 工具暴露给任意 Agent 宿主（stdio）：kb_search（语义检索带 provenance，可并 docmap 关键词腿）、kb_fetch（取全文/条目）、kb_stats（语料概览）。薄壳零状态：转发兄弟技能 kb-rag 的 CLI，索引与检索逻辑都在 kb-rag。触发词：kb-mcp、知识库 MCP、注册知识库服务器。
 license: MIT
+owns: [kb-mcp-tools]
+requires-skills: [kb-rag]
+requires-optional: [kb-flow, kb-distill, doc-map-manager, skill-creator-v2]
 ---
 
 # kb-mcp
@@ -27,7 +30,7 @@ license: MIT
 
 - `<技能安装目录>`：宿主告知的技能位置（本仓库开发副本 `skills/kb-mcp/`）
 - `<KB根>`：知识库根目录（与 kb-distill/kb-rag 共用 `KB_DISTILL_DIR` 一键）
-- 检索子进程跑在系统 Python 上的 kb-rag 脚本（chromadb/torch 在宿主环境，不在本进程）；
+- 检索子进程跑在系统 Python 上的 kb-rag 脚本（chromadb/fastembed 在宿主环境，不在本进程）；
   `python` 不在 PATH 时配 `KB_PYTHON`；兄弟技能不在同级目录时配 `KB_RAG_SCRIPTS`
 - 可选键（对照 `.env.example`，三级 .env 链同样生效）
 

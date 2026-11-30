@@ -5,6 +5,7 @@
 // 配置: KB_DISTILL_DIR / KB_PYTHON / WEB_HARVEST_DIR（三级 .env 链，见 references/pipeline-map.md）
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -85,9 +86,11 @@ const COMMANDS = {
     build: (rest) => {
       const kb = kbRootOrDie();
       const rebuild = rest.includes('--rebuild');
+      // 两步：向量索引（kb-rag）→ 导航索引（docmap）。语料没变时 docmap 索引同样不变——
+      // 用语料指纹（manifest 的 sha 汇总）判定，跳过 docmap 那步（实测它也要 ~20s 加载模型）。
       return [
-        [PY(), [join(SIB('kb-rag'), 'ingest.py'), kb, ...(rebuild ? ['--rebuild'] : [])]],
-        [PY(), [join(SIB('doc-map-manager'), 'build-index.py'), '--docs-dir', kb]],
+        [PY(), [join(SIB('kb-rag'), 'ingest.py'), kb, ...(rebuild ? ['--rebuild'] : [])], 'vector'],
+        [PY(), [join(SIB('doc-map-manager'), 'build-index.py'), '--docs-dir', kb], 'docmap'],
       ];
     },
   },
@@ -273,7 +276,11 @@ async function runSyncTask(task, dry) {
   try {
     const { resolveToken, listDir } = await import(pathToFileURL(join(SIB('baidu-netdisk-mcp'), 'xpan-api.mjs')).href);
     const token = resolveToken();
-    const entries = await listDir(token, `/apps/bdpan/${task.remote_base}`, 200);
+    let entries = null;
+    for (let attempt = 1; attempt <= 3 && !entries; attempt++) {
+      try { entries = await listDir(token, `/apps/bdpan/${task.remote_base}`, 200); }
+      catch (e) { if (attempt === 3) throw e; await new Promise((r) => setTimeout(r, 2000 * attempt)); } // 瞬时网络失败重试
+    }
     const buckets = (entries || []).map((e) => (e.server_filename || e.filename || String(e.path || '').split('/').pop()))
       .filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n));
     const doomed = pruneBuckets(buckets, task.retention);
@@ -283,7 +290,7 @@ async function runSyncTask(task, dry) {
       log(`保留剪枝: 删 ${doomed.length} 个旧桶（${doomed.join('、')}）exit=${rm.status}`);
     }
   } catch (e) {
-    log(`⚠ 剪枝跳过（不致命）: ${e.message}`);
+    log(`⚠ 剪枝跳过（不致命，保留策略本次未执行）: ${e.message}`);
   }
 
   // 成功才落 state（files=本次全量 sha 表；下次 diff 以此为基准）
@@ -306,12 +313,12 @@ function renderStatus(rest) {
   if (rest.includes('--json')) return jsonOut(s);
   console.log('=== KB 状态 ===');
   console.log(`  KB 根: ${kb}`);
-  console.log(`  语料: ${s.mdFiles} md | 索引: ${s.indexedFiles} 文件 / ${s.chunks} chunks | 模型: ${s.model}`);
-  console.log(`  按类型: ${JSON.stringify(s.byDocType)} | 按来源: ${JSON.stringify(s.bySource)}`);
-  console.log(`  最近索引: ${s.lastIndexedAt || '从未'}`);
-  console.log(`  新鲜度: ${s.staleCount === 0 ? '✓ 一致' : `⚠ ${s.staleCount} 个未索引（先跑 index）`}`);
-  console.log(`  docmap: ${s.docmapBuilt ? '✓ 已建' : '✗ 未建'}`);
-  if (s.staleSample.length) console.log(`  未索引样例: ${s.staleSample.join(' | ')}`);
+  console.log(`  语料: ${s.md_files} md | 索引: ${s.indexed_files} 文件 / ${s.chunks} chunks | 模型: ${s.model}`);
+  console.log(`  按类型: ${JSON.stringify(s.by_doc_type)} | 按来源: ${JSON.stringify(s.by_source)}`);
+  console.log(`  最近索引: ${s.last_indexed_at || '从未'}`);
+  console.log(`  新鲜度: ${s.stale_count === 0 ? '✓ 一致' : `⚠ ${s.stale_count} 个未索引（先跑 index）`}`);
+  console.log(`  docmap: ${s.docmap_built ? '✓ 已建' : '✗ 未建'}`);
+  if (s.stale_sample.length) console.log(`  未索引样例: ${s.stale_sample.join(' | ')}`);
   return 0;
 }
 
@@ -433,7 +440,7 @@ function printConfig(rest) {
     ['导航索引位置', '(派生) <KB根>/.docmap', join(kb || '', '.docmap'), '随 KB 树', kbOk(join(kb || '', '.docmap', 'docmap.db'))],
     ['检索/索引解释器', 'KB_PYTHON', PY(), sourceOf('KB_PYTHON'), PY() === 'python' || existsSync(PY()) ? '可用' : '不可用'],
     ['向量模型', 'KB_EMBEDDING_MODEL', process.env.KB_EMBEDDING_MODEL || 'BAAI/bge-small-zh-v1.5（默认）', sourceOf('KB_EMBEDDING_MODEL'), ''],
-    ['docmap 脚本', 'DOCMAP_SCRIPT', process.env.DOCMAP_SCRIPT || join(SIB('doc-map-manager'), 'query-index.py') + '（内置探测）', process.env.DOCMAP_SCRIPT ? sourceOf('DOCMAP_SCRIPT') : '内置探测', ''],
+    ['docmap 脚本', '(同级探测)', join(SIB('doc-map-manager'), 'query-index.py'), '随技能安装位置', existsSync(join(SIB('doc-map-manager'), 'query-index.py')) ? '可用' : '缺失'],
     ['快照保留数', 'STORAGE_MAX_RETAINED_SNAPSHOTS', process.env.STORAGE_MAX_RETAINED_SNAPSHOTS || '2（默认）', sourceOf('STORAGE_MAX_RETAINED_SNAPSHOTS'), ''],
     ['回收站冷却', 'STORAGE_TRASH_TTL_DAYS', process.env.STORAGE_TRASH_TTL_DAYS || '7 天（默认）', sourceOf('STORAGE_TRASH_TTL_DAYS'), ''],
     ['mc 客户端', 'MINIO_MC_PATH', process.env.MINIO_MC_PATH || 'mc（PATH）', sourceOf('MINIO_MC_PATH'), existsSyncUnknown(process.env.MINIO_MC_PATH || 'mc') ? '可用' : '未安装（MinIO 归档未接）'],
@@ -511,13 +518,43 @@ function main(argv) {
     console.error(`✗ ${e.message}`);
     return 1;
   }
-  for (const [command, args] of steps) {
+  for (const step of steps) {
+    const [command, args, tag] = step;
+    if (tag === 'docmap' && docmapUpToDate(kbRootOrDie())) {
+      console.error('[kb-flow] ▶ docmap 索引跳过（语料指纹未变，索引仍是最新）');
+      continue;
+    }
     logStep(command, args);
     const r = spawnSync(command, args, { stdio: 'inherit', shell: false, windowsHide: true });
     if (r.error) { console.error(`✗ 无法启动 ${command}: ${r.error.message}`); return 1; }
     if (r.status !== 0) { console.error(`✗ ${cmd} 阶段失败（exit=${r.status}），流水线中止`); return r.status || 1; }
+    if (tag === 'docmap') markDocmapSynced(kbRootOrDie());
   }
   return 0;
+}
+
+/** 语料指纹：manifest 里 (rel, sha) 排序后的摘要——变了就得重建 docmap 索引。
+ *  manifest.json 是**扁平** {relpath: {sha,...}}（不是 {data:{...}} 包装形态）。 */
+function corpusFingerprint(kbRoot) {
+  const m = readJsonSafe(join(kbRoot, '.kb', 'manifest.json'));
+  if (!m || typeof m !== 'object') return null;
+  const map = (m.data && typeof m.data === 'object') ? m.data : m; // 兼容两种形态
+  const entries = Object.entries(map).filter(([k, v]) => v && typeof v === 'object' && v.sha);
+  if (!entries.length) return null;
+  const parts = entries.map(([rel, v]) => `${rel}:${v.sha}`).sort();
+  return createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
+}
+function docmapUpToDate(kbRoot) {
+  if (!existsSync(join(kbRoot, '.docmap', 'docmap.db'))) return false;
+  const marker = readJsonSafe(join(kbRoot, '.kb', 'docmap-synced.json'));
+  return Boolean(marker && marker.fingerprint && marker.fingerprint === corpusFingerprint(kbRoot));
+}
+function markDocmapSynced(kbRoot) {
+  const fp = corpusFingerprint(kbRoot);
+  if (!fp) return;
+  mkdirSync(join(kbRoot, '.kb'), { recursive: true });
+  writeFileSync(join(kbRoot, '.kb', 'docmap-synced.json'),
+    JSON.stringify({ fingerprint: fp, at: new Date().toISOString() }, null, 1) + '\n', 'utf8');
 }
 const logStep = (command, args) => {
   console.error(`[kb-flow] ▶ ${command} ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}`);

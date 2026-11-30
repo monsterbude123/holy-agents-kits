@@ -152,7 +152,7 @@ mindmap
 | `fy-newapi-cli` | 在终端运维 new-api：用户、渠道、Token、日志、套餐 | 「登进 new-api 看下渠道」「给它建个 API key」 |
 | `human-docs` | 文档按读者分离：给人看的表达层 + 给 agent 的记忆层 | 「写份给人看的文档」「这笔记下个上下文就忘了」 |
 | `knowledge-surface` | 把 Markdown 文档库变成一眼全图 + 披露式明细的可探索界面 | 「把这堆文档做成脑图」「给我个能钻进去的知识图谱」 |
-| `doc-map-manager` | 给 docs/ 建结构化索引（SQLite + 链接图谱 + 新鲜度评分），agent 检索文档的唯一入口：grab/lookup/语义搜索 + 影响面分析 | 「文档索引」「这篇文档被谁引用」「改它影响哪些文档」「语义搜索文档」 |
+| `doc-map-manager` | 给 docs/ 建结构化索引（SQLite + 链接图谱 + 新鲜度评分），agent 检索文档的唯一入口：grab/lookup/语义搜索（限 docs/ 项目文档；KB 语料语义检索走 kb-rag）+ 影响面分析 | 「文档索引」「这篇文档被谁引用」「改它影响哪些文档」「语义搜索文档」 |
 | `skill-creator-v2` | 开发、拆分、校验、评测 Skill 本身 | 「写一个 skill」「SKILL.md 太长」 |
 | `codebase-slimming` | 巨石代码库消肿与安全拔除：全景摸底五张账本 → 三权分立定靶心 → 剪断寄生 → 整包拔除 → 门禁棘轮，数万行真实净减 | 「代码库太臃肿」「老代码整包下线」「死代码排查」「代码分布摸底」 |
 | `session-distiller` | 从完整会话历史蒸馏可验证、可复用的技能包，附错误路径诊断与反向提示词 | 「把这次会话提炼成 skill」「蒸馏会话」「诊断 agent 反复道歉」 |
@@ -163,7 +163,7 @@ mindmap
 | `generic-storage-sync` | 通用异构存储同步引擎：驱动 SPI 抽象（本地/网盘/云盘各写一份即可接入）、索引账本、两阶段提交协调器、快照生命周期淘汰与安全清理；物理删除只有一个出口且需显式确认 | 「把这些东西同步到网盘」「同步失败了怎么续上」「旧快照什么时候能清」「接一个新介质怎么写驱动」 |
 | `media-study` | 把一个媒体（视频/播客/音频/图片图集）加工成可直接用的学习材料：转写+全量摸底 → 按章节/主题深挖关键段并抽关键帧 → 图文笔记 note.md（含 kb-entry 契约 frontmatter）+ 学习包 study/（导航、原理深挖、术语速查必产，概念迁移表、题库、验收标准、前置清单按需组合）；机械层复用宿主已有工具，不剪辑不渲染 | 「视频学习」「看视频学」「整理视频笔记」「视频转学习包」「这个视频讲了什么」「播客笔记」「图片讲解」「媒体转学习包」 |
 | `kb-distill` | 采集条目蒸馏成 KB 语料：trafilatura 抽正文出 article.md（契约 frontmatter + archive_sha 溯源幂等），assets 随行，图片流文章自动补图集；只做格式归一，与学习解耦 | 「入库知识库」「蒸馏文章」「采集转markdown」「文章入库」 |
-| `kb-rag` | KB 语料段落级向量召回：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，--with-docmap 入口层合并关键词腿（不自建 BM25） | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
+| `kb-rag` | KB 语料语义检索唯一权威（块级召回+标题导航）：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，关键词腿内置（rapidfuzz），--nav 标题级导航 | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
 | `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show 六工具薄壳，驻留会话热查询，路径逃逸防护；检索逻辑在 kb-rag、运营逻辑在 kb-flow | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
 | `kb-flow` | 知识库流水线编排：kb.mjs 一条命令串 采集→蒸馏→双索引→混合检索，流程纪律与全局配置契约的可见面；纯转发零业务逻辑 | 「知识库流水线」「入库知识库」「知识库检索」「重建索引」「跑一遍知识库」 |
 | `web-harvest` | 网页采集存档：原站内容原样爬回本机（原始 HTML + 图片资产 + metadata sidecar + zip 包），微信公众号一等公民；只管采集，与学习解耦 | 「爬微信文章」「采集这个网页」「存档这个链接」「离线保存文章」 |

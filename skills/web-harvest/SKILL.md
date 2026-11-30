@@ -2,6 +2,9 @@
 name: web-harvest
 description: 网页采集存档技能——给一个 URL（微信公众号文章一等公民，也支持通用网页/浏览器另存的 HTML），把原站内容原样爬回本机「Web 采集」文件夹：来源文件夹/日期_标题 组织 + Civitai 式 metadata.json sidecar + zip 包（PK 魔数校验），供后续学习技能离线消费。只管采集，不做学习/摘要/markdown 转换（与学习解耦）。适用于「爬微信文章」「采集这个网页」「存档这个链接」「web采集」「离线保存文章」。触发词：爬微信文章、mp.weixin.qq.com、采集网页、存档链接、web采集、文章存档、离线保存。
 license: MIT
+owns: [web-collection-archive]
+requires-skills: []
+requires-optional: [kb-distill, skill-creator-v2]
 ---
 
 # web-harvest

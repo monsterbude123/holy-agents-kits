@@ -2,6 +2,9 @@
 name: kb-distill
 description: 采集条目蒸馏技能——把 web-harvest 采集条目（raw.html + metadata.json sidecar）提炼成知识库 markdown 语料：trafilatura 抽正文出 article.md（frontmatter 契约字段 + 溯源 sha 回指采集条目），assets 随行复制，KB 树镜像采集树结构；供 doc-map-manager/kb-rag 消费。只做格式归一，不做摘要/学习蒸馏（那是学习技能的事）。触发词：入库知识库、蒸馏文章、采集转markdown、kb入库、文章入库。
 license: MIT
+owns: [kb-corpus-distill]
+requires-skills: []
+requires-optional: [web-harvest, kb-rag, media-study, skill-creator-v2, doc-map-manager, generic-storage-sync, knowledge-surface]
 ---
 
 # kb-distill

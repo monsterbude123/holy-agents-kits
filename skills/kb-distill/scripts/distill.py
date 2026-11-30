@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-VERSION = "0.2.0"  # 0.2.0: 补图集节（trafilatura 对图片流文章丢图）+ 幂等锚加蒸馏版本
+VERSION = "0.3.0"  # 0.2.0: 补图集节（trafilatura 对图片流文章丢图）+ 幂等锚加蒸馏版本
 QUALITY_FLOOR = 0.3  # 正文长度比低于此值记 warning（不拦截，见 SKILL.md 判断依据）
 
 ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
@@ -155,7 +155,9 @@ def append_gallery(md: str, meta: dict) -> str:
     if not missing:
         return md
     gallery = "\n".join(f"![]({f})" for f in missing)
-    return md.rstrip() + f"\n\n## 图集\n\n{gallery}\n"
+    # 标题下写一句摘要（视图/索引会取它当叶节点摘要，空摘要会被 warn）
+    summary = f"本文共 {len(missing)} 张配图（原文以图为主，正文抽取比例低时以此节为准）。"
+    return md.rstrip() + f"\n\n## 图集\n\n{summary}\n\n{gallery}\n"
 
 
 def kb_entry_dir(kb_root: Path, entry: Path, collection_root: Path | None) -> Path:

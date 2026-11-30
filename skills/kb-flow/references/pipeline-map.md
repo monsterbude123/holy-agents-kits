@@ -34,10 +34,9 @@ media-study ──note.md/study//transcript.md（doc_type frontmatter）─┤
 | 键 | 级别 | 消费方 |
 |---|---|---|
 | `KB_DISTILL_DIR` | **用户级环境变量（setx）**<!-- doc-hygiene:allow --> 本机值 `D:\workspace\ai-video-note\知识库` | kb-distill / kb-rag / kb-mcp / kb-flow |
-| `KB_PYTHON` | 用户级（须有 chromadb+sentence-transformers；uv venv 的 python 不行） | kb-rag / kb-mcp / kb-flow / docmap |
+| `KB_PYTHON` | 用户级（须有 chromadb+fastembed，ONNX 无 torch；uv venv 的 python 不行） | kb-rag / kb-mcp / kb-flow / docmap |
 | `WEB_HARVEST_DIR` | 用户级（缺省 ~/Web采集） | web-harvest / kb-flow distill |
 | `KB_EMBEDDING_MODEL` | 可选（默认 bge-small-zh-v1.5；换=重建 collection） | kb-rag |
-| `DOCMAP_SCRIPT` | 可选（kb-mcp 找 docmap 用；同仓同级自动探测） | kb-rag / kb-mcp |
 
 教训记录：仓库级 .env 曾被 printf 的 `\a` 转义污染（`D:\workspace` → `D:`+BEL+`workspace`）—— <!-- doc-hygiene:allow -->
 写 .env 用 Python/编辑器，不用 shell printf 直接插值；Windows 路径在 .env 里可用正斜杠消歧义。

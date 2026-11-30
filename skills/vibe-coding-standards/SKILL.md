@@ -1,6 +1,9 @@
 ---
 name: vibe-coding-standards
 description: Vibe Coding 宪法与规则治理 —— 规则四归宿（通用铁律→AGENTS.md Non-negotiables / 领域铁律→skill 的 Constraints 节 / 流程工艺→skill 主体 / 机器可验证→门禁脚本）、AGENTS.md 项目地图纪律与体积阶梯（参考 80 / 容忍线 300）、SKILL.md 基准 150、Subagent 基准 200、文档门禁容忍模型（超线 warn 不阻断）、防上下文击穿、规则立法与出处制、单一归宿、预算瘦身、门禁下沉（ratchet / EXCEPTIONS）、死引用扫描、存量 Rule 文件退役迁移。用于编写AGENTS.md、写规则、编写skill、写子代理、规则治理、规则层、立法、预算瘦身、规则下沉、门禁脚本、ratchet、EXCEPTIONS 登记、死引用扫描、AGENTS.md 瘦身、上下文瘦身、项目地图、地图内联、防机械指针化、vibe coding、体积红线、防上下文击穿、Rule 退役。
+owns: [rule-governance]
+requires-skills: []
+requires-optional: [skill-creator-v2, session-distiller, doc-map-manager]
 ---
 # Vibe Coding 宪法（规则归宿 · 体积阶梯 · 规则治理）
 

@@ -1,6 +1,9 @@
 ---
 name: skill-creator-v2
 description: 创建、改造、校验与评审 Agent Skill——生成技能骨架、把超长 SKILL.md 拆到 references/、把重复代码固化成 scripts/、校验技能是否符合规范、评审入库前的技能（命令对账、脱敏、分级）、跑测试用例并根据人工反馈迭代、优化 description 触发率。当用户要「写一个 skill」「改 skill」「新增技能」「SKILL.md 太长」「拆分 references」「技能校验」「评审 skill」「技能评审」「打包 skill」「评测 skill」时加载。触发词：skill、技能、SKILL.md、frontmatter、references、scripts、scaffold、触发率、评测、评审、benchmark。
+owns: [skill-authoring, skill-qa]
+requires-skills: []
+requires-optional: [vibe-coding-standards, human-docs, session-distiller, idea-backend, generic-storage-sync, kb-flow, kb-rag, kb-distill, codebase-slimming, fy-new-api-app-framework, fy-newapi-cli, jenkins-cli]
 ---
 
 # skill-creator · 技能的开发、维护与评测
@@ -83,6 +86,12 @@ description: 创建、改造、校验与评审 Agent Skill——生成技能骨�
 
 **CLI 产品分叉**：脚本主体达到 CLI 产品级（≥3 子命令 / 有运营面如 status/config/doctor / 管持久状态，任一命中），
 在运行时协议之上再按 [cli-product.md](references/cli-product.md) 的产品工艺设计；单命令无状态脚本不触发，不要过度设计。
+
+**单一权威与依赖方向**（§1 立边界时必查，防仓库退化成技能堆积）：同一领域能力只允许一个权威实现。
+新建能力前四问——① 与既有技能**同粒度**重叠？（粒度不同可并存：标题级 docmap vs 块级 kb-rag；同粒度必收敛）
+② 依赖方向单向？（上层编排可调下层实现，下层不得反向依赖上层存在）
+③ 能否用子命令/enable 开关扩展既有技能而非新建？（如 sync 是 kb-flow 的子命令，不是独立技能）
+④ 工艺类内容是否属于某个既有技能的子流程？（CLI 工艺挂 skill-creator §2.4，不独立成技）。
 
 ### 2.5 description 决定生死
 

@@ -1,6 +1,9 @@
 ---
 name: media-study
 description: 把一个媒体文件（视频/播客/音频/图片图集：课程、技术分享、讲座、教程）加工成可直接用的学习材料：转写+全量摸底，按章节/主题深挖关键段并抽关键帧，产出图文笔记 note.md（含 kb-entry 契约 frontmatter）与按学习者画像裁剪的结构化学习包 study/（导航、原理深挖、概念迁移表、题库、验收标准、术语速查等按需组合）。机械层复用宿主已有工具（video-agent-kit 的转写与采样、ffmpeg、OCR/多模态读图），不做剪辑渲染，不管出题评分训练循环。用户说视频学习、看视频学、整理视频笔记、视频转学习包、这个视频讲了什么、帮我消化这个视频、播客笔记、音频转笔记、图片讲解、看图整理笔记、媒体转学习包、媒体学习时用。
+owns: [media-study-pack]
+requires-skills: []
+requires-optional: [kb-distill, kb-rag, kb-flow]
 ---
 
 # Media Study — 媒体学习加工
@@ -34,6 +37,12 @@ description: 把一个媒体文件（视频/播客/音频/图片图集：课程�
 ```bash
 python "$HOME/.agents/skills/media-study/scripts/check-output.py" <产物目录>
 ```
+
+**落 KB 树时（收尾必做）** —— 自检全绿后，把产物索引进知识库，否则新笔记检索不到：
+跑 **kb-flow 技能的 `index` 命令**（门面脚本 `kb.mjs`，在 kb-flow 技能目录内；向量+导航双索引，语料指纹未变时自动跳过）。
+产物目录名照 `<作者>/<日期>_<标题>/`；`note.md`/`transcript.md` 的 frontmatter 用 kb-entry 契约
+（`doc_type: study-note` / `transcript`、`file`/`sha256` 回指媒体实体、`provenance` 互指）——
+kb-rag 按 doc_type 自动选分块策略（时间窗切分，命中可回跳媒体原位置）。
 
 `python` 不在 PATH 时依次试 `python3` / `py -3`（Windows）。脚本全绿后，再按 [study-package-spec.md](references/study-package-spec.md) 自检清单过它覆盖不到的判断题（无臆测、图文对应、口径一致）。交付时报告产出清单 + 给学习者一条建议使用路径（先读什么后读什么）。
 

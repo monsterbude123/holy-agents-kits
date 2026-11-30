@@ -4,6 +4,40 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.21.0
+
+> **职责登记与依赖方向下沉为门禁**：此前「单一权威 / 依赖单向」只存在于三处 prose
+>（AGENTS.md / skill-creator-v2 §2.4 / cli-product.md §0）而机械执行为零；
+> 本版按宪法（vibe-coding-standards §1 规则四归宿）把机器可判的部分做成 `check-skill-graph` 门禁。
+
+### 变更
+
+- **新门禁 `scripts/check-skill-graph.mjs`**（已接 `npm run check`，pre-commit 即拦），五项检查全机器可判：
+  G0 声明指向真实技能（拦 typo）｜G1 owns 能力键全仓唯一（单一权威的机器面）｜
+  G2 提及即声明（已声明技能的文件提到别的技能名必须落进 requires-skills / requires-optional，
+  硬=主路径必需、软=增强腿/文档指针）｜G3 硬依赖无环（optional 不参与：可降级腿允许互指）｜
+  G4 未登记棘轮（缺 owns 的技能数 ≤ 实测基线 16，只减不增——新增技能必须自带声明）。
+  自带 `--selftest` 夹具自检；豁免走 `scripts/gates/EXCEPTIONS.md` 登记 `gate-skill-graph`。
+- **校验器放行职责登记键**（skill_schema.py）：frontmatter 允许 `owns` / `requires-skills` / `requires-optional`
+  并做形状校验（非空字符串列表；空 owns 不算登记）。存量 9 技能完成首期声明
+  （kb 五件套 + web-harvest / media-study / doc-map-manager / skill-creator-v2 / vibe-coding-standards），
+  实测跨技能提及 175 处全部落在声明内、硬依赖图无环；红测六项（G1–G4 + 形状两例）全部证明能拦。
+- **docmap↔kb-rag 语义检索真收敛**（此前只有一行边界声明，`--semantic` 与 kb-rag `--nav` 实际并存）：
+  分工定为「docmap 管『找哪篇』（docs/ 项目文档文件级 `--semantic` + 关键词层），kb-rag 管『哪段话』
+  （KB 语料块级召回 + `--nav` 标题导航）」——双方 SKILL.md 边界、用法表、README 门面四处改一致。
+- **死键 `DOCMAP_SCRIPT` 全链清除**：kb-rag 关键词腿改进程内 rapidfuzz 后已无任何功能消费方
+  （kb.mjs 仅 config 面显示），从 kb-rag SKILL.md / .env.example / kb-flow pipeline-map 移除，
+  kb.mjs config 行改为同级探测事实展示。
+- **kb-rag 修复三件**：① ingest 标题向量重复写入（两遍遍历做同一件事）删一遍；
+  ② `kb_titles` collection 补「模型/backend 切换 ⇒ 重建」语义（此前不随 `--rebuild` 重建，
+  切维度不同的模型 `--nav` 直接报错、已删文件留孤儿标题向量）；③ 过期 docstring 更新
+  （sentence-transformers→fastembed 实情、关键词腿已内置）。
+- **kb-flow pipeline-map / kb-flow SKILL.md**：KB_PYTHON 依赖描述改为 chromadb+fastembed 实情。
+- **经验回填**（skill-creator-v2 references/cli-product.md §5）：「判空别用对象的布尔值」
+  （`Path('')` 是 `Path('.')` 且为真，`Path(env) or default` 永远取前者——docmap 关键词腿整条哑火的真因，带出处）。
+- **AGENTS.md**：「技能职责隔离与依赖方向」收敛为判断指引 + 门禁指针（机器可验证的不再 prose 复写，
+  依 vibe-coding-standards §1.1「linter/hook 已强制的禁写」）。
+
 ## 0.20.0
 
 > **一个能力入库**：`website-helper-skill` 抢救回 `scripts/dns-add.py` —— 只改 DNS、不动 Nginx/SSL。

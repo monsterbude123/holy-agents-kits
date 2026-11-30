@@ -41,7 +41,9 @@ FRONTMATTER_DELIM = "---"
 
 # frontmatter 允许出现的顶层键
 ALLOWED_FRONTMATTER_KEYS = frozenset(
-    {"name", "description", "license", "allowed-tools", "metadata", "compatibility"}
+    {"name", "description", "license", "allowed-tools", "metadata", "compatibility",
+     # 职责登记与依赖声明（scripts/check-skill-graph.mjs 门禁的数据源，2026-11-30）
+     "owns", "requires-skills", "requires-optional"}
 )
 REQUIRED_FRONTMATTER_KEYS = ("name", "description")
 
@@ -156,6 +158,28 @@ def _minimal_yaml(text: str) -> Dict[str, str]:
             value = value[1:-1]
         data[key] = value
     return data
+
+
+def _frontmatter_list(value: object) -> Optional[List[str]]:
+    """owns / requires-* 的取值归一与形状校验。
+
+    PyYAML 路径给 list[str]；极简解析器路径给 "[a, b]" 原始串。两种都收；
+    owns 要求非空（登记标记），requires-* 允许空列表（显式声明「无依赖」）。
+    非法形状返回 None，由调用方记 error。
+    """
+    if isinstance(value, list):
+        items = value
+    elif isinstance(value, str):
+        s = value.strip()
+        if not (s.startswith("[") and s.endswith("]")):
+            return None
+        inner = s[1:-1].strip()
+        items = [x.strip() for x in inner.split(",")] if inner else []
+    else:
+        return None
+    if not all(isinstance(x, str) and x.strip() for x in items):
+        return None
+    return [x.strip() for x in items]
 
 
 def parse_frontmatter(content: str) -> Tuple[Optional[Dict], str, Optional[str]]:
@@ -515,6 +539,20 @@ def validate_skill(
         for key in REQUIRED_FRONTMATTER_KEYS:
             if key not in info.frontmatter:
                 add("error", "frontmatter.missing", "frontmatter 缺少 `%s`" % key)
+
+    # ---- 职责登记与依赖声明（owns / requires-*）--------------------------
+    # PyYAML 给 list；极简解析器给 "[a, b]" 原始串——两种形态都收（check-skill-graph 用自己的解析器，
+    # 这里只管 schema 层的形状合法性）。
+    for key in ("owns", "requires-skills", "requires-optional"):
+        if key not in (info.frontmatter or {}):
+            continue
+        items = _frontmatter_list(info.frontmatter[key])
+        if items is None:
+            add("error", "frontmatter.%s" % key,
+                "`%s` 必须是字符串列表（内联 [a, b] 或逐行 `- item`）" % key)
+        elif key == "owns" and not items:
+            add("error", "frontmatter.owns",
+                "`owns` 必须非空——空列表不算登记（不想登记就不声明，由 check-skill-graph 棘轮管）")
 
     # ---- name ----------------------------------------------------------
     name = info.name

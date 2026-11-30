@@ -2,6 +2,9 @@
 name: kb-flow
 description: 知识库流水线编排（kb-flow）——五件套（web-harvest→kb-distill→kb-rag→doc-map-manager→kb-mcp）的统一入口与流程指导：一条 kb.mjs 命令串起 采集/蒸馏/双索引/混合检索，语料更新后必须重建索引的纪律、数据放置表、配置契约（KB_DISTILL_DIR 等全局键）都在这里。agent 对流程的可见面就是本技能；各阶段逻辑仍在兄弟技能，本技能只做编排转发，零业务逻辑。触发词：知识库流水线、入库知识库、知识库检索、重建索引、kb流程、跑一遍知识库。
 license: MIT
+owns: [kb-pipeline-orchestration, kb-backup-sync]
+requires-skills: [web-harvest, kb-distill, kb-rag, doc-map-manager]
+requires-optional: [kb-mcp, baidu-netdisk-mcp, media-study, skill-creator-v2, generic-storage-sync]
 ---
 
 # kb-flow
@@ -17,7 +20,7 @@ license: MIT
 |---|---|---|
 | `<CLI> harvest "<url>"` | 采集网页/微信文章（web-harvest） | 给了新链接 |
 | `<CLI> distill [采集根]` | 采集条目 → KB 语料（kb-distill，缺省扫 `WEB_HARVEST_DIR`） | 采集后 / 语料未入库 |
-| `<CLI> index [--rebuild]` | 双索引重建：kb-rag 向量 + docmap 导航 | **语料有任何更新后必跑** |
+| `<CLI> index [--rebuild]` | 双索引重建：kb-rag 向量 + docmap 导航（**语料指纹未变时自动跳过**，实测 23s→0.3s） | **语料有任何更新后必跑** |
 | `<CLI> search "<问题>" [附加参数...]` | 混合检索：向量 + docmap 关键词腿合并（kb-rag `--with-docmap`），结果带 provenance | 要答案时 |
 | `<CLI> nav "<标题词>"` | 文档级导航（docmap grab，带新鲜度） | 找某篇/某节 |
 | `<CLI> status`（`--json`） | 运营全景：语料/索引/模型/新鲜度/docmap（更新未索引会标 ⚠） | 每次开工先看一眼 |
@@ -46,7 +49,7 @@ stdout/stderr 直通各阶段脚本（单行 JSON 或原文；原生命令输出
 | 键 | 说明 |
 |---|---|
 | `KB_DISTILL_DIR` | KB 根目录（蒸馏、索引、检索全指向它） |
-| `KB_PYTHON` | 检索/索引用的 Python（须装有 chromadb + sentence-transformers） |
+| `KB_PYTHON` | 检索/索引用的 Python（须装有 chromadb + fastembed，ONNX 无 torch；sentence-transformers 自动兜底） |
 | `WEB_HARVEST_DIR` | 采集根目录（distill 缺省扫这里） |
 
 数据放置、阶段契约、MCP 注册段 → `references/pipeline-map.md`。
