@@ -4,7 +4,7 @@
 // 报告里的 file 一律是**仓根相对路径**且真实存在（能直接打开定位）；
 // line 是该文件内的 1 基行号，0 表示「整文件级问题」（计数类，行数在 message 里）。
 import { readFileSync, existsSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { resolveBash } from "../run-bash.mjs";
 
 const ROOT = process.cwd();
@@ -19,13 +19,25 @@ const slash = (p) => String(p || "").replace(/\\/g, "/").replace(/^\.\//, "");
 // 里面没有 node 也没有 /c 挂载，跑 .sh 必然失败）
 const BASH = resolveBash();
 
+// 四个检查器互不依赖——并发跑（曾串行 19.9s，其中 bash 全仓扫描 18.5s；
+// 并行后墙钟 = 最慢一个 ≈ 10.5s）。单检查器 5 分钟硬超时，挂死不拖死整门。
 function run(cmd, args) {
-  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return {
-    stdout: r.stdout || "",
-    stderr: r.stderr || "",
-    status: r.status === null ? 2 : r.status,
-  };
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    const timer = setTimeout(() => child.kill(), 5 * 60_000);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ stdout, stderr, status: code === null ? 2 : code });
+    });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ stdout: "", stderr: `spawn 失败: ${e.message}`, status: 2 });
+    });
+  });
 }
 
 const pyArgs = [
@@ -42,7 +54,12 @@ const applied = {
   doc_hygiene_argv: [BASH, ...hygArgs],
 };
 
-const r1 = run("python", pyArgs);
+const [r1, r2, r3, r4] = await Promise.all([
+  run("python", pyArgs),
+  run(BASH, vibeArgs),
+  run(BASH, deadArgs),
+  run(BASH, hygArgs),
+]);
 let reports = [];
 let schemaFailed = false;
 try {
@@ -97,10 +114,6 @@ function parseShellIssues(text) {
   }
   return out;
 }
-
-const r2 = run(BASH, vibeArgs);
-const r3 = run(BASH, deadArgs);
-const r4 = run(BASH, hygArgs);
 
 const checkers = [
   { name: "validate_skill", exit_code: r1.status, issues: pyIssues },
