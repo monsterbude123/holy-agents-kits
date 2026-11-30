@@ -7,7 +7,7 @@
   大文件按块传输(Windows 命令行有 ~32KB 上限),远端拼接后再解码。
 
 .EXAMPLE
-  pwsh -NoProfile -File .agents\tools\push-file.ps1 -LocalFile D:\...\Dockerfile -RemoteFile /opt/deploy-services/test-190/jenkins/Dockerfile
+  pwsh -NoProfile -File skills\jenkins-controller\scripts\win\push-file.ps1 -LocalFile D:\...\Dockerfile -RemoteFile /opt/deploy-services/<服务器IP>/jenkins/Dockerfile
 #>
 [CmdletBinding()]
 param(

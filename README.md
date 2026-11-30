@@ -479,26 +479,26 @@ npx holy-agents-kits feedback
 
 ## 前提与边界
 
-装之前先扫一眼这张表：缺了对应环境，多数技能会降级或停下。各技能自己的行为边界（不做什么、什么情况例外）在上一节逐个技能写明。
+缺环境先扫这张表：缺了对应环境，多数技能会降级或停下。各技能自己的行为边界（不做什么、什么情况例外）在上一节逐个技能写明。
 
 | 技能 | 需要什么 |
 |---|---|
-| `jenkins-cli` · `jenkins-controller` | Docker、SSH 可达的服务器、`test-190/jenkins` 部署包 |
+| `jenkins-cli` · `jenkins-controller` | Docker、SSH 可达的服务器、`<服务器IP>/jenkins` 部署包（两级布局 `<服务器IP>/<应用名>`） |
 | `fy-new-api-app-framework` · `fy-newapi-cli` | 一个已部署好的 new-api 实例；CLI 另需一条 `nap_` 开头的个人访问令牌；参考 demo 另需 Node.js、Supabase 与 Vercel 账号 |
 | `analysis-codegraph` | 目标仓库已装 codegraph 并建好索引（`.codegraph/`）；没有索引时走技能内的降级路径 |
-| `idea-backend` | 本机 IDEA 2026.2.5（社区版）与 MCP server；用什么语言还要装对应插件（P3C / Lombok / Index 插件按语言分册需要什么就装什么，社区版装不了的语言插件要换 Ultimate / WebStorm 等对应产品） |
-| `vscode-backend` | 本机 VS Code（BifrostMCP 扩展 + `CJL.lsp-mcp` 扩展）与语言服务器（agent-lsp + typescript-language-server + TypeScript 5.x）；`.mcp.json` 由安装脚本生成 |
-| `git-selective-branch-sync` | 同一个 git 仓库内的两个分支 |
+| `idea-backend` | 本机 IDEA 2026.2.5（社区版）与 MCP server；用什么语言还要装对应插件（社区版装不了的要换 Ultimate/WebStorm 等对应产品）；机器事实由技能内 `setup-env.sh` 写本地 `config.json`（不入库、不分发），没有 IDEA 时只能读 `references/` |
+| `vscode-backend` | 本机 VS Code（BifrostMCP 扩展 + `CJL.lsp-mcp` 扩展）与语言服务器（agent-lsp + typescript-language-server + TypeScript 5.x）；`.mcp.json` 由安装脚本生成；机器事实写本地 `config.json`（不入库） |
+| `git-selective-branch-sync` | 同一个 git 仓库内的两个分支；跨仓库搬运不适用 |
 | `skill-creator-v2` | 触发率评测脚本依赖 `claude` CLI；本机没有时走人工跑用例的降级路径 |
 | `doc-map-manager` | Python ≥ 3.9（精确查询仅标准库，语义检索为可选增强依赖） |
 | `knowledge-surface` | Node ≥ 18；`--echarts` 指定本地 `echarts.min.js` 则产物离线自包含，不给则走 CDN（需联网打开） |
-| `github-kownledge-helper` | Node ≥ 22（零构建、零 npm 依赖，只用内置模块）与 git；本机路径与目录布局等机器事实一律读项目根 `.agents/.env` |
-| `generic-storage-sync` | Node ≥ 18 与可写的缓冲盘；介质端点、保留策略、TTL 全部走项目根 `.agents/.env` |
-| `website-helper-skill` | 一台可部署的服务器与可控 DNS 的域名（HTTPS 证书自动申请） |
+| `github-kownledge-helper` | Node ≥ 22（零构建、零 npm 依赖，只用内置模块）与 git；机器事实一律读项目根 `.agents/.env`（真实 .env 不入库）；`repos/` `docs/` `manifest.json` 是使用者项目的数据，不随技能分发 |
+| `generic-storage-sync` | Node ≥ 18 与可写的缓冲盘；介质端点、保留策略、TTL 全部走项目根 `.agents/.env`；第三方网盘驱动须跑通技能自带合规套件 |
+| `website-helper-skill` | 一台可部署的服务器与可控 DNS 的域名（HTTPS 证书自动申请）；凭据只从仓库根 `.agents/.env` 读取，绝不回显 |
 | `web-harvest` | 本机 Node（采集脚本零 npm 依赖，自带单元测试）；JS 渲染页需先经浏览器拿到渲染后完整 HTML |
 | `media-study` | 宿主已有的媒体工具（video-agent-kit / video2code / 多模态 ASR / OCR / ffmpeg 降级）；既无 ASR 又无字幕文件时才停下报告 |
 | `kb-distill` · `kb-rag` · `kb-mcp` | Python 环境（`uv run`）；`kb-rag` 与 `kb-mcp` 的检索子进程需装 chromadb 与 sentence-transformers |
-| `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` | 纯方法论技能，不需外部服务或凭据 |
+| `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` · `study-plan` · `win-shell-craft` · `gate-craft` | 纯方法论/自带脚本技能；死引用/文档底线门禁的脚本模板随 `vibe-coding-standards` 分发，落到项目里再按项目路径改；`codebase-slimming` 的语义判定委托 `vscode-backend` |
 
 缺环境时，多数技能仍可先读各自 `references/` 里的做法与排障表；`idea-backend` 没有 IDEA 时同样只能走这条路。
 
