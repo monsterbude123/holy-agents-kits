@@ -137,11 +137,84 @@ publish deploy zentao -d zentao.example.com --upstream http://127.0.0.1:8088 --i
 | 命令 | 作用 |
 |------|------|
 | `publish list` | 列出所有已发布子域名 |
+| `publish profiles` | 列出 SSH 池与 DNS 池（套名 + 摘要，密钥值永不回显） |
 | `publish cert status` | 证书状态 + 到期日 |
 | `publish cert renew <域名>` | 强制续签某证书 |
 | `publish rollback <域名>` | 回滚到上一版 |
 | `publish config init` | 从仓库根 .agents/.env 重新加载 |
 | `publish config show` | 显示当前配置（密码掩码） |
+
+---
+
+## 3.1 多套机器 / 多套域名（两个独立池）
+
+有**好几台机器**和**好几个主域**时，把它们拆成两个**独立池**——不绑定，可自由组合：
+
+```yaml
+# ~/.publish/config.yaml
+ssh_profiles:              # SSH 池：一套 = 一台机器
+  cn-prod:
+    host: 158.220.110.225
+    user: root
+    port: 22
+    key_path: ~/.ssh/baota_deploy
+  hk-bastion:
+    host: 203.0.113.9
+    user: ubuntu
+    port: 2222
+    key_path: ~/.ssh/hk_key
+
+dns_profiles:              # DNS 池：一套 = 一个主域（含该域的凭据）
+  site-com:
+    provider: aliyun
+    domain: example.com
+    access_key_id: LTAI...
+    access_key_secret: ...
+  site-org:
+    provider: cloudflare
+    domain: example.org
+    api_token: ...
+    zone_id: ...
+```
+
+顶层 `ssh:` / `dns:` 保留为 **`default` 套**（走 `.agents/.env` 回退链，向后兼容）。
+
+### 建套
+
+```bash
+publish config ssh --ssh-profile cn-prod --host 158.220.110.225 --user root --key ~/.ssh/baota_deploy
+publish config dns --dns-profile site-com --provider aliyun     # 交互式填凭据（不回显）
+publish config init --ssh-profile cn-prod --dns-profile site-com  # 从 .agents/.env 灌一套进池
+publish profiles                                                 # 看两池现状
+```
+
+### 选套规则
+
+| 情况 | 行为 |
+|------|------|
+| 给了 `--ssh-profile` / `--dns-profile`，名字存在 | 用它 |
+| 池里**只有一套**，没给名字 | 自动用它，并打印 `ℹ 使用 DNS 套「x」· SSH 套「y」」 |
+| 池里**多于一套**，没给名字 | **不猜、不交互提问** —— 打印可选清单，退出码 1（agent 据此去问用户） |
+| 给了名字但不存在 | 报错并列出可选清单，退出码 1 |
+
+### 用
+
+```bash
+publish deploy app -d app.example.com -w ./dist --ssh-profile cn-prod --dns-profile site-com
+publish rollback app.example.com --ssh-profile cn-prod
+publish cert renew app.example.com --ssh-profile cn-prod
+```
+
+**部署前会先校验子域属于所选 DNS 套的主域** —— `app.other.com` 配 `--dns-profile site-com`
+（主域 example.com）会在动 SSH 之前就被拦下，避免「DNS 建在 A 域、nginx 配在 B 域」。
+
+### 池条目是自包含的
+
+具名条目**不从默认套或 `.agents/.env` 继承字段** —— 多套凭据并存时，悄悄继承会指向
+错的机器/域名。缺必需字段（SSH 的 host/user、对应 provider 的凭据）的条目不会进池。
+
+**凭据红线不变**：池里也是明文（与 `.agents/.env` 同等对待），`publish profiles` 与
+`publish config show` 一律掩码，**不要 `cat ~/.publish/config.yaml`**。
 
 ---
 
@@ -151,9 +224,8 @@ publish deploy zentao -d zentao.example.com --upstream http://127.0.0.1:8088 --i
 
 | 模块 | 职责 |
 |------|------|
-| `cli.py` | 入口 / 路由（typer 命令定义） |
-| `cli_helpers.py` | 纯函数（DNS provider 分发） |
-| `commands/` | `config` / `cert` / `list` 命令体 |
+| `cli.py` | 入口 / 路由（typer 命令定义，含 `config` / `cert` / `deploy` / `rollback` / `list` / `profiles`） |
+| `cli_helpers.py` | 纯函数（DNS provider 分发、套的摘要 `describe_ssh` / `describe_dns`） |
 | `actions/` | 每件事一个 action（dns / nginx / ssl），返回 Step，不抛异常 |
 | `pipeline.py` | Step + Pipeline：失败短路、计时、监听 |
 | `dns/base.py` | DNS 提供商（Aliyun / Cloudflare；DNSPod 构造即抛 NotImplementedError） |
@@ -163,7 +235,7 @@ publish deploy zentao -d zentao.example.com --upstream http://127.0.0.1:8088 --i
 | `nginx/deploy.py` | Nginx 部署、备份、回滚 |
 | `certs/cert_manager.py` | SSL 证书管理 |
 | `cockpit/logger.py` | 发布历史（写 `` CWD/docs/specs/.state-card.md ``） |
-| `config/store.py` | 配置存储（从仓库根 .agents/.env 加载，剥成对引号） |
+| `config/store.py` | 配置存储（从仓库根 .agents/.env 加载，剥成对引号）；**SSH 池 / DNS 池**（`ssh_profiles` / `dns_profiles`）与选套规则 |
 | `utils/validators.py` | 入参校验（子域名 / IPv4 / webroot / upstream / 名称） |
 
 ---

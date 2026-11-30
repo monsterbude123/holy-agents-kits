@@ -11,10 +11,11 @@
 // 跑什么（与该技能**直接**相关）：
 //   1. validate_skill.py <技能目录>  —— SKILL.md 结构 / 路径规范 / 脚本引用 / 反馈入口
 //   2. node --test <技能>/scripts/test/*.test.mjs —— 该技能自己的用例
+//   3. python -m pytest <技能>/tests/test_*.py —— python 技能的用例（node --test 覆盖不到）
 //
 // --full 追加（跨技能，改技能可能影响别处时跑；提交/发布前跑）：
-//   3. check-dead-refs.sh —— 死引用是**跨技能**的：改技能会引用别的技能的文档
-//   4. check-doc-hygiene.sh —— 文档底线（机器路径 / gitignore 死链），同样跨技能
+//   4. check-dead-refs.sh —— 死引用是**跨技能**的：改技能会引用别的技能的文档
+//   5. check-doc-hygiene.sh —— 文档底线（机器路径 / gitignore 死链），同样跨技能
 //
 // 不跑什么：其他技能的自检与测试、打包清单检查 —— 它们与本次改动无关，
 // 留给 `npm test`（提交/发布前跑全量）。
@@ -72,6 +73,17 @@ function testFiles() {
     .map((f) => join("skills", skill, "scripts", "test", f));
 }
 
+// python 技能的 pytest 用例：<skill>/tests/test_*.py
+// 口径：node --test 只覆盖 .test.mjs；python 技能（website-helper-skill）的用例在 tests/ 下，
+// 不接进来就等于「测试文件存在但没人跑」—— 质量检查必须进门禁。
+function pytestFiles() {
+  const dir = join(skillDir, "tests");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".py") && f.startsWith("test_"))
+    .map((f) => join("skills", skill, "tests", f));
+}
+
 const results = [];
 console.log(`=== 单技能验证：${skill} ===`);
 
@@ -92,12 +104,21 @@ if (tests.length === 0) {
   );
 }
 
+const pyTests = pytestFiles();
+if (pyTests.length === 0) {
+  console.log(`  ⊘ pytest 用例（该技能无 tests/test_*.py，跳过）`);
+} else {
+  results.push(
+    step(`pytest 用例（${pyTests.length} 个文件）`, "python", ["-m", "pytest", ...pyTests, "-q"])
+  );
+}
+
 if (full) {
   results.push(
     step(
       "死引用扫描（全仓，跨技能）",
       BASH,
-      ["skills/rules-layer-governance/templates/check-dead-refs.sh"]
+      ["skills/vibe-coding-standards/templates/check-dead-refs.sh"]
     )
   );
 

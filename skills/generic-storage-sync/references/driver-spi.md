@@ -12,7 +12,7 @@
 import { BaseDriver, DriverError, DRIVER_ERROR_CODES } from '<SKILL_ROOT>/scripts/driver_spi.mjs';
 
 export class BaiduDriver extends BaseDriver {
-  get driverType() { return 'baidu'; }   // 'local' | 'sftp' | 'smb' | 'baidu' | 'quark'
+  get driverType() { return 'baidu'; }   // 'local' | 'sftp' | 'smb' | 'baidu' | 'quark' | 'minio'
   async _upload(localSrc, remoteDst, options) { /* ... */ }
   // ... 其余钩子
 }
@@ -31,7 +31,7 @@ export class BaiduDriver extends BaseDriver {
 公共方法是 **final 模板**：基类已完成路径规整、参数校验、中断检查，再委派给你的 `_xxx` 钩子。**不要覆写公共方法**。
 
 ```javascript
-/** 驱动标识：'local' | 'sftp' | 'smb' | 'baidu' | 'quark' */
+/** 驱动标识：'local' | 'sftp' | 'smb' | 'baidu' | 'quark' | 'minio' */
 get driverType(): string
 
 /** 连通性探活与鉴权校验。成功返回 { ok: true, driverType, root }，失败抛 DriverError */

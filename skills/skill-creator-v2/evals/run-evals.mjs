@@ -78,7 +78,7 @@ function caseHumanDocs(ev) {
 
 // ---- 用例 3：死引用检出（临时 fixture，不依赖仓内现存的坏链接） ----------------
 function caseDeadRef(ev) {
-  const checker = join(REPO, "skills", "rules-layer-governance", "templates", "check-dead-refs.sh");
+  const checker = join(REPO, "skills", "vibe-coding-standards", "templates", "check-dead-refs.sh");
   if (!existsSync(checker)) return { skipped: true, detail: "仓内没有死引用检查器（仓外安装副本）" };
   const dir = mkdtempSync(join(tmpdir(), "mm-gsd-probe-evals-"));
   const fixture = join(dir, "rule.md");

@@ -15,13 +15,14 @@ import { spawnSync } from 'node:child_process';
 import { loadEnv } from '../env.mjs';
 import { BaseDriver, DriverError, DRIVER_ERROR_CODES as E } from '../driver_spi.mjs';
 import { LocalFsDriver } from '../local_driver.mjs';
+import { MinioDriver } from '../minio_driver.mjs';
 import { IndexStore } from '../index_store.mjs';
 import { resolveBufferRoot, resolveGitPath } from '../buffer_pipeline.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const SKILL_ROOT = resolve(HERE, '..', '..');
 export const TARGET_PREFIX = 'STORAGE_TARGET_';
-export const TARGET_TYPES = ['local', 'sftp', 'smb', 'baidu', 'quark'];
+export const TARGET_TYPES = ['local', 'sftp', 'smb', 'baidu', 'quark', 'minio'];
 
 /** 字节数格式化（淘汰清单 / 回收站占用用） */
 export function fmtBytes(n) {
@@ -128,10 +129,11 @@ export async function discoverDriverClass(type) {
   return null;
 }
 
-/** 驱动实例化：local → LocalFsDriver；其它 type 未安装则明确报错 */
+/** 驱动实例化：local → LocalFsDriver；minio → MinioDriver（mc 传输，凭据由 mc alias 管理）；其它 type 未安装则明确报错 */
 export async function createDriver(spec, env = loadEnv()) {
   const endpoint = resolveEndpoint(spec.endpoint, env);
   if (spec.type === 'local') return new LocalFsDriver({ root: endpoint, endpoint });
+  if (spec.type === 'minio') return new MinioDriver({ root: endpoint, endpoint, ...(spec.options || {}) });
   const cls = await discoverDriverClass(spec.type);
   if (!cls) {
     throw new DriverError(

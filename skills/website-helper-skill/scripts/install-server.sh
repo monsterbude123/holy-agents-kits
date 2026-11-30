@@ -18,7 +18,7 @@ ENV_FILE="$PROJECT_ROOT/.agents/.env"
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "❌ 未找到 $ENV_FILE"
   echo "   请先从 .env.example 复制并填值："
-  echo "   cp $SKILL_DIR/references/.env.example $PROJECT_ROOT/.agents/.env"
+  echo "   cp $SKILL_DIR/.env.example $PROJECT_ROOT/.agents/.env"
   exit 1
 fi
 

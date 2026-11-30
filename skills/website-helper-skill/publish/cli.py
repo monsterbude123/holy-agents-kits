@@ -25,12 +25,20 @@ if sys.platform == "win32":
 from publish.config.store import (
     ENV_FILE,
     _get_env_value,
+    ENV_EXAMPLE_FILE,
+    ProfileError,
+    list_dns_profiles,
+    list_ssh_profiles,
     load_dns_config,
     load_ssh_config,
+    resolve_dns_profile,
+    resolve_ssh_profile,
     save_dns_config,
+    save_dns_profile,
     save_ssh_config,
+    save_ssh_profile,
 )
-from publish.cli_helpers import get_dns_provider
+from publish.cli_helpers import describe_dns, describe_ssh, get_dns_provider
 from publish.models import (
     DnsConfig,
     DnsProvider,
@@ -66,11 +74,65 @@ config_app = typer.Typer(help="配置管理")
 app.add_typer(config_app, name="config")
 
 
+def _resolve_or_exit(kind: str, name: Optional[str]) -> tuple:
+    """选一套配置（kind: 'ssh' | 'dns'），失败时打印可选清单并退出。
+
+    池里多于一套而调用方没指定名字时 —— 这里**不猜**也不交互提问（agent 跑命令时
+    没有 TTY，交互会卡住），而是把可选清单打出来，由调用方（agent）去问用户，
+    拿到名字后带 --ssh-profile / --dns-profile 重跑。
+    """
+    try:
+        if kind == "ssh":
+            return resolve_ssh_profile(name)
+        return resolve_dns_profile(name)
+    except ProfileError as e:
+        typer.echo(f"❌ {e.message}", err=True)
+        pool = list_ssh_profiles() if kind == "ssh" else list_dns_profiles()
+        if e.choices:
+            flag = "--ssh-profile" if kind == "ssh" else "--dns-profile"
+            typer.echo(f"   可选套（确认后加 {flag} <名字>）：", err=True)
+            for choice in e.choices:
+                desc = describe_ssh(pool[choice]) if kind == "ssh" else describe_dns(pool[choice])
+                typer.echo(f"     {choice:<18} {desc}", err=True)
+        raise typer.Exit(code=1)
+
+
+@app.command("profiles")
+def profiles_cmd():
+    """列出 SSH 池与 DNS 池（套名 + 摘要，密钥值永不回显）。"""
+    ssh_pool = list_ssh_profiles()
+    dns_pool = list_dns_profiles()
+
+    typer.echo("🖥  SSH 池:")
+    if ssh_pool:
+        for name, cfg in ssh_pool.items():
+            typer.echo(f"   {name:<18} {describe_ssh(cfg)}")
+    else:
+        typer.echo("   （空）publish config ssh --ssh-profile <名字> --host ... --user ...")
+
+    typer.echo("\n🌐 DNS 池:")
+    if dns_pool:
+        for name, cfg in dns_pool.items():
+            typer.echo(f"   {name:<18} {describe_dns(cfg)}")
+    else:
+        typer.echo("   （空）publish config dns --dns-profile <名字> --provider ...")
+
+
 @config_app.command("init")
-def config_init():
+def config_init(
+    ssh_profile: Optional[str] = typer.Option(
+        None, "--ssh-profile", help="写入 SSH 池的哪一套（不填 = 默认套）"
+    ),
+    dns_profile: Optional[str] = typer.Option(
+        None, "--dns-profile", help="写入 DNS 池的哪一套（不填 = 默认套）"
+    ),
+):
     """从仓库根 .agents/.env 文件自动生成 DNS + SSH 配置（无需交互）."""
     if not ENV_FILE.exists():
-        typer.echo(f"❌ 未找到 {ENV_FILE}，请先复制 references/.env.example 为 .agents/.env 并填值", err=True)
+        typer.echo(
+            f"❌ 未找到 {ENV_FILE}，请先复制 {ENV_EXAMPLE_FILE} 为 .agents/.env 并填值",
+            err=True,
+        )
         raise typer.Exit(code=1)
 
     typer.echo(f"📄 读取 {ENV_FILE} ...")
@@ -98,7 +160,10 @@ def config_init():
         if not dns_cfg.domain or not dns_cfg.access_key_id or not dns_cfg.access_key_secret:
             typer.echo("❌ 阿里云需要 ALIYUN_DOMAIN / ALIYUN_ACCESS_KEY_ID / ALIYUN_ACCESS_KEY_SECRET", err=True)
             raise typer.Exit(code=1)
-        save_dns_config(dns_cfg)
+        if dns_profile:
+            save_dns_profile(dns_profile, dns_cfg)
+        else:
+            save_dns_config(dns_cfg)
     elif provider_enum == DnsProvider.CLOUDFLARE:
         dns_cfg = DnsConfig(
             provider=provider_enum,
@@ -108,7 +173,10 @@ def config_init():
         if not dns_cfg.api_token or not dns_cfg.zone_id:
             typer.echo("❌ Cloudflare 需要 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ZONE_ID", err=True)
             raise typer.Exit(code=1)
-        save_dns_config(dns_cfg)
+        if dns_profile:
+            save_dns_profile(dns_profile, dns_cfg)
+        else:
+            save_dns_config(dns_cfg)
     elif provider_enum == DnsProvider.DNSPOD:
         dns_cfg = DnsConfig(
             provider=provider_enum,
@@ -120,9 +188,12 @@ def config_init():
         if not dns_cfg.domain or not dns_cfg.secret_id or not dns_cfg.secret_key:
             typer.echo("❌ DNSPod 需要 DNSPOD_DOMAIN / DNSPOD_SECRET_ID / DNSPOD_SECRET_KEY", err=True)
             raise typer.Exit(code=1)
-        save_dns_config(dns_cfg)
+        if dns_profile:
+            save_dns_profile(dns_profile, dns_cfg)
+        else:
+            save_dns_config(dns_cfg)
 
-    typer.echo(f"✅ DNS: {provider} 已配置")
+    typer.echo(f"✅ DNS: {provider} 已配置" + (f" → 套「{dns_profile}」" if dns_profile else ""))
 
     # SSH
     host = _get_env_value("SSH_HOST")
@@ -136,8 +207,8 @@ def config_init():
             key_path=Path(key_path) if key_path else None,
             password=_get_env_value("SSH_PASSWORD"),
         )
-        save_ssh_config(ssh_cfg)
-        typer.echo(f"✅ SSH: {user}@{host}")
+        save_ssh_profile(ssh_profile, ssh_cfg) if ssh_profile else save_ssh_config(ssh_cfg)
+        typer.echo(f"✅ SSH: {user}@{host}" + (f" → 套「{ssh_profile}」" if ssh_profile else ""))
     else:
         typer.echo("ℹ️  .env 未配置 SSH_HOST/SSH_USER，跳过 SSH 配置")
 
@@ -149,6 +220,9 @@ def config_init():
 def config_dns(
     provider: str = typer.Option(
         ..., "--provider", "-p", help="DNS 提供商: cloudflare, aliyun, dnspod"
+    ),
+    dns_profile: Optional[str] = typer.Option(
+        None, "--dns-profile", help="写入 DNS 池的哪一套（不填 = 默认套）"
     ),
 ):
     """配置 DNS 提供商凭据."""
@@ -206,8 +280,8 @@ def config_dns(
             secret_key=secret_key,
         )
 
-    save_dns_config(config)
-    print(f"✅ DNS 配置已保存 ({provider_enum.value})")
+    save_dns_profile(dns_profile, config) if dns_profile else save_dns_config(config)
+    print(f"✅ DNS 配置已保存 ({provider_enum.value})" + (f" → 套「{dns_profile}」" if dns_profile else ""))
 
 
 @config_app.command("ssh")
@@ -216,6 +290,9 @@ def config_ssh(
     user: str = typer.Option(..., "--user", help="SSH 用户名"),
     key: Optional[Path] = typer.Option(None, "--key", "-k", help="SSH 私钥路径"),
     port: int = typer.Option(22, "--port", help="SSH 端口"),
+    ssh_profile: Optional[str] = typer.Option(
+        None, "--ssh-profile", help="写入 SSH 池的哪一套（不填 = 默认套）"
+    ),
 ):
     """配置 SSH 连接信息."""
     config = SshConfig(host=host, user=user, port=port, key_path=key)
@@ -223,8 +300,8 @@ def config_ssh(
         password = typer.prompt("SSH 密码（留空使用密钥）", default="", hide_input=True, show_default=False)
         if password:
             config.password = password
-    save_ssh_config(config)
-    print("\n✅ SSH 配置已保存")
+    save_ssh_profile(ssh_profile, config) if ssh_profile else save_ssh_config(config)
+    print("\n✅ SSH 配置已保存" + (f" → 套「{ssh_profile}」" if ssh_profile else ""))
     print(f"  主机: {host}")
     print(f"  用户: {user}")
     auth_method = "密钥" if key else "密码"
@@ -232,25 +309,49 @@ def config_ssh(
 
 
 @config_app.command("show")
-def config_show():
+def config_show(
+    ssh_profile: Optional[str] = typer.Option(
+        None, "--ssh-profile", help="只看 SSH 池的哪一套（不填 = 默认套）"
+    ),
+    dns_profile: Optional[str] = typer.Option(
+        None, "--dns-profile", help="只看 DNS 池的哪一套（不填 = 默认套）"
+    ),
+):
     """显示当前配置（密钥字段掩码，永不打印明文）."""
-    dns_config = load_dns_config()
+    if dns_profile:
+        dns_config = list_dns_profiles().get(dns_profile)
+        if dns_config is None:
+            typer.echo(f"❌ 未知 DNS 套「{dns_profile}」", err=True)
+            raise typer.Exit(code=1)
+        typer.echo(f"DNS 套「{dns_profile}」: {dns_config.provider.value}  domain={dns_config.domain or '-'}")
+    else:
+        dns_config = load_dns_config()
+        if dns_config:
+            typer.echo(f"DNS: {dns_config.provider.value}  domain={dns_config.domain or '-'}")
+        else:
+            typer.echo("DNS: 未配置")
     if dns_config:
-        typer.echo(f"DNS: {dns_config.provider.value}  domain={dns_config.domain or '-'}")
         typer.echo(f"  access_key_id={_mask(dns_config.access_key_id)}")
         typer.echo(f"  access_key_secret={_mask(dns_config.access_key_secret)}")
         typer.echo(f"  api_token={_mask(dns_config.api_token)}")
         typer.echo(f"  secret_id={_mask(dns_config.secret_id)}")
         typer.echo(f"  secret_key={_mask(dns_config.secret_key)}")
+
+    if ssh_profile:
+        ssh_config = list_ssh_profiles().get(ssh_profile)
+        if ssh_config is None:
+            typer.echo(f"❌ 未知 SSH 套「{ssh_profile}」", err=True)
+            raise typer.Exit(code=1)
+        typer.echo(f"SSH 套「{ssh_profile}」: {ssh_config.user}@{ssh_config.host}:{ssh_config.port}")
     else:
-        typer.echo("DNS: 未配置")
-    ssh_config = load_ssh_config()
+        ssh_config = load_ssh_config()
+        if ssh_config:
+            typer.echo(f"SSH: {ssh_config.user}@{ssh_config.host}:{ssh_config.port}")
+        else:
+            typer.echo("SSH: 未配置")
     if ssh_config:
-        typer.echo(f"SSH: {ssh_config.user}@{ssh_config.host}:{ssh_config.port}")
         typer.echo(f"  password={_mask(ssh_config.password)}")
         typer.echo(f"  key_path={ssh_config.key_path or '-'}")
-    else:
-        typer.echo("SSH: 未配置")
 
 
 def _mask(value: Optional[str]) -> str:
@@ -275,30 +376,45 @@ def deploy(
     ip: Optional[str] = typer.Option(None, "--ip", help="云机器 IP（DNS A 记录指向）"),
     ssl: bool = typer.Option(True, "--ssl/--no-ssl", help="是否申请 SSL 证书"),
     force: bool = typer.Option(False, "--force", "-f", help="覆盖已有 DNS 记录"),
+    ssh_profile: Optional[str] = typer.Option(
+        None, "--ssh-profile", help="用 SSH 池的哪一套（多套时必填）"
+    ),
+    dns_profile: Optional[str] = typer.Option(
+        None, "--dns-profile", help="用 DNS 池的哪一套（多套时必填）"
+    ),
 ):
     """完整发布网页到子域名（DNS + Nginx + SSL）；--webroot 静态 / --upstream 反代。"""
-    # Validate
-    name = validate_publish_name(name)
-    domain = validate_subdomain(domain)
-    if (webroot is None) == (upstream is None):
-        typer.echo("❌ 必须且只能给一个：--webroot（静态）或 --upstream（反代）", err=True)
+    # Validate —— 校验器抛的 ValueError 是「用法错」，不是崩溃：
+    # 直接冒泡会给 agent 看一屏 traceback，所以在这里收成一行提示。
+    try:
+        name = validate_publish_name(name)
+        domain = validate_subdomain(domain)
+        if (webroot is None) == (upstream is None):
+            typer.echo("❌ 必须且只能给一个：--webroot（静态）或 --upstream（反代）", err=True)
+            raise typer.Exit(code=1)
+        if webroot is not None:
+            webroot = validate_webroot(str(webroot))
+        else:
+            upstream = validate_upstream(upstream or "")
+        if ip:
+            ip = validate_ipv4(ip)
+    except ValueError as e:
+        typer.echo(f"❌ {e}", err=True)
         raise typer.Exit(code=1)
-    if webroot is not None:
-        webroot = validate_webroot(str(webroot))
-    else:
-        upstream = validate_upstream(upstream or "")
-    if ip:
-        ip = validate_ipv4(ip)
 
-    # Load configs
-    dns_config = load_dns_config()
-    if not dns_config:
-        typer.echo("❌ 缺少 DNS 配置，请先执行: publish config dns", err=True)
-        raise typer.Exit(code=1)
+    # 选套：池里多于一套而没指定时，这里列出可选清单退出，由调用方去问用户
+    dns_config, dns_name = _resolve_or_exit("dns", dns_profile)
+    ssh_config, ssh_name = _resolve_or_exit("ssh", ssh_profile)
+    typer.echo(f"ℹ 使用 DNS 套「{dns_name}」 · SSH 套「{ssh_name}」")
 
-    ssh_config = load_ssh_config()
-    if not ssh_config:
-        typer.echo("❌ 缺少 SSH 配置，请先执行: publish config ssh", err=True)
+    # 子域必须属于所选 DNS 套的主域 —— 在动 SSH 之前就拦下，
+    # 否则会出现「DNS 建在 A 域、nginx 配在 B 域」的错配。
+    if dns_config.domain and not domain.endswith("." + dns_config.domain):
+        typer.echo(
+            f"❌ 子域名 {domain} 不属于所选 DNS 套「{dns_name}」的主域 "
+            f"{dns_config.domain}（换 --dns-profile，或换 -d 的域名）",
+            err=True,
+        )
         raise typer.Exit(code=1)
 
     results = []
@@ -385,14 +501,15 @@ def deploy(
 @app.command("rollback")
 def rollback_cmd(
     subdomain: str = typer.Argument(..., help="目标子域名"),
+    ssh_profile: Optional[str] = typer.Option(
+        None, "--ssh-profile", help="用 SSH 池的哪一套（多套时必填）"
+    ),
 ):
     """回滚到上一版本."""
     subdomain = validate_subdomain(subdomain)
 
-    ssh_config = load_ssh_config()
-    if not ssh_config:
-        typer.echo("❌ 缺少 SSH 配置", err=True)
-        raise typer.Exit(code=1)
+    ssh_config, ssh_name = _resolve_or_exit("ssh", ssh_profile)
+    typer.echo(f"ℹ 使用 SSH 套「{ssh_name}」")
 
     try:
         with SshClient(ssh_config) as ssh:
@@ -417,13 +534,14 @@ app.add_typer(cert_app, name="cert")
 @cert_app.command("status")
 def cert_status(
     subdomain: str = typer.Argument(..., help="子域名"),
+    ssh_profile: Optional[str] = typer.Option(
+        None, "--ssh-profile", help="用 SSH 池的哪一套（多套时必填）"
+    ),
 ):
     """查看子域名 SSL 证书状态."""
     subdomain = validate_subdomain(subdomain)
-    ssh_config = load_ssh_config()
-    if not ssh_config:
-        typer.echo("❌ 缺少 SSH 配置", err=True)
-        raise typer.Exit(code=1)
+    ssh_config, ssh_name = _resolve_or_exit("ssh", ssh_profile)
+    typer.echo(f"ℹ 使用 SSH 套「{ssh_name}」")
 
     try:
         with SshClient(ssh_config) as ssh:
@@ -447,13 +565,14 @@ def cert_status(
 @cert_app.command("renew")
 def cert_renew(
     subdomain: str = typer.Argument(..., help="子域名"),
+    ssh_profile: Optional[str] = typer.Option(
+        None, "--ssh-profile", help="用 SSH 池的哪一套（多套时必填）"
+    ),
 ):
     """手动强制续期证书."""
     subdomain = validate_subdomain(subdomain)
-    ssh_config = load_ssh_config()
-    if not ssh_config:
-        typer.echo("❌ 缺少 SSH 配置", err=True)
-        raise typer.Exit(code=1)
+    ssh_config, ssh_name = _resolve_or_exit("ssh", ssh_profile)
+    typer.echo(f"ℹ 使用 SSH 套「{ssh_name}」")
 
     try:
         with SshClient(ssh_config) as ssh:

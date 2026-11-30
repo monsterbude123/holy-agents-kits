@@ -72,6 +72,9 @@ def _enforcement_level(key: str, default: str = "warn") -> str:
 # references/ 下的单文件行数上限；超过应继续拆分
 MAX_REFERENCE_LINES = _STANDARDS.get("references", {}).get("max_lines", 300)
 
+# 文档长度门禁的容忍指数（standards.json doc_gate）：warn 线 = 基准(base_lines) × multiplier
+DOC_GATE_MULTIPLIER = _STANDARDS.get("doc_gate", {}).get("multiplier", 1.5)
+
 # description 偏短警告线
 DESCRIPTION_MIN_CHARS = _STANDARDS.get("description", {}).get("min_chars", 40)
 
@@ -550,12 +553,15 @@ def validate_skill(
             )
 
     # ---- 正文行数 ------------------------------------------------------
+    # 文档长度不做硬门禁（standards.json doc_gate）：max_lines 是「基准 × 容忍指数」的
+    # warn 线，线内沉默，超线提示拆分交人裁决；等级由 standards.json enforcement 驱动。
     if info.body_line_count > max_lines:
+        base = round(max_lines / DOC_GATE_MULTIPLIER)
         add(
-            "error",
+            _enforcement_level("body.length", "warn"),
             "body.length",
-            "SKILL.md 正文 %d 行，超过上限 %d 行；把溢出内容抽到 references/ 并在原处留引用"
-            % (info.body_line_count, max_lines),
+            "SKILL.md 正文 %d 行，超过容忍线 %d 行（基准 %d × 容忍指数 %.1f）；建议把溢出内容抽到 references/ 并在原处留引用"
+            % (info.body_line_count, max_lines, base, DOC_GATE_MULTIPLIER),
         )
 
     # ---- 引用完整性 ----------------------------------------------------
@@ -597,10 +603,12 @@ def validate_skill(
             )
         line_count = len(path.read_text(encoding="utf-8").splitlines())
         if line_count > MAX_REFERENCE_LINES:
+            base = round(MAX_REFERENCE_LINES / DOC_GATE_MULTIPLIER)
             add(
-                "warn",
+                _enforcement_level("reference.length", "warn"),
                 "reference.length",
-                "%s 有 %d 行，超过 %d 行，应继续按主题拆分" % (rel, line_count, MAX_REFERENCE_LINES),
+                "%s 有 %d 行，超过容忍线 %d 行（基准 %d × 容忍指数 %.1f），该看一眼是否按主题拆分"
+                % (rel, line_count, MAX_REFERENCE_LINES, base, DOC_GATE_MULTIPLIER),
                 file=rel,
                 line=0,
             )

@@ -2,11 +2,13 @@
 # validate_vibe_docs.sh — Vibe Coding 文档自校验
 #
 # 校验项:
-#   1. AGENTS.md / SKILL.md / subagents/*.md 行数超过弹性上限
-#   2. 文档中非法内联 > 10 行代码块（地图型豁免）
-#   3. 子代理未声明 timeout
-#   4. 无地图的 AGENTS.md 警告
-#   5. Rule .mdc 文件 > 120 行警告
+#   1. AGENTS.md / SKILL.md / subagents/*.md 行数超过容忍线（warn，不阻断）
+#   2. 子代理未声明 timeout
+#   3. 无地图的 AGENTS.md 警告
+#   （正文内联实现型代码块的治理归 validate_skill.py（skill-creator-v2），本脚本不做；
+#    v3.0.0 起 Rule 层退役，Rule .mdc 检查随 standards.json 的 rule 档一并移除；
+#    v2.1 起文档长度全面软化：max_lines = 基准 × 容忍指数（standards.json doc_gate），
+#    线内沉默、超线 warn——文档长度不做硬门禁。）
 #
 # 用法:
 #   ./scripts/validate_vibe_docs.sh [dir1 dir2 ...]
@@ -14,7 +16,7 @@
 #   （脚本自带用法在任何 CWD 下都可跑：先解析仓库根再执行）
 #
 # 阈值（读自 scripts/gates/standards.json —— 唯一标准来源）:
-#   AGENTS.md / SKILL.md / Subagent / Rule .mdc 的行数上限，
+#   AGENTS.md / SKILL.md / Subagent 的容忍线（基准 × 容忍指数），
 #   以及各组件是否按正文计数（counts_body_only），全部在标准配置里，本脚本不写死。
 
 set -u
@@ -55,11 +57,9 @@ const s = require(process.env.STD_PATH), c = s.components;
 console.log("TH_AGENTS=" + c.agents_md.max_lines);
 console.log("TH_SKILL=" + c.skill_md.max_lines);
 console.log("TH_SUBAGENT=" + c.subagent.max_lines);
-console.log("TH_RULE=" + c.rule.max_lines);
 console.log("AGENTS_MD_BODY_ONLY=" + (c.agents_md.counts_body_only ? 1 : 0));
 console.log("SKILL_MD_BODY_ONLY=" + (c.skill_md.counts_body_only ? 1 : 0));
 console.log("SUBAGENT_BODY_ONLY=" + (c.subagent.counts_body_only ? 1 : 0));
-console.log("RULE_BODY_ONLY=" + (c.rule.counts_body_only ? 1 : 0));
 '
 }
 eval "$(load_harness_standards)"
@@ -87,14 +87,13 @@ checked_files=0
 # ---------- 函数 ----------
 check_file() {
   local file="$1"
-  local type="$2"   # agents / skill / subagent / rule
+  local type="$2"   # agents / skill / subagent
   local lines
   local body_only=0
   case "$type" in
     agents)   body_only="${AGENTS_MD_BODY_ONLY:-0}" ;;
     skill)    body_only="${SKILL_MD_BODY_ONLY:-0}" ;;
     subagent) body_only="${SUBAGENT_BODY_ONLY:-0}" ;;
-    rule)     body_only="${RULE_BODY_ONLY:-0}" ;;
   esac
 
   if [ "$body_only" = "1" ]; then
@@ -112,7 +111,6 @@ check_file() {
 
   local threshold
   case "$type" in
-    rule)         threshold=$TH_RULE ;;
     agents)       threshold=$TH_AGENTS ;;
     skill)        threshold=$TH_SKILL ;;
     subagent)     threshold=$TH_SUBAGENT ;;
@@ -120,14 +118,9 @@ check_file() {
   esac
 
   if [ "$lines" -gt "$threshold" ]; then
-    if [ "$type" = "rule" ]; then
-      # Rule 超阈值是警告（非阻断）
-      echo "WARN  $rel ($lines 行 > 阈值 $threshold，建议拆分)"
-      warnings=$((warnings + 1))
-    else
-      echo "FAIL  $rel ($lines 行 > 阈值 $threshold，建议提取 references/)"
-      errors=$((errors + 1))
-    fi
+    # 文档长度超容忍线是警告（不阻断）——doc_gate 模型：太离谱的检测出来交人裁决
+    echo "WARN  $rel ($lines 行 > 容忍线 $threshold，建议提取 references/)"
+    warnings=$((warnings + 1))
   fi
 
   # 子代理必须有 timeout
@@ -140,8 +133,8 @@ check_file() {
 
   # AGENTS.md 必须含地图（至少一个）
   if [ "$type" = "agents" ]; then
-    if ! grep -qE "技术栈|目录树|启动命令|目录结构|架构" "$file"; then
-      echo "WARN  $rel 缺少地图元素（技术栈/目录树/启动命令）"
+    if ! grep -qE "技术栈|启动命令|入口|模块|架构" "$file"; then
+      echo "WARN  $rel 缺少地图元素（技术栈/启动命令/入口/模块边界/架构）"
       warnings=$((warnings + 1))
     fi
   fi
@@ -163,13 +156,6 @@ scan_dir() {
     while IFS= read -r f; do
       check_file "$f" "subagent"
     done < <(find "$agents_dir" -type f -name "*.md" 2>/dev/null)
-  fi
-
-  # Rule .mdc
-  if [ -d "$root/rules" ]; then
-    while IFS= read -r f; do
-      check_file "$f" "rule"
-    done < <(find "$root/rules" -type f -name "*.mdc" 2>/dev/null)
   fi
 }
 
@@ -197,7 +183,7 @@ done
 echo ""
 echo "================================================="
 echo "扫描完成: $checked_files 文件 | $errors 阻断 | $warnings 警告"
-echo "阈值: AGENTS ${TH_AGENTS} / SKILL ${TH_SKILL} / Subagent ${TH_SUBAGENT} / Rule ${TH_RULE} (standards.json)"
+echo "阈值: AGENTS ${TH_AGENTS} / SKILL ${TH_SKILL} / Subagent ${TH_SUBAGENT}（容忍线 = 基准 × 容忍指数，standards.json doc_gate）"
 echo "================================================="
 
 # ---------- 5 Pillar 联动检查（2026-08-14 增量）----------
