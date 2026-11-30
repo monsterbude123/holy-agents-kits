@@ -339,7 +339,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 ### website-helper-skill —— 子域名发布
 
-**可观察行为**：自带 publish CLI，把本地网页或已有后端发布到子域名（HTTPS 自动证书），DNS / Nginx / SSL 一条命令走完；也能给反代后端挂域名，支持更新与回滚上一版。多台机器与多个主域拆成两个独立的池：SSH 池按机器分，DNS 池按主域分，部署时用 `--ssh-profile` 与 `--dns-profile` 各选一套。
+**可观察行为**：自带 publish CLI，把本地网页或已有后端发布到子域名（HTTPS 自动证书），DNS / Nginx / SSL 一条命令走完；也能给反代后端挂域名，支持更新与回滚上一版。多台机器与多个主域拆成两个独立的池：SSH 池按机器分，DNS 池按主域分，部署时用 `--ssh-profile` 与 `--dns-profile` 各选一套。Nginx/SSL 由别的体系管时，`scripts/dns-add.py` 只改 DNS 解析记录（幂等、逐把钥匙做域级权限自证），不动 Nginx 与证书。
 
 **用法**：说「发布上线」「部署子域名」「更新网站」「回滚上一版」「续签证书」。池里多于一套时 CLI 不猜也不交互提问，它列出可选套名并停下，agent 据此问用户用哪套，确认后带参数重跑。
 

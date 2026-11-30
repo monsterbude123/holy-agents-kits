@@ -4,6 +4,25 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.20.0
+
+> **一个能力入库**：`website-helper-skill` 抢救回 `scripts/dns-add.py` —— 只改 DNS、不动 Nginx/SSL。
+> （0.18.1–0.19.1 已发布但未记档，此处不补历史。）
+
+### 变更
+
+- **`website-helper-skill` 新增 `scripts/dns-add.py`**：`publish deploy` 是 DNS + Nginx + SSL 一条龙；
+  当 Nginx 与 SSL 由别的体系管时（如 deploy-services 包的 vhost、已签好的证书），用这个脚本单独加 / 改 A 记录，幂等
+  - 凭据取全局 `~/.agents/.env`，支持第二把钥匙（`ALIYUN_ACCESS_KEY_ID_2`）
+  - **权限自证**：逐把候选钥匙用域级只读 API `DescribeDomainRecords` 探测目标域名，
+    403 = 该钥匙策略不覆盖此域，换下一把；全部不覆盖就报错，绝不跨账号动域名
+    （不能用账号级 `DescribeDomains` 自证，域级策略下它必然 403）
+  - `references/field-notes.md` §7：403 Forbidden.RAM 的真因是 RAM 子账号自定义策略的
+    `Resource` 没覆盖目标域名，解法是改自定义策略而不是挂系统策略
+  - 这段能力原先只存在于全局安装副本里，母本从未有过 —— 已搬进母本，真实域名与 IP 换成占位符
+- **`skill-creator-v2` 新增 `references/cli-product.md`（CLI 产品分叉判据）与
+  `references/windows-cli-pitfalls.md`（Windows CLI 落地坑清单）**（内容已随 0.19.1 分发，此处补记档）
+
 ## 0.18.0
 
 > **破坏性变更：Rule 层退役，`rules-layer-governance` 技能除名，整体并入 `vibe-coding-standards`。**
