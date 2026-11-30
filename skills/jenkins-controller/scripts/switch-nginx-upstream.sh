@@ -54,9 +54,11 @@ if [ -n "$LIVE_BIN" ]; then
     LIVE_BIN="${LIVE_BIN%% *}"
     if [ "$NGINX_BIN_EXPLICIT" -eq 1 ]; then
         echo "INFO: 用户显式指定 NGINX_BIN=$NGINX_BIN（探测到运行实例 $LIVE_BIN，若不符请自查）"
-    elif [ "$LIVE_BIN" != "$NGINX_BIN" ]; then
+    elif [ "${LIVE_BIN#/}" != "$LIVE_BIN" ] && [ "$LIVE_BIN" != "$NGINX_BIN" ]; then
         echo "INFO: 探测到运行中的 nginx: $LIVE_BIN（默认值 $NGINX_BIN 未在运行，改用探测结果）"
         NGINX_BIN="$LIVE_BIN"
+    elif [ -n "$LIVE_BIN" ]; then
+        echo "INFO: 探测到运行中的 nginx 以相对路径启动（$LIVE_BIN），无法定位二进制，沿用默认 $NGINX_BIN"
     fi
 fi
 
@@ -100,9 +102,17 @@ reload_nginx() {
 }
 
 # CONF 是否真被活实例加载（issue #36 期望④：改了没生效也报 OK = 最危险的假成功）。
-# nginx -T 会给每个加载的文件打 "# configuration file <path>:" 标注，grep CONF 即可。
+# nginx -T 会给每个加载的文件打 "# configuration file <path>:" 标注，grep CONF 即可；
+# -T 本身失败（别处配置坏/权限）时单报原因，不与「CONF 不在树里」混为一谈。
 verify_conf_loaded() {
-    "$NGINX_BIN" -T 2>/dev/null | grep -F "# configuration file $CONF" >/dev/null
+    local out rc
+    out="$("$NGINX_BIN" -T 2>&1)" && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "ERROR: nginx -T 本身失败（退出码 $rc）——先修配置/权限再谈加载树，输出尾部：" >&2
+        printf '%s\n' "$(printf '%s' "$out" | tail -n 5)" >&2
+        return 2
+    fi
+    printf '%s\n' "$out" | grep -F "# configuration file $CONF" >/dev/null
 }
 
 count_matches() {
@@ -152,11 +162,15 @@ if [ "$old_count" -eq 0 ]; then
         if [ "$DRY_RUN" -eq 1 ]; then
             echo "DRY-RUN: $NGINX_BIN -t/-T 校验 && systemctl reload $NGINX_SERVICE（或 $NGINX_BIN -s reload）"
         else
+            if ! "$NGINX_BIN" -t; then
+                echo "ERROR: nginx -t 未通过，请人工检查 $CONF" >&2
+                exit 1
+            fi
             if ! verify_conf_loaded; then
                 echo "ERROR: $CONF 不在 $NGINX_BIN 的加载树里（nginx -T 无此文件）——reload 也不会生效，请人工确认 NGINX_VHOST_CONF / 软链" >&2
                 exit 1
             fi
-            "$NGINX_BIN" -t && reload_nginx
+            reload_nginx
             echo "OK: 已重新加载 nginx"
         fi
         exit 0

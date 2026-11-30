@@ -5,14 +5,15 @@
 ```
 web-harvest ──采集条目（raw.html+assets+metadata.json+zip）──▶ 采集根 WEB_HARVEST_DIR
                                                                   │ kb-distill（格式归一）
-media-study ──note.md/study//transcript.md（doc_type frontmatter）─┤
+media-study ──note.md/transcript.md（doc_type frontmatter）───────┤
+     └─study-plan：note.md ──▶ study/ 学习包（不走 KB 索引）        ▼
                                                                   ▼
                                               KB 树 KB_DISTILL_DIR\<来源>\<条目>\
                                                   │ kb-rag ingest            │ docmap build-index
                                                   ▼                          ▼
                                         .kb\（chroma+manifest）      .docmap\（docmap.db）
                                                   └────────┬─────────┘
-                                     kb-flow search（两腿合并）/ nav / kb-mcp 三工具
+                                     kb-flow search（两腿合并）/ nav / kb-mcp 六工具
 ```
 
 ## 数据放置表（谁的数据在哪、进不进快照）

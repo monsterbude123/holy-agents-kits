@@ -184,6 +184,28 @@ async function cmdUpload() {
     return { dryRun: true, local: file, remote, bytes: digest.size, sha256: digest.sha256, blocks: digest.blocks.length, sliceSize };
   }
 
+  // 幂等口径（issue：服务端对同名上传会静默改名 x(1).ext）——precreate 前先查远端同名。
+  // 同名同大小 → 视为已上传（幂等跳过）；同名不同大小 → 硬失败，绝不让网盘悄悄改名。
+  {
+    const parentDir = remote.slice(0, remote.lastIndexOf('/')) || '/';
+    const remoteName = remote.slice(remote.lastIndexOf('/') + 1);
+    let siblings = [];
+    try {
+      siblings = await listDir(token, parentDir, 200);
+    } catch (e) {
+      say(`  （上传前同名检查跳过：${e.message}）`);
+    }
+    const hit = siblings.find((it) => it.path === remote);
+    if (hit) {
+      const remoteSize = Number(hit.size ?? 0);
+      if (remoteSize === digest.size) {
+        say('  远端已有同名同大小文件 → 幂等跳过（如需强制重传请先删除远端文件）');
+        return { skipped: true, local: file, remote, bytes: digest.size, sha256: digest.sha256 };
+      }
+      throw new Error(`远端已存在同名文件但大小不同（远端 ${remoteSize}B ≠ 本地 ${digest.size}B）——直接上传会被网盘改名 ${remoteName}→x(1)。请先删除/改名远端文件，或换 --remote 路径`);
+    }
+  }
+
   // 续传：带上次的 uploadid
   const sp = statePathFor(remote, stateDir);
   const prev = readState(sp);

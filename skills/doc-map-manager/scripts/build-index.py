@@ -25,7 +25,6 @@ import multiprocessing as mp
 import os
 import re
 import sqlite3
-import sys
 import subprocess
 import sys
 import time

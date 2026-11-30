@@ -13,7 +13,7 @@
 | Windows emoji 乱码 | cp1252 默认 | `chcp 65001`（`cli.py` 已有 UTF-8 reconfigure 兜底） |
 | 大目录部署慢 | SSH SFTP 串行 | 未来改为 rsync |
 | 发布历史按 CWD 存 | `cockpit/logger.py` 写 `<CWD>/docs/specs/.state-card.md` | 固定在项目根执行命令 |
-| **`deploy --upstream --ssl` 在新域名上必然半途失败** | 反代路径 `generate_proxy_server_block(with_ssl=True)` 先写带 `ssl_certificate` 的 vhost，证书此刻还不存在 ⇒ `nginx -t` 失败 ⇒ SSL 步骤被跳过 | 分两步：先 `--no-ssl` 建 HTTP vhost，再单独签证书（见 [field-notes.md](field-notes.md) §6.2/§6.3）。静态 webroot 路径不受影响（写 `with_ssl=False`，由 `certbot --nginx` 事后补 443） |
+| ~~`deploy --upstream --ssl` 在新域名上必然半途失败~~ **已修（2026-11-30）** | 旧版先写带 `ssl_certificate` 的 vhost 再签证书，`nginx -t` 必失败 | 现版自动两阶段：先 80 块 → certonly 签证书 → 切 443，一条命令到底；手工保底配方见 [field-notes.md](field-notes.md) §6.2/§6.3 |
 
 ## 安全限制
 
@@ -25,5 +25,6 @@
 
 ## 测试
 
-`tests/` 覆盖 pipeline、docker 探测、反代配置生成、`.env` 解析与 upstream 校验（45 例）。
-跑法：`cd $SKILL_DIR && python -m pytest tests/ -q`。
+`tests/` 覆盖 pipeline、docker 探测、反代配置生成、`.env` 解析与 upstream 校验、SSH 断点续传、机器/域名池、certbot/vhost 流程回归（5 个文件，90 用例）。
+跑法：`cd $SKILL_DIR && python -m pytest tests/ -q`，或 `node scripts/check-skill.mjs website-helper-skill`。
+注意：pytest 目前只在单技能入口（check-skill）跑，`npm test` 链不含它（Python/pytest 依赖不宜进全量链）。

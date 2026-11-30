@@ -22,7 +22,9 @@ from pathlib import Path
 
 IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)")
 BULLET_RE = re.compile(r"^\s*(?:[-*]|\d+[.、)])\s+(.*)$")
-TS_RE = re.compile(r"\d{1,2}:\d{2}")
+# 时间戳必须带包裹形态（[mm:ss] 或 【mm:ss】）——kb-rag 只认这两种抽 t_start/t_end；
+# 裸数字/全角圆括号在自检就该报，不能等到入库才发现丢回跳（issue #40 3.3）
+TS_RE = re.compile(r"\[\d{1,2}:\d{2}(?:[-–]\d{1,2}:\d{2})?\]|【\d{1,2}:\d{2}(?:[-–]\d{1,2}:\d{2})?】")
 CLAIM_RE = re.compile(r"术语[^\n]{0,24}?(\d+)\s*条|(\d+)\s*条术语")
 SEP_ROW_RE = re.compile(r"^\|[\s:\-|]+\|$")
 

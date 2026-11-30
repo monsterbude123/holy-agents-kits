@@ -70,8 +70,8 @@ resolve_pkg_dir() {
 require_pkg_dir() {
     local dir
     dir="$(resolve_pkg_dir)" || {
-        echo "ERROR: 找不到部署包目录（两级布局:<repo>/<服务器IP>/jenkins；" >&2
-        echo "       服务器侧 /opt/deploy-services/<服务器IP>/jenkins）" >&2
+        echo "ERROR: 无法确定部署包目录（两级布局:<repo>/<服务器IP>/jenkins；" >&2
+        echo "       服务器侧 /opt/deploy-services/<服务器IP>/jenkins；零候选或多候选见上方输出）" >&2
         echo "       设置 PKG_DIR 环境变量指定；verify-controller.sh 另支持 --package-dir <path>" >&2
         return 2
     }

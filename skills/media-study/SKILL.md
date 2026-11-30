@@ -14,7 +14,7 @@ description: 把一个媒体文件（视频/播客/音频/图片图集）加工�
 | 用户用词 | 意图 | 动作 |
 |---|---|---|
 | 整理 / 收录 / 入库 / 归档 / 做笔记 / 打标签 / 这个视频讲了什么 | 知识沉淀（无状态） | **本技能**：直奔下面的主流程，**不问学习者画像** |
-| 学 / 消化 / 教我 / 面试 / 上手 / 出题 | 定制学习（按人裁剪） | **改调 study-plan 技能**（输入是笔记；若还没笔记，先用本技能产 note.md 再交给它） |
+| 学 / 消化 / 教我 / 面试 / 上手 / 出题 / 学习计划 / 验收标准 / 概念迁移表 / 前置知识清单 | 定制学习（按人裁剪） | **改调 study-plan 技能**（输入是笔记；若还没笔记，先用本技能产 note.md 再交给它） |
 
 画像服务的是定制学习的按人裁剪；入库归档是无状态沉淀，问画像是噪音（issue #40/#42 实测）。
 
@@ -26,7 +26,7 @@ description: 把一个媒体文件（视频/播客/音频/图片图集）加工�
 
 **Step 2 深挖** —— 对每章细看关键段：动作与动画用整段细看，屏幕小字与代码用原分辨率读帧；每章抽 1–3 张关键帧存 `images/`，文件名 = 序号+内容（如 `03-xxx界面.jpg`）。铁律：每条结论都要能落到时间戳或帧/图号上，记不清就回看，禁止凭印象补内容。取帧细则 → [note-format.md](references/note-format.md)。
 
-**Step 3 写笔记 + frontmatter** —— `note.md` = 图文配对笔记：屏幕内容（引用 images/ 帧）与口播要点（转写）按章节编排，头部一句话总结，尾部 TL;DR。时间戳一律 **`[mm:ss]` 方括号**——kb-rag 分块器只识别 `[mm:ss]`/`【mm:ss】` 来抽 `t_start/t_end`，全角括号会静默丢回跳能力（issue #40 实测 28 chunk 丢 7 个）。**头部必须加 kb-entry frontmatter**，字段填法 → [frontmatter-template.md](references/frontmatter-template.md)（`schema: kb-entry/1`、`doc_type: study-note`、`tags` 必填——doc-map-manager 建索引会把它抽进 SQLite；`provenance` 回指 `transcript.md` + sha，**先写完 transcript 再算 sha**）；转写全文另存 `transcript.md`（`doc_type: transcript`）。格式骨架与写作规则 → [note-format.md](references/note-format.md)。
+**Step 3 写笔记 + frontmatter** —— `note.md` = 图文配对笔记：屏幕内容（引用 images/ 帧）与口播要点（转写）按章节编排，头部一句话总结，尾部 TL;DR。时间戳一律 **`[mm:ss]` 或 `【mm:ss】` 方括号形态**——kb-rag 分块器只认这两种包裹来抽 `t_start/t_end`；圆括号 `（mm:ss）` 不在识别集，会静默丢回跳能力（issue #40 实测 28 chunk 丢 7 个）。**头部必须加 kb-entry frontmatter**，字段填法 → [frontmatter-template.md](references/frontmatter-template.md)（`schema: kb-entry/1`、`doc_type: study-note`、`tags` 必填——doc-map-manager 建索引会把它抽进 SQLite；`provenance` 回指 `transcript.md` + sha，**先写完 transcript 再算 sha**）；转写全文另存 `transcript.md`（`doc_type: transcript`）。格式骨架与写作规则 → [note-format.md](references/note-format.md)。
 
 **Step 4 自检 + 入库** —— 自检脚本（note-only 自动降级：没 `study/` 就跳过导航与术语两项）：
 

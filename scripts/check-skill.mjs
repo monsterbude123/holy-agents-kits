@@ -9,9 +9,11 @@
 //   例：node scripts/check-skill.mjs github-kownledge-helper
 //
 // 跑什么（与该技能**直接**相关）：
-//   1. validate_skill.py <技能目录>  —— SKILL.md 结构 / 路径规范 / 脚本引用 / 反馈入口
+//   1. validate_skill.py <技能目录> --require-feedback —— 结构 / 路径规范 / 脚本引用 /
+//      反馈入口形态（单技能模式：前缀形态 error，URL 缺失 warn——issue #39 分级）
 //   2. node --test <技能>/scripts/test/*.test.mjs —— 该技能自己的用例
 //   3. python -m pytest <技能>/tests/test_*.py —— python 技能的用例（node --test 覆盖不到）
+//   4. 该技能自己的全量自检（挂在 npm test 链上的那三个，见 SELF_CHECKS）
 //
 // --full 追加（跨技能，改技能可能影响别处时跑；提交/发布前跑）：
 //   4. check-dead-refs.sh —— 死引用是**跨技能**的：改技能会引用别的技能的文档
@@ -84,16 +86,29 @@ function pytestFiles() {
     .map((f) => join("skills", skill, "tests", f));
 }
 
+// 该技能自己的全量自检：挂在 npm test 链上、但属于该技能自身的检查（audit 2026-11-30:
+// 之前 check:skill 把它们误归类为「其他技能的自检」，改这三个技能时相关检查=0）
+const SELF_CHECKS = {
+  "vscode-backend": ["node", ["skills/vscode-backend/scripts/check-runtime-table.js"]],
+  "idea-backend": ["node", ["skills/idea-backend/scripts/check-experiment.js"]],
+  "baidu-netdisk-mcp": ["node", ["skills/baidu-netdisk-mcp/scripts/selftest.mjs"]],
+};
+
 const results = [];
 console.log(`=== 单技能验证：${skill} ===`);
 
 results.push(
   step(
-    "技能规范校验（validate_skill.py）",
+    "技能规范校验（validate_skill.py，含反馈入口形态）",
     "python",
-    ["skills/skill-creator-v2/scripts/validate_skill.py", `skills/${skill}`, "--json"]
+    ["skills/skill-creator-v2/scripts/validate_skill.py", `skills/${skill}`, "--require-feedback", "--json"]
   )
 );
+
+const selfCheck = SELF_CHECKS[skill];
+if (selfCheck) {
+  results.push(step("该技能全量自检（npm test 链同款）", selfCheck[0], selfCheck[1]));
+}
 
 const tests = testFiles();
 if (tests.length === 0) {
@@ -129,8 +144,17 @@ if (full) {
       ["skills/human-docs/scripts/check-doc-hygiene.sh", "."]
     )
   );
+
+  results.push(
+    step(
+      "vibe 文档行数预算（全仓）",
+      BASH,
+      ["skills/vibe-coding-standards/scripts/validate_vibe_docs.sh", "."]
+    )
+  );
 } else {
-  console.log("  ⊘ 跨技能检查（--full 才跑：死引用 + 文档底线）");
+  console.log("  ⊘ 跨技能检查（--full 才跑：死引用 + 文档底线 + vibe 行数）");
+  console.log("  ⊘ 注：--full 仍不等同 npm run check——harness 走 --all 仓扫（反馈页脚须含本仓 URL）");
 }
 
 const failed = results.filter((r) => !r).length;

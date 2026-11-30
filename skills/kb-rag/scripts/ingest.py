@@ -175,18 +175,24 @@ def main() -> None:
         manifest = {}
 
     tree = collect_tree(kb_root, args.limit)
+    truncated = len(tree) >= args.limit
     plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
                          manifest, model_name)
 
-    for rel in plan.deletes:  # 树里已消失 → 清 chunk
-        ids = manifest.get(rel, {}).get("chunk_ids", [])
-        if ids:
-            collection.delete(ids=ids)
-        manifest.pop(rel, None)
-    if plan.deletes:
-        log("删除失效条目:", len(plan.deletes))
+    # 达上限时 tree 是截断视图——此时「manifest 有、树里没有」不代表文件已消失，
+    # 按 deletes 执行会把超限部分的向量静默删掉。截断轮跳过清理：宁可留旧不可误删。
+    if truncated:
+        log(f"文件数达上限 {args.limit}，本轮跳过失效清理（deletes={len(plan.deletes)} 保留不动）")
+    else:
+        for rel in plan.deletes:  # 树里已消失 → 清 chunk
+            ids = manifest.get(rel, {}).get("chunk_ids", [])
+            if ids:
+                collection.delete(ids=ids)
+            manifest.pop(rel, None)
+        if plan.deletes:
+            log("删除失效条目:", len(plan.deletes))
 
-    counts = {"files": len(tree), "upserts": 0, "skips": 0, "deletes": len(plan.deletes), "chunks": 0}
+    counts = {"files": len(tree), "upserts": 0, "skips": 0, "deletes": 0 if truncated else len(plan.deletes), "chunks": 0}
     for rel in plan.upserts:
         path = tree[rel]
         text = path.read_text(encoding="utf-8", errors="replace")

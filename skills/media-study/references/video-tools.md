@@ -58,9 +58,16 @@ ffmpeg -y -i out/s%03d.jpg -vf "tile=4x6" -vsync 0 page_%02d.jpg
 - 缺字体文件时 `drawtext` 报 `Fontconfig error: Cannot load default config file`，标签画不出来；按上面对平台解析 `FONT` 再传。
 - **`fps` 滤镜的时间标签比源时间早 1 秒**（issue #40 四锚点交叉验证）：标签是「滤镜输出时间」，
   不是「源帧时间」——标签写 `00:00:44` 的那一格，实际内容是源 t=45 的帧。看着最可信的数字恰恰偏 1 秒。
-  两个对策：① 逐秒 `-ss` 循环抽帧，标签用 `-ss` 的值本身（不依赖滤镜重基的时间戳）：
-  `for t in $(seq 0 2 DUR); do ffmpeg -y -ss $t -i in.mp4 -frames:v 1 -vf "crop=..." -vf drawtext=text=$t ... ; done`
-  的思路，或抽完用 2–4 个已知锚点帧校准一次偏移（确认「标签+1=源时间」后统一平移）。
+  两个对策：① 逐秒 `-ss` 循环抽帧，时间标签直接用 `-ss` 的值本身（不依赖滤镜重基的时间戳）：
+  ```bash
+  for t in $(seq 0 2 60); do
+    ffmpeg -y -ss "$t" -i in.mp4 -frames:v 1 \
+      -vf "crop=W:BH:0:TOP,drawtext=fontfile=$FONT:text='$t':x=4:y=2:fontsize=17:fontcolor=yellow:box=1:boxcolor=black@0.85" \
+      -q:v 3 "out/s$t.jpg"
+  done
+  ```
+  （单条 `-vf` 内逗号串联 crop 与 drawtext——写两条 `-vf` 会被后者覆盖前者；drawtext 的 text 用 shell 变量直出，不经滤镜时间戳）
+  ② 或抽完用 2–4 个已知锚点帧校准一次偏移（确认「标签+1=源时间」后统一平移）。
 
 PowerShell 下 `select` 滤镜的转义极易翻车（`\,` 透传失败会让 select 条件失效，一次产出 1979 帧而非 66 帧）：
 把滤镜写成单引号内的整体字符串、逗号前不加反斜杠，或干脆改用上面逐秒 `-ss` 循环——不依赖 `select`。
