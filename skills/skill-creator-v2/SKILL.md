@@ -116,7 +116,7 @@ description: 创建、改造、校验与评审 Agent Skill——生成技能骨�
 |---|---|
 | `scripts/skill_schema.py` | skill 定义的固有 schema：frontmatter 解析、章节切分、引用扫描、校验规则 |
 | `scripts/validate_skill.py` | 全量校验（行数、frontmatter、引用完整性、代码外泄、末尾反馈入口） |
-| `scripts/scaffold_skill.py` | 生成三段式技能骨架 |
+| `scripts/scaffold_skill.py` | 生成三段式技能骨架（`--source <url>` 指定反馈来源，默认中性占位——issue #39） |
 | `scripts/split_skill.py` | SKILL.md 超长时自动抽到 `references/`，原处留引用 |
 | `scripts/quick_validate.py` | 单技能快速校验（薄封装） |
 | `scripts/package_skill.py` | 打包成可分发的 `.skill` |
@@ -132,8 +132,8 @@ description: 创建、改造、校验与评审 Agent Skill——生成技能骨�
 python .agents/skills/skill-creator-v2/scripts/validate_skill.py --all --root .
 node .agents/skills/skill-creator-v2/evals/run-evals.mjs
 
-# 生成骨架（--runtime node|python|uv，默认 node）
-python .agents/skills/skill-creator-v2/scripts/scaffold_skill.py skills new-skill --description "一句话说明"
+# 生成骨架（--runtime node|python|uv；--source 指定反馈来源,本仓技能传 kit issues/new 过仓扫）
+python .agents/skills/skill-creator-v2/scripts/scaffold_skill.py skills new-skill --description "一句话说明" --source https://github.com/monsterbude123/holy-agents-kits/issues/new
 
 # 超长时自动拆分
 python .agents/skills/skill-creator-v2/scripts/split_skill.py skills/new-skill --max-lines 150

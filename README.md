@@ -293,7 +293,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 ### skill-creator-v2 —— 技能本身的开发与评测
 
-**可观察行为**：生成技能骨架（`--runtime node/python/uv`，脚本模板自带 .env 三级查找、BOM 兼容与 stdout 单行 JSON 契约）；把超长正文拆到 `references/` 并在原处留指针；跑规范校验（行数、frontmatter、引用完整性、代码外泄、.env 密钥泄漏）；按反馈迭代 `description`。
+**可观察行为**：生成技能骨架（`--runtime node/python/uv`，脚本模板自带 .env 三级查找、BOM 兼容与 stdout 单行 JSON 契约；`--source` 指定反馈来源，默认中性占位不误标本仓）；把超长正文拆到 `references/` 并在原处留指针；跑规范校验（行数、frontmatter、引用完整性、代码外泄、.env 密钥泄漏）；按反馈迭代 `description`。
 
 **用法**：说「写一个 skill」「SKILL.md 太长」「校验一下这个技能」，agent 会调用技能自带的脚本。
 
@@ -469,7 +469,7 @@ npx holy-agents-kits feedback
 
 这个入口跟着技能走，其他机器上的 agent 也能看到：
 
-- 每个 `SKILL.md` 末尾有一行仓库级反馈入口，技能被复制到哪都带着它
+- 本仓每个 `SKILL.md` 末尾有一行仓库级反馈入口，技能被复制到哪都带着它（自产技能走 skill-creator-v2 的 `scaffold --source` 写自己的来源，不会误标本仓）
 - 安装器每次安装都会打印入口，并在安装目录根下写一份 `FEEDBACK.md`
 - `list` 与 `feedback` 命令都会打印入口
 

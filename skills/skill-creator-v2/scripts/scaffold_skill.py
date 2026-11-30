@@ -7,6 +7,7 @@
 用法：
     python scaffold_skill.py <skills 根目录> <skill-name> --description "一句话说明"
     python scaffold_skill.py .agents/skills my-skill --description "..." --runtime node
+    python scaffold_skill.py .agents/skills my-skill --source https://your.repo/issues/new
 """
 
 from __future__ import annotations
@@ -15,10 +16,6 @@ import argparse
 import re
 import sys
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from skill_schema import FEEDBACK_URL  # noqa: E402
 
 # 运行时三选一（规范见 references/structure.md §5，此处只有映射，不复制规则）
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "assets" / "templates"
@@ -115,7 +112,7 @@ description 决定触发率：写清「做什么」+「什么时候用」，必�
 
 - `references/<topic>.md` —— <何时读它>
 
-> 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：{feedback_url}
+{feedback_line}
 """
 
 REFERENCES_INDEX_TEMPLATE = """# references 索引
@@ -141,12 +138,26 @@ def slugify(name: str) -> str:
     return re.sub(r"-{2,}", "-", slug)
 
 
+def build_feedback_line(source: str) -> str:
+    """页脚行（issue #39：来源不该被模板硬编码成本仓链接）。
+
+    有 --source → 显式来源；没有 → 中性占位（使用者自己填）。
+    「> 反馈：」全角冒号前缀是 feedback.footer 门禁的形态要求，两种形态都满足。
+    """
+    if source:
+        return "> 反馈：本技能来自 %s。发现错误、缺步骤或命令跑不通，请到该渠道反馈。" % source
+    return "> 反馈：本技能来自 <你的反馈渠道>。发现错误、缺步骤或命令跑不通，请到该渠道反馈。"
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="生成技能骨架")
     parser.add_argument("root", help="技能父目录，如 skills 或 .agents/skills")
     parser.add_argument("name", help="技能名（kebab-case）")
     parser.add_argument("--description", default="", help="技能描述")
     parser.add_argument("--title", default="", help="技能中文标题（默认用 name）")
+    parser.add_argument("--source", default="",
+                        help="反馈来源 URL（issue #39：自产技能不指定则为中性占位;"
+                        "本仓技能传 https://github.com/monsterbude123/holy-agents-kits/issues/new 以过仓扫门禁）")
     parser.add_argument("--runtime", choices=sorted(RUNTIMES), default="node",
                         help="脚本运行时（默认 node，决策依据见 references/structure.md §5.1）")
     parser.add_argument("--force", action="store_true", help="目录已存在时覆盖 SKILL.md")
@@ -178,7 +189,7 @@ def main(argv=None) -> int:
 
     skill_md.write_text(
         SKILL_MD_TEMPLATE.format(name=name, description=description, title=title,
-                                 feedback_url=FEEDBACK_URL,
+                                 feedback_line=build_feedback_line(args.source),
                                  # 生成时展开成真实绝对路径：命令可直接复制运行，不留占位符（issue #25）
                                  run_cmd=runtime["run_cmd"].format(script_dir=str(skill_dir.resolve())),
                                  run_note=runtime["run_note"]),

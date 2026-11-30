@@ -31,6 +31,7 @@ python .agents/skills/skill-creator-v2/scripts/validate_skill.py skills/<name> -
 | `script.missing` | 正文引用了不存在的 `scripts/x.py` / `x.mjs` | 补文件，或改引用路径 |
 | `body.code` | 正文内嵌了实现型代码块 | 把代码搬进 `scripts/`，正文只留 `python scripts/x.py` 这种调用方式 |
 | `env.committed` | 技能目录存在真实 `.env`（可能含密钥） | `git rm --cached <skill>/.env`，仓库 .gitignore 已覆盖；入库的只应是 `.env.example`（运行时协议 §5.2） |
+| `feedback.footer` | 末行缺「> 反馈：」形态；或仓扫（`--all`）下页脚未指向本仓 issue | scaffold `--source <url>` 指定来源（自产技能写自己的渠道，单技能校验只 warn；本仓技能必须含本仓 issues/new 链接，防 re-scaffold 静默换页脚） |
 
 **`body.code` 怎么区分**：只有调用脚本的命令块是允许的；
 块里出现 `def` / `class` / `import` / `from` / `function` / `=>` 这类实现特征才判错。

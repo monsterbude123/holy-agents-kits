@@ -39,6 +39,10 @@
 python .agents/skills/skill-creator-v2/scripts/scaffold_skill.py skills <name> --description "一句话说明"
 ```
 
+自产技能页脚默认是中性占位（`--source <url>` 可显式指定反馈来源）；**本仓技能**传
+`--source https://github.com/monsterbude123/holy-agents-kits/issues/new` 以过仓扫门禁
+（issue #39：来源不该被模板硬编码）。
+
 生成的是三段式空骨架（骨架流程 / 核心逻辑 / 核心循环）+ `references/` + `scripts/`。
 骨架自带行数约束，天然符合 ≤ 150 行。
 

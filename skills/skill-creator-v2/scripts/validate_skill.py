@@ -75,7 +75,8 @@ def main(argv=None) -> int:
     for target in targets:
         try:
             info = validate_skill(target, max_lines=args.max_lines,
-                                  require_feedback=require_feedback)
+                                  require_feedback=require_feedback,
+                                  repo_mode=args.all)
         except FileNotFoundError as exc:
             reports.append({"skill": str(target), "error": str(exc)})
             failed = True
