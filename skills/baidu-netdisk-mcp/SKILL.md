@@ -86,6 +86,7 @@ node "$SK/scripts/model-backup.mjs" pack --root=<模型库根> --include=loras -
 node "$SK/scripts/model-backup.mjs" verify --pack=<包.zip> --password=<密码>
 node "$SK/scripts/model-backup.mjs" restore --pack=<包.zip> --to=<还原目录> --password=<密码>
 node "$SK/scripts/model-backup.mjs" upload --pack=<包.zip> --remote=/apps/bdpan/model-backup/x.zip
+node "$SK/scripts/model-backup.mjs" sync-table --dir=<台账目录> --out=<同步表.md>   # 本地留着时的「网盘在哪」对照表
 
 # 模型库迁移到网盘（分类 → 加密打包 → 分卷 → 上传 → 记账）
 node "$SK/scripts/model-backup.mjs" migrate --root=<模型库根> --work-dir=<暂存目录>   # 先 pick 看分类与落点
