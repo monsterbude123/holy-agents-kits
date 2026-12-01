@@ -9,9 +9,9 @@ description: 容器化 Jenkins 控制器的部署、迁移、切换与体检。I
 写流水线、改 Jenkinsfile、配凭据 → `jenkins-cli` 技能，不要在这里找。
 
 部署包**不入仓**（内容 = compose、Dockerfile、init.groovy.d、sudoers drop-in）；定位走
-`scripts/lib/pkg.sh` 的 `resolve_pkg_dir()`：`PKG_DIR` 环境变量 → 仓库内相对路径（仅当包真的在仓里）→
-服务器兜底 `/opt/deploy-services/test-190/jenkins`。
-服务器上脚本与包同根：`/opt/deploy-services/{.agents/skills/jenkins-controller,test-190/jenkins}`。
+`scripts/lib/pkg.sh` 的 `resolve_pkg_dir()`：`PKG_DIR` 环境变量 → 仓库内 `<repo>/*/jenkins/` glob 扫描
+（两级布局 `<服务器IP>/<应用名>`,恰一候选才采用,多候选报错）→ 服务器兜底 `/opt/deploy-services/*/jenkins`。
+服务器上脚本与包同根：`/opt/deploy-services/{.agents/skills/jenkins-controller,<服务器IP>/jenkins}`。
 
 ## §1 骨架流程
 

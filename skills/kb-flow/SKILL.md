@@ -4,7 +4,7 @@ description: 知识库流水线编排（kb-flow）——五件套（web-harvest�
 license: MIT
 owns: [kb-pipeline-orchestration, kb-backup-sync]
 requires-skills: [web-harvest, kb-distill, kb-rag, doc-map-manager]
-requires-optional: [kb-mcp, baidu-netdisk-mcp, media-study, skill-creator-v2, generic-storage-sync]
+requires-optional: [kb-mcp, baidu-netdisk-mcp, media-study, study-plan, skill-creator-v2, generic-storage-sync]
 ---
 
 # kb-flow
@@ -42,7 +42,8 @@ stdout/stderr 直通各阶段脚本（单行 JSON 或原文；原生命令输出
   （幂等：没变的文件自动跳过，重复跑无副作用）
 - **检索两腿**：内容级答案用 `search`；找「哪篇文档/哪个章节」用 `nav`；引用事实带 provenance，
   study-note（二手）标注「据学习笔记」
-- **媒体学习**：视频/音频/图集走 media-study（产物建到 KB 树下，见其 SKILL.md 落点约定），产完同样要 `index`
+- **媒体学习**：视频/音频/图集走 media-study（产物建到 KB 树下，见其 SKILL.md 落点约定），产完同样要 `index`；
+  要「按笔记出学习计划」（画像裁剪学习包）则走 study-plan（输入是笔记，其产物 study/ 不进 KB 索引）
 
 ## 配置（用户级环境变量，setx 一次全局生效；三级 .env 链兜底）
 

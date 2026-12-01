@@ -508,10 +508,14 @@ def validate_skill(
     skill_dir: Path,
     max_lines: int = DEFAULT_SKILL_MD_MAX_LINES,
     require_feedback: bool = False,
+    repo_mode: bool = False,
 ) -> SkillInfo:
     """执行全部校验，返回带 issues 的 SkillInfo。
 
-    require_feedback=True 时额外检查 SKILL.md 末尾的仓库级反馈入口（本仓门禁）。
+    require_feedback=True 时检查 SKILL.md 末尾的反馈入口（issue #39）：
+    「> 反馈：」前缀形态是 error；URL 缺失在仓扫（repo_mode=True，npm run check）
+    下是 error——防 re-scaffold 静默换掉本仓页脚；单技能校验下只 warn，
+    自产技能用中性占位即可过。
     """
     skill_dir = Path(skill_dir)
     info = load_skill(skill_dir)
@@ -766,17 +770,31 @@ def validate_skill(
             "正文提到密钥型环境变量但缺 .env.example 模板；按运行时协议补一份（scaffold 生成的骨架自带）",
         )
 
-    # ---- 反馈入口（本仓门禁） ------------------------------------------
+    # ---- 反馈入口（issue #39:来源不该被模板/门禁硬编码） ----------------
     # 放在正文最后一行，技能被复制到任何机器的技能目录时都带着它。
     if require_feedback:
         tail = next((line for line in reversed(info.body_lines) if line.strip()), "")
-        if not tail.lstrip().startswith(FEEDBACK_FOOTER_PREFIX) or FEEDBACK_URL not in tail:
+        if not tail.lstrip().startswith(FEEDBACK_FOOTER_PREFIX):
             add(
                 "error",
                 "feedback.footer",
-                "SKILL.md 末尾缺少仓库级反馈入口：最后一行应为「%s本技能来自 ...，发现错误、缺步骤或命令跑不通，"
-                "直接开 issue：%s」" % (FEEDBACK_FOOTER_PREFIX, FEEDBACK_URL),
+                "SKILL.md 末尾缺少反馈入口：最后一行应为「%s本技能来自 <你的反馈渠道>…」形态"
+                "（scaffold --source <url> 可显式指定来源）" % FEEDBACK_FOOTER_PREFIX,
             )
+        elif FEEDBACK_URL not in tail:
+            if repo_mode:
+                add(
+                    "error",
+                    "feedback.footer",
+                    "本仓技能的反馈页脚必须包含 %s（防 re-scaffold 静默换掉页脚；"
+                    "自产技能用 scaffold --source 指定自己的渠道）" % FEEDBACK_URL,
+                )
+            else:
+                add(
+                    "warn",
+                    "feedback.footer-source",
+                    "反馈页脚未指向具体渠道（scaffold --source <url> 可显式指定）",
+                )
 
     return info
 

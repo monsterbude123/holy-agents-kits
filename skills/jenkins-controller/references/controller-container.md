@@ -7,7 +7,7 @@ systemctl 管服务、`sudo -u www npm install/build`、往宿主目录写产物
 **四件事要同时打通**：宿主身份（uid/gid）、sudo 免密、宿主 systemd 可达、宿主工具链；
 外加**容器化后的安全收敛**（旧 home 常是无密码保护 + 允许匿名读）。
 
-部署包不在仓库里；落地实例在服务器 `/opt/deploy-services/test-190/jenkins/`（包根即 compose 目录），仓内用 `resolve_pkg_dir()` 定位（见 `scripts/lib/pkg.sh`）。
+部署包不在仓库里；落地实例在服务器 `/opt/deploy-services/<服务器IP>/jenkins/`（两级布局 `<服务器IP>/<应用名>`，包根即 compose 目录），仓内用 `resolve_pkg_dir()` 定位（见 `scripts/lib/pkg.sh`）。
 
 ---
 
@@ -176,10 +176,12 @@ docker run --rm -v /var/lib/jenkins:/src:ro -v jenkins-190_jenkins_home:/dst alp
 
 ---
 
-## 6 切 nginx upstream（带 nginx -t 保护）
+## 6 切 nginx upstream（带 nginx -t/-T 保护）
 
-宝塔 nginx vhost：`/www/server/panel/vhost/nginx/<domain>.conf`，二进制 `/www/server/nginx/sbin/nginx`。
-把 `proxy_pass http://127.0.0.1:8080` 改成 `:28080` 时**分两步 sed**，先换占位符再换端口：
+目标 vhost 与二进制**由脚本自动探测**：`ps` 找运行中的 nginx master（排除容器 `daemon off`
+与 openresty/kong），取其二进制路径为 `NGINX_BIN`；宝塔布局只是默认兜底（`NGINX_VHOST_CONF` /
+`NGINX_BIN` 环境变量可显式覆盖）。机器上同时有宝塔 + systemd 的 Debian nginx 时，目录存在 ≠ 在跑，
+写错树 = 配置永不生效。把 `proxy_pass http://127.0.0.1:8080` 改成 `:28080` 时**分两步 sed**，先换占位符再换端口：
 
 ```bash
 sed -i 's#\(proxy_pass[[:space:]]\{1,\}http://127\.0\.0\.1:\)8080#\1@@JENKINS_PORT@@#g' "$CONF"
@@ -189,11 +191,12 @@ sed -i 's#@@JENKINS_PORT@@#28080#g' "$CONF"
 要点：
 
 - 直接写 `\1` 紧跟数字（如 `\18080`）虽在 GNU sed 里合法（= `\1` + 字面 `8080`），但审读时极易误读 → 必须占位符两步走（反引用先落占位符，再用 sed 把占位符换成数字）。
-- 改之前备份 `.bak`；改完先 `nginx -t`，失败自动还原并退出；最后 reload。
-- ★reload 不能只信 `nginx -s reload`：宝塔的 pid 文件可能过期 →
-  `kill(pid) failed (3: No such process)`，**配置根本没重载**。兜底做法是找真正的 master
-  （`ps -eo pid,cmd | grep "[n]ginx: master process" | grep "daemon on"`，别误选容器里的 nginx master）
-  后 `kill -HUP <pid>`。
+- 改之前备份 `.bak`；改完先 `nginx -t`（用活实例二进制），失败自动还原并退出。
+- ★CONF 必须在活实例的加载树里：`$NGINX_BIN -T | grep -F "# configuration file $CONF"` 不命中就不许 reload——
+  `nginx -t` 校验的是该二进制编译前缀的配置树，与运行实例可能不是同一棵。
+- ★reload 三级降级：`systemctl reload nginx` → `$NGINX_BIN -s reload` → 找 master `kill -HUP <pid>`。
+  `-s reload` 打在过期 pid 文件上会 `kill(pid) failed (3: No such process)` 且**配置根本没重载**；
+  master 探测排除容器里的 nginx（`daemon off`）与 openresty/kong，不兜底「任意 master」。
 - 切换脚本要支持 `--dry-run`（只打印 diff）和 `--rollback`（还原最近备份）。
 - 旧服务端口在宿主**故意留空**（如 8080）给回滚用；切换只改 nginx upstream，不改端口。
 
@@ -205,7 +208,8 @@ sed -i 's#@@JENKINS_PORT@@#28080#g' "$CONF"
 **脚本清单与开关以 SKILL.md §4 为准**，本节只记脚本自身的设计约定：
 
 - 脚本用 `lib/pkg.sh` 的 `resolve_pkg_dir()` 定位部署包（先看 `PKG_DIR` 环境变量，
-  再看仓库内相对路径，最后兜底 `/opt/deploy-services/test-190/jenkins`）⇒ 同一份脚本本地/服务器通用。
+  再 glob 扫描仓库内 `<repo>/*/jenkins/`，最后兜底服务器侧 `/opt/deploy-services/*/jenkins`；
+  两级布局 `<服务器IP>/<应用名>`,多候选报错不静默选）⇒ 同一份脚本本地/服务器通用。
 - `verify-controller.sh` 覆盖 10 项：容器状态 / 身份 uid-gid / DooD / 宿主工具链 / 宿主 systemd /
   git 权限 / 匿名鉴权 / 迁移数据 / init 收敛痕迹 / nginx upstream + 旧服务状态。
 - 体检脚本的口令只从包内 `.env` 读进临时 netrc（600，退出即删），输出只含状态码，**永不回显密码**。

@@ -22,13 +22,20 @@ def _ensure_certbot(ssh: SshClient) -> None:
         ssh.exec_command("apt-get update -qq && apt-get install -y -qq certbot python3-certbot-nginx")
 
 
-def request_cert(ssh: SshClient, subdomain: str) -> str:
-    """Request SSL certificate via certbot --nginx. Raises on failure."""
+def request_cert(ssh: SshClient, subdomain: str, webroot: str) -> str:
+    """签发证书：certbot certonly --webroot（issue #38a）。
+
+    不用 ``certbot --nginx``：它会自行挑选要改写的 server 块——vhost 尚未加载时
+    会挑中 ``server_name _`` 的共享 default 块并就地改写，殃及别的站点。
+    前提：80 块已部署且含 ``/.well-known/acme-challenge/`` location（模板已内置），
+    ``webroot`` 目录在盘上（本函数会建）。
+    """
     _ensure_certbot(ssh)
+    ssh.exec_command(f"mkdir -p {webroot}/.well-known/acme-challenge")
 
     exit_code, stdout, stderr = ssh.exec_command(
-        f"certbot --nginx -d {subdomain} --non-interactive --agree-tos "
-        f"--email admin@{subdomain.split('.', 1)[1]} 2>&1"
+        f"certbot certonly --webroot -w {webroot} -d {subdomain} --non-interactive "
+        f"--agree-tos --email admin@{subdomain.split('.', 1)[1]} 2>&1"
     )
     output = stdout + stderr
 
@@ -36,7 +43,7 @@ def request_cert(ssh: SshClient, subdomain: str) -> str:
         if "DNS problem" in output or "NXDOMAIN" in output or "no valid A records" in output:
             raise RuntimeError(
                 f"证书申请失败：DNS 尚未解析到服务器 IP。"
-                f"请确认 DNS 记录已生效后重试: publish cert renew {subdomain}"
+                f"请确认 DNS 记录已生效后重跑 publish deploy … --ssl（站点已在 80 端口正常服务）"
             )
         raise RuntimeError(f"证书申请失败:\n{output}")
 

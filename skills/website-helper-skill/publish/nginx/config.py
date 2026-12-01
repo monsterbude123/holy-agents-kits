@@ -9,6 +9,11 @@ NGINX_TEMPLATE = """server {{
     root {webroot};
     index index.html index.htm;
 
+    # ACME 挑战必须原地应答（issue #38:certbot certonly --webroot 依赖它）
+    location ^~ /.well-known/acme-challenge/ {{
+        root {webroot};
+    }}
+
     location / {{
         try_files $uri $uri/ =404;
     }}
@@ -23,7 +28,19 @@ NGINX_SSL_TEMPLATE = """server {{
     listen 80;
     listen [::]:80;
     server_name {server_name};
-    return 301 https://$host$request_uri;
+
+    # ACME location 必须保留（certbot 续期走 webroot）;301 不能写在 server 级——
+    # server 级 return 先于 location 匹配执行,会把挑战请求重定向到没有证书的 443
+    location ^~ /.well-known/acme-challenge/ {{
+        root {webroot};
+    }}
+
+    location / {{
+        return 301 https://$host$request_uri;
+    }}
+
+    access_log /var/log/nginx/{server_name}-access.log;
+    error_log /var/log/nginx/{server_name}-error.log;
 }}
 
 server {{
@@ -76,6 +93,12 @@ PROXY_TEMPLATE = """server {{
 
     server_name {server_name};
 
+    # ACME 挑战:反代没有 webroot,固定指向 /var/www/<域名>(deploy 前会 mkdir);
+    # ^~ 前缀比 location / 长,优先级天然更高
+    location ^~ /.well-known/acme-challenge/ {{
+        root /var/www/{server_name};
+    }}
+
 {location}
     access_log /var/log/nginx/{server_name}-access.log;
     error_log /var/log/nginx/{server_name}-error.log;
@@ -86,7 +109,19 @@ PROXY_SSL_TEMPLATE = """server {{
     listen 80;
     listen [::]:80;
     server_name {server_name};
-    return 301 https://$host$request_uri;
+
+    # ACME location 必须保留(certbot 续期走 webroot);301 在 location / 里,
+    # 不能写在 server 级——server 级 return 先于 location 匹配执行
+    location ^~ /.well-known/acme-challenge/ {{
+        root /var/www/{server_name};
+    }}
+
+    location / {{
+        return 301 https://$host$request_uri;
+    }}
+
+    access_log /var/log/nginx/{server_name}-access.log;
+    error_log /var/log/nginx/{server_name}-error.log;
 }}
 
 server {{
@@ -116,8 +151,12 @@ def generate_proxy_server_block(
     )
 
 
-def validate_nginx_config(ssh_client) -> tuple[bool, str]:
-    """Run 'nginx -t' on the remote host. Returns (ok, output)."""
-    exit_code, stdout, stderr = ssh_client.exec_command("nginx -t")
+def validate_nginx_config(ssh_client, binary: str = "nginx") -> tuple[bool, str]:
+    """Run 'nginx -t' on the remote host. Returns (ok, output).
+
+    binary 由探测给出（issue #36/#38 教训:机器上可能同时存在宝塔/Debian 两套
+    nginx,PATH 里的 nginx 校验的可能不是活实例加载的那棵配置树）。
+    """
+    exit_code, stdout, stderr = ssh_client.exec_command(f"{binary} -t")
     output = stdout + stderr
     return exit_code == 0, output

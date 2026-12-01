@@ -157,6 +157,7 @@ def main() -> None:
 
     # 先算计划再开模型：全 skip 且无删除、标题索引健康时秒退（实测省 28.9s——那全是模型加载）
     tree = collect_tree(kb_root, args.limit)
+    truncated = len(tree) >= args.limit  # 达上限=截断视图：超限文件不在树里，「manifest 有、树里没有」不等于已消失
     plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
                          manifest, model_name)
 
@@ -223,17 +224,22 @@ def main() -> None:
         collection = client.create_collection(COLLECTION, metadata={"model": model_name, "backend": backend or "?", "hnsw:space": "cosine"})
         manifest = {}
         plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
-                             manifest, model_name)
+                             manifest, model_name)  # 重建后重算计划：空 manifest ⇒ 全量回 upsert
 
-    for rel in plan.deletes:  # 树里已消失 → 清 chunk
-        ids = manifest.get(rel, {}).get("chunk_ids", [])
-        if ids:
-            collection.delete(ids=ids)
-        manifest.pop(rel, None)
-    if plan.deletes:
-        log("删除失效条目:", len(plan.deletes))
+    # 达上限时 tree 是截断视图——此时「manifest 有、树里没有」不代表文件已消失，
+    # 按 deletes 执行会把超限部分的向量静默删掉。截断轮跳过清理：宁可留旧不可误删。
+    if truncated:
+        log(f"文件数达上限 {args.limit}，本轮跳过失效清理（deletes={len(plan.deletes)} 保留不动）")
+    else:
+        for rel in plan.deletes:  # 树里已消失 → 清 chunk
+            ids = manifest.get(rel, {}).get("chunk_ids", [])
+            if ids:
+                collection.delete(ids=ids)
+            manifest.pop(rel, None)
+        if plan.deletes:
+            log("删除失效条目:", len(plan.deletes))
 
-    counts = {"files": len(tree), "upserts": 0, "skips": 0, "deletes": len(plan.deletes), "chunks": 0}
+    counts = {"files": len(tree), "upserts": 0, "skips": 0, "deletes": 0 if truncated else len(plan.deletes), "chunks": 0}
     # kb_titles（标题级 collection）与主 collection 同一「模型/backend 切换 ⇒ 重建」语义：
     # 不重建 ⇒ 切模型后旧标题向量留旧维度（--nav 查询直接报维度错）、已删文件留孤儿标题向量。
     # 探测期判了 titles_need_fix（存量库没有 kb_titles / 半残）⇒ 强制走重建 + 全量补标题。
@@ -269,12 +275,12 @@ def main() -> None:
                               metadatas=[{"relpath": rel, "doc_type": m.get("doc_type") or doc_type_of(rel, text),
                                           "title": title, "sha": m.get("sha", ""), "model": model_name}])
         log("kb_titles 重建/补齐:", len(manifest), "个文件的标题向量")
-    for rel in plan.deletes:  # 树里已消失 → 标题向量同步清（防孤儿）
-        try:
-            titles_col.delete(ids=[f"{rel}::title"])
-        except Exception:
-            pass
-
+    if not truncated:
+        for rel in plan.deletes:  # 树里已消失 → 标题向量同步清（防孤儿）；截断轮同上，宁可留旧不可误删
+            try:
+                titles_col.delete(ids=[f"{rel}::title"])
+            except Exception:
+                pass
     for rel in plan.upserts:
         path = tree[rel]
         text = path.read_text(encoding="utf-8", errors="replace")

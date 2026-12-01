@@ -1,0 +1,62 @@
+# 环境坑案例集（每条：当时以为 → 实际是 → 教训）
+
+## 1 npm 测试链后台挂死 300 分钟
+
+- **当时以为**：某套件死循环，反复重跑等它自己结束。
+- **实际是**：Windows 下 npm 被放后台接 stdin 管道，链中子进程持有句柄等输入、后台永远等不到
+  → 无限期挂。代码静态排查零死循环/零网络/零 stdin 读取——纯进程形态问题。
+- **教训**：挂死先查进程形态（stdin/tty/管道），再查代码。定性动作 = `< /dev/null` + `timeout`：
+  同一条链 4 分钟跑完 exit 0。
+
+## 2 ugrep 静默假阴性
+
+- **当时以为**：第一轮 `grep -P` 全仓扫描已把机器路径抓干净（三轮人工+代理交叉确认）。
+- **实际是**：本机 `/usr/bin/grep` 是 ugrep（WIN64 构建），`-P` 语义有差异，静默漏了 9 处；
+   后来用 node 原生正则写的检查器首扫全部抓出。
+- **教训**：扫描结论依赖引擎风味。「换一个引擎复扫」应写进任何清理类任务的验收标准。
+
+## 3 MSYS 参数折叠吃掉正则
+
+- **当时以为**：`node -e 'const re=/\\d\\s/'` 会把正则原样交给 node。
+- **实际是**：环境 `MSYS_NO_PATHCONV=1` 时 bash 参数折叠把 `\\` 吃成 `\`，node 收到残废正则
+  直接语法错误；又因 stderr 被吞，表现为「静默零输出」，极具迷惑性。
+- **教训**：含 `\` 的脚本一律落成文件（.mjs/.py），不经 bash 参数传递；「静默零输出」先查
+  语法错误有没有被吞。
+
+## 4 printf 吃 `\U`
+
+- **当时以为**：`printf '路径 C:\\Users\\x\n'` 输出字面量。 <!-- doc-hygiene:allow -->
+- **实际是**：格式串里 `\U` 被当 unicode 转义解析报错（missing unicode digit），夹具文件写空，
+  后续整条链假失败。
+- **教训**：printf 的数据永远走 `printf '%s\n' '…'`；写夹具后先 `cat` 一眼确认内容。
+
+## 5 原生 git 不认 MSYS 虚拟路径
+
+- **当时以为**：`git -C /tmp/xxx init` 与 bash 里 `cd /tmp/xxx` 等价。
+- **实际是**：环境含 `MSYS_NO_PATHCONV=1` 时（PATH 里还有 WSL bash），原生 git 收到 `/tmp/…`
+  报 `cannot change to '/tmp/xxx'`，selftest 直接 exit 2。
+- **教训**：跨 MSYS→原生边界传路径，一律 `cygpath -m`（`D:/…` 形态兼容面最宽）； <!-- doc-hygiene:allow -->
+  `cygpath` 不可用时回退原样。
+
+## 6 selftest 的 `$0` 相对路径
+
+- **当时以为**：`cygpath -m "$0"` 已把脚本路径处理成可用的绝对形式。
+- **实际是**：调用方写 `bash skills/x/scripts/foo.sh --selftest` 时 `$0` 是相对路径，
+  cygpath 不改相对路径；脚本 `cd` 进临时目录后再执行 `$0` 就找不到——stderr 又被吞，
+  OUT 为空，表现为「期望 2 条 FAIL 实得 0」。
+- **教训**：脚本内部引用自身一律 `SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"`；
+  调试 selftest 先把 stderr 放出来看。
+
+## 7 usage 是 sed 切片的脚本
+
+- **当时以为**：改头注释只是改注释。
+- **实际是**：脚本 usage() 用 `sed -n '2,20p' "$0"` 打印头注释——增删行会让 `--help`
+  输出错位（截断或带出代码行）。仓内多脚本同款写法。
+- **教训**：给这类脚本改头注释，同步改切片区间；或干脆把 usage 改成 here-doc 常量。
+
+## 8 python 命令的三张脸
+
+- **当时以为**：`python` 总在。
+- **实际是**：某机器裸 `python` 不在 PATH（只有 anaconda 的 `python.exe` 与 `py -3` launcher，
+  且 `py -3` 默认指向 3.9，跑含 `dict[str, Any]` 注解的脚本直接 TypeError）。
+- **教训**：脚本写降级序列 `python → python3 → py -3`；类型注解语法按目标版本最低档写。

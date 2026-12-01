@@ -60,9 +60,12 @@ publish deploy <name> -d <sub>.<domain> -w <本地目录> --ip <云机器IP>
 
 **自动执行 4 步**：
 1. **DNS** — 在阿里云/Cloudflare/DNSPod 创建 A 记录
-2. **Nginx** — 上传文件到 `/var/www/<domain>/`，写站点配置
-3. **SSL** — Let's Encrypt 申请证书，自动 80→443 跳转
+2. **Nginx** — 上传文件到 `/var/www/<domain>/`，写站点配置（仅 80 块）
+3. **SSL** — 签发 Let's Encrypt 证书（certonly --webroot），再切带 80→443 跳转的配置
 4. **驾驶舱** — 写入发布历史
+
+> partial 语义：SSL 步失败（常见为 DNS 未传播）时整次记为「部分成功」，站点仍以
+> http 正常服务；DNS 生效后**重跑同一条 deploy --ssl** 即可只补 SSL（Nginx 步幂等）。
 
 **示例**：
 
@@ -129,6 +132,11 @@ publish deploy zentao -d zentao.example.com --upstream http://127.0.0.1:8088 --i
 生成的 nginx 配置带 `proxy_pass`、WebSocket upgrade 头、`client_max_body_size 100M`、300s 读超时。
 `-w` 与 `--upstream` 互斥，两个都给或都不给会直接拒绝。目标机不是原生 nginx 时先看
 [field-notes.md](field-notes.md) §1（面板环境常不读 sites-enabled）。
+
+带 `--ssl` 时内部是**两阶段**：先部署 80 块 → `certbot certonly --webroot` 签证书 →
+再切带 443 的最终配置（旧版「先写 ssl vhost 再签证书」必翻车的坑已修，见
+[field-notes.md](field-notes.md) §6）。手工保底路径（极特殊面板机）按同序四步：
+DNS → 按 §6 认准的 include 目录写 80 反代块 → 签证书 → 切 443。
 
 ---
 

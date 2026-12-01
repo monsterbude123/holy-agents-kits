@@ -9,12 +9,13 @@
   远端命令全部走 base64 传输,规避 PowerShell 对 $ / ` / 引号的吞并。
 
 .EXAMPLE
-  pwsh -NoProfile -File .agents\tools\push-pkg.ps1 -LocalDir D:\workspace\deploy-services\test-190\jenkins -RemoteDir /opt/jenkins-190
+  pwsh -NoProfile -File skills\jenkins-controller\scripts\win\push-pkg.ps1 -LocalDir D:\workspace\deploy-services\<服务器IP>\jenkins -RemoteDir /opt/deploy-services/<服务器IP>/jenkins
 #>
 [CmdletBinding()]
 param(
-  [string]$LocalDir = 'D:\workspace\deploy-services\test-190\jenkins',
-  [string]$RemoteDir = '/opt/deploy-services/test-190/jenkins'
+  # 两级布局 <服务器IP>/<应用名> —— <服务器IP> 必填,按目标机器改
+  [string]$LocalDir = 'D:\workspace\deploy-services\<服务器IP>\jenkins',
+  [string]$RemoteDir = '/opt/deploy-services/<服务器IP>/jenkins'
 )
 
 $ErrorActionPreference = 'Stop'

@@ -1,6 +1,6 @@
 ---
 name: kb-mcp
-description: 知识库 MCP 服务器（kb-mcp）——把 kb-rag 检索能力以 MCP 工具暴露给任意 Agent 宿主（stdio）：kb_search（语义检索带 provenance，可并 docmap 关键词腿）、kb_fetch（取全文/条目）、kb_stats（语料概览）。薄壳零状态：转发兄弟技能 kb-rag 的 CLI，索引与检索逻辑都在 kb-rag。触发词：kb-mcp、知识库 MCP、注册知识库服务器。
+description: 知识库 MCP 服务器（kb-mcp）——把 kb-rag 检索能力以 MCP 工具暴露给任意 Agent 宿主（stdio）：kb_search（语义检索带 provenance，可并 docmap 关键词腿）、kb_fetch（取全文/条目）、kb_stats（语料概览）、kb_list（语料清单）、kb_status（运营状态全景）、kb_show（条目全文）。薄壳零状态：转发兄弟技能 kb-rag 的 CLI，索引与检索逻辑都在 kb-rag。触发词：kb-mcp、知识库 MCP、注册知识库服务器。
 license: MIT
 owns: [kb-mcp-tools]
 requires-skills: [kb-rag]
@@ -9,7 +9,7 @@ requires-optional: [kb-flow, kb-distill, doc-map-manager, skill-creator-v2]
 
 # kb-mcp
 
-使命：**知识库的 MCP 接口面**。三个工具（kb_search / kb_fetch / kb_stats），薄壳零状态——
+使命：**知识库的 MCP 接口面**。六个工具（kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show），薄壳零状态——
 索引与检索逻辑全在 kb-rag，本服务器只做子进程转发；KB 树更新后无需动本服务器（kb-rag ingest 即可）。
 
 ## 第一屏：宿主注册（一次性）
@@ -41,6 +41,9 @@ requires-optional: [kb-flow, kb-distill, doc-map-manager, skill-creator-v2]
 | `kb_search` | `query, top(≤20), with_docmap` | 带 provenance 的命中：路径/doc_type/标题/来源 URL/时间戳/引句/score |
 | `kb_fetch` | `path`（相对 KB 根） | 条目全文（防路径逃逸，上限 1MB） |
 | `kb_stats` | — | KB 根/模型/文件与 chunk 统计/doc_type 分布 |
+| `kb_list` | `source, doc_type, limit(≤200)` | 语料清单，带索引状态标注（✓ 已索引 / ⚠ 未索引） |
+| `kb_status` | — | 运营状态全景：语料量/索引量/模型/新鲜度（未索引标 ⚠）/docmap |
+| `kb_show` | `path`（<来源>/<条目>/ 或 .md） | 知识条目全文（JSON） |
 
 ## 判断依据
 

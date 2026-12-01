@@ -390,8 +390,13 @@ function runDoctor(rest) {
   if (gitRoot.status === 0) {
     const dirty = spawnSync('git', ['-C', kb, 'status', '--porcelain'], { encoding: 'utf8', windowsHide: true });
     gitInfo = `git 在档，未提交 ${((dirty.stdout || '').trim().split('\n').filter(Boolean).length)} 项`;
-    const gi = readFileSync(join(kb, '.gitignore'), 'utf8');
-    if (!/\.docmap/.test(gi) || !/\.kb/.test(gi)) envChecks.push({ name: '派生物 gitignore', ok: false, detail: '.gitignore 未覆盖 .kb/.docmap——快照会带上派生索引' });
+    const giPath = join(kb, '.gitignore');
+    if (existsSync(giPath)) {
+      const gi = readFileSync(giPath, 'utf8');
+      if (!/\.docmap/.test(gi) || !/\.kb/.test(gi)) envChecks.push({ name: '派生物 gitignore', ok: false, detail: '.gitignore 未覆盖 .kb/.docmap——快照会带上派生索引' });
+    } else {
+      envChecks.push({ name: '派生物 gitignore', ok: false, detail: 'KB 根没有 .gitignore——快照会带上派生索引' });
+    }
   } else {
     envChecks.push({ name: '语料 git', ok: false, detail: 'KB 根未 git init——建议版本化' });
   }

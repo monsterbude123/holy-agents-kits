@@ -1,12 +1,13 @@
 <#
   依次执行 cutover.sh 的多个阶段（在服务器上跑）
-  pwsh -NoProfile -File .agents\tools\run-phases.ps1 -Phases prepare,migrate
-  阶段名见 test-190\jenkins\scripts\cutover.sh：prepare|migrate|deploy|switch|finalize|all
+  pwsh -NoProfile -File skills\jenkins-controller\scripts\win\run-phases.ps1 -Phases prepare,migrate
+  阶段名见 <服务器IP>\jenkins\scripts\cutover.sh：prepare|migrate|deploy|switch|finalize|all
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][string]$Phases,
-  [string]$ScriptPath = 'D:\workspace\deploy-services\test-190\jenkins\scripts\cutover.sh'
+  # 两级布局 <服务器IP>/<应用名> —— <服务器IP> 必填,按目标机器改
+  [string]$ScriptPath = 'D:\workspace\deploy-services\<服务器IP>\jenkins\scripts\cutover.sh'
 )
 $ErrorActionPreference = 'Stop'
 $env:PYTHONIOENCODING = 'utf-8'

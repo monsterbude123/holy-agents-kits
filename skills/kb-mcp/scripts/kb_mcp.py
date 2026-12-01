@@ -164,7 +164,9 @@ def kb_fetch(path: str) -> str:
     """取 KB 条目全文（相对 KB 根的路径；防路径逃逸；上限 1MB）。"""
     root = kb_root().resolve()
     target = (root / path).resolve()
-    if not str(target).startswith(str(root)):
+    try:
+        target.relative_to(root)   # 真包含校验：兄弟目录与根共享字符串前缀（根 <KB根>、兄弟 <KB根>2）也算逃逸
+    except ValueError:
         raise RuntimeError(f"路径逃逸拒绝: {path}")
     if not target.exists():
         raise RuntimeError(f"条目不存在: {path}")

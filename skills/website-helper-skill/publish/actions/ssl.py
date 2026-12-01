@@ -32,7 +32,9 @@ def action_ssl_request_cert(
                     output=f"valid until {existing.not_after} "
                            f"({existing.days_remaining}d remaining)",
                 )
-            request_cert(ssh, domain)
+            # issue #38: certonly --webroot,固定指向站点 webroot;
+            # 带 443 的 vhost 切换由 nginx 步骤(with_ssl=True)在证书就位后负责
+            request_cert(ssh, domain, f"/var/www/{domain}")
             cert_info = get_cert_status(ssh, domain)
         return Step(
             name=f"ssl:{domain}",

@@ -29,23 +29,48 @@
 
 画面底部有与口播逐句对应的烧录字幕时，这是**最可靠的时间基准**：把字幕带裁出来按 2 秒粒度抽帧、打时间标签、拼联系表，读一遍就得到「秒 → 字幕原文」全表。
 
+**第一步永远是抽一张全帧确认字幕下沿，再定裁剪窗口**（issue #40：默认参数在竖屏口播上会切掉半行）：
+
 ```bash
-# ① 抽字幕带并打时间标签。W/H 换成实际分辨率：crop 高度约 H*0.2、纵向起点约 H*0.64
-#    先抽一张全帧确认字幕下沿；1–2 行字幕且各镜头会漂，裁窄了会切掉半行（实测下沿 875–985px 漂动）
-#    FONT 按平台解析后传入：Windows 用 msyh.ttc，macOS 用 PingFang.ttc，Linux 用 fc-match 查；
-#    不要把某个平台的绝对路径写死进技能文件（门禁 forbid_windows_paths 也会拦）
+ffmpeg -y -i in.mp4 -vf "select='eq(n,0)'" -frames:v 1 fullframe.jpg   # 看字幕带在哪
+```
+
+- 竖屏口播类（主播圆形浮窗 + 底部字幕）建议**从 H*0.78 起裁到画面底部、宽度全取**；
+  1–2 行字幕且各镜头会漂，必要时裁两行（实测 960×720 字幕落在 590..660，
+  默认参数 H*0.64 起的窗口 461..605 只切到上半行）。
+
+确认窗口后再批量抽（FONT 按平台解析后传入：Windows 用 msyh.ttc，macOS 用 PingFang.ttc，
+Linux 用 fc-match 查；不要把某个平台的绝对路径写死进技能文件——门禁 forbid_windows_paths 也会拦）：
+
+```bash
+# ① 抽字幕带并打时间标签（TOP/BH 换成上一步确认的窗口）
 ffmpeg -y -i in.mp4 \
-  -vf "fps=1/2,crop=W:H*0.2:0:H*0.64,scale=360:-1,drawtext=fontfile=$FONT:text='%{pts\:hms}':x=4:y=2:fontsize=17:fontcolor=yellow:box=1:boxcolor=black@0.85" \
+  -vf "fps=1/2,crop=W:BH:0:TOP,scale=360:-1,drawtext=fontfile=$FONT:text='%{pts\:hms}':x=4:y=2:fontsize=17:fontcolor=yellow:box=1:boxcolor=black@0.85" \
   -q:v 3 out/s%03d.jpg
 
 # ② 拼联系表：输出文件名带 %02d 序号 + -vsync 0，且不要加 -frames:v / -update 1
 ffmpeg -y -i out/s%03d.jpg -vf "tile=4x6" -vsync 0 page_%02d.jpg
 ```
 
-两个坑，各踩一次就够：
+三个坑，各踩一次就够：
 
 - `tile` 配 `-frames:v N` 再配 `-update 1` 会反复覆盖同一个输出文件，**最后只剩最后一页**（107 帧拼 5 页只看到末尾 11 帧）。正确写法就是上面 ②：序号文件名 + `-vsync 0`，不设 `-frames:v`。
 - 缺字体文件时 `drawtext` 报 `Fontconfig error: Cannot load default config file`，标签画不出来；按上面对平台解析 `FONT` 再传。
+- **`fps` 滤镜的时间标签比源时间早 1 秒**（issue #40 四锚点交叉验证）：标签是「滤镜输出时间」，
+  不是「源帧时间」——标签写 `00:00:44` 的那一格，实际内容是源 t=45 的帧。看着最可信的数字恰恰偏 1 秒。
+  两个对策：① 逐秒 `-ss` 循环抽帧，时间标签直接用 `-ss` 的值本身（不依赖滤镜重基的时间戳）：
+  ```bash
+  for t in $(seq 0 2 60); do
+    ffmpeg -y -ss "$t" -i in.mp4 -frames:v 1 \
+      -vf "crop=W:BH:0:TOP,drawtext=fontfile=$FONT:text='$t':x=4:y=2:fontsize=17:fontcolor=yellow:box=1:boxcolor=black@0.85" \
+      -q:v 3 "out/s$t.jpg"
+  done
+  ```
+  （单条 `-vf` 内逗号串联 crop 与 drawtext——写两条 `-vf` 会被后者覆盖前者；drawtext 的 text 用 shell 变量直出，不经滤镜时间戳）
+  ② 或抽完用 2–4 个已知锚点帧校准一次偏移（确认「标签+1=源时间」后统一平移）。
+
+PowerShell 下 `select` 滤镜的转义极易翻车（`\,` 透传失败会让 select 条件失效，一次产出 1979 帧而非 66 帧）：
+把滤镜写成单引号内的整体字符串、逗号前不加反斜杠，或干脆改用上面逐秒 `-ss` 循环——不依赖 `select`。
 
 读法：逐页读「秒 → 字幕原文」得到全片逐句表；需要原分辨率时按秒回抽。**章节边界以画面编号卡为准**——`No.N` 标题卡常比口播晚 3–8 秒出现，且角标会延续到该项目所有画面，按语音切会把上一章画面算进下一章。
 

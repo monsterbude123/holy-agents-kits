@@ -8,6 +8,7 @@ distill-2026-08-20.md §4 for the live failure mode.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -21,6 +22,7 @@ class VhostTarget:
     include_dir: str        # e.g. "/etc/nginx/sites-enabled"
     config_dir: str         # e.g. "/etc/nginx/sites-available"
     family: str             # canonical name: "debian-native" / "baota" / "cpanel" / ...
+    nginx_bin: str = "nginx"  # 活实例的二进制(nginx -t / -s reload 用它,不用 PATH 猜)
     notes: str = ""         # free-form hint for the operator
 
     @property
@@ -52,18 +54,84 @@ _PROBES: list[tuple[str, str]] = [
 ]
 
 
+def _running_nginx_master(ssh: SshClient) -> Optional[str]:
+    """返回运行中 nginx master 的二进制路径；探不到返回 None。
+
+    issue #36/#38 的教训：一台机器上可能同时有宝塔/Debian/容器三套 nginx——
+    **目录存在 ≠ 在跑**。容器实例（daemon off）与 openresty/kong 一律排除，
+    它们不是宿主 vhost 的主人。
+    """
+    rc, out, _ = ssh.exec_command("ps -eo cmd | grep '[n]ginx: master process'")
+    if rc != 0:
+        return None
+    for line in out.splitlines():
+        line = line.strip()
+        if not line or "daemon off" in line or "openresty" in line or "kong" in line:
+            continue
+        m = re.match(r"nginx: master process (\S+)", line)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _target_for_running(ssh: SshClient, binary: str) -> Optional[VhostTarget]:
+    """按运行中 master 的二进制认家族；认不出（自编译到未知路径等）返回 None。"""
+    if binary.startswith("/www/server/"):
+        rc, _, _ = ssh.exec_command("test -d /www/server/panel/vhost/nginx")
+        if rc != 0:
+            return None
+        return VhostTarget(
+            include_dir="/www/server/panel/vhost/nginx",
+            config_dir="/www/server/panel/vhost/nginx",
+            family="baota",
+            nginx_bin=binary,
+            notes=f"运行中 master: {binary} —— 面板 vhost 目录",
+        )
+
+    rc_a, _, _ = ssh.exec_command("test -d /etc/nginx/sites-available")
+    if rc_a == 0:
+        target = VhostTarget(
+            include_dir="/etc/nginx/sites-enabled",
+            config_dir="/etc/nginx/sites-available",
+            family="debian-native",
+            nginx_bin=binary,
+            notes=f"运行中 master: {binary}",
+        )
+    else:
+        rc_c, _, _ = ssh.exec_command("test -d /etc/nginx/conf.d")
+        if rc_c != 0:
+            return None
+        target = VhostTarget(
+            include_dir="/etc/nginx/conf.d",
+            config_dir="/etc/nginx/conf.d",
+            family="rhel-native",
+            nginx_bin=binary,
+            notes=f"运行中 master: {binary}",
+        )
+    # include 校验（issue #38a：机器上两棵配置树可能并存，写错树 = 配置永不生效）
+    rc_i, _, _ = ssh.exec_command(f"{binary} -T 2>/dev/null | grep -F {target.include_dir}")
+    if rc_i != 0:
+        target.notes += (
+            f" ⚠️ {binary} -T 的加载树里没有 {target.include_dir}——先确认这是活实例用的配置"
+            f"（systemctl show nginx -p ExecStart --value）再继续"
+        )
+    return target
+
+
 def detect_vhost_target(ssh: SshClient) -> VhostTarget:
     """Probe the remote to find the right nginx vhost path.
 
-    Preference order: Baota > cPanel > DirectAdmin > OpenLiteSpeed > Debian > RHEL.
-    Falls back to ``/etc/nginx/conf.d`` (RHEL-style) when nothing matches, since
-    that always exists on a working nginx install.
-
-    Detection strategy per probe:
-      1. Confirm the path exists with ``test -d``.
-      2. For Baota etc. confirm ``include`` directive in nginx.conf.
-      3. If marker present and not yet certain, return as the candidate.
+    先认**运行中的 master**（ps），按其二进制认家族，并用它的 ``-T`` 验证目标
+    include 目录确实在加载树里；认不出运行实例时才退化到目录猜测（_PROBES，
+    notes 会注明是猜测）。Falls back to ``/etc/nginx/conf.d`` (RHEL-style)。
     """
+    running = _running_nginx_master(ssh)
+    if running:
+        target = _target_for_running(ssh, running)
+        if target is not None:
+            return target
+
+    # ── 兜底：目录猜测（原逻辑；notes 注明没找到运行实例） ──
     # Read nginx.conf once and probe existence in parallel-ish manner
     rc, conf, _ = ssh.exec_command("cat /www/server/nginx/conf/nginx.conf 2>&1 | head -200")
     baota_conf = rc == 0 and conf.strip()
@@ -71,14 +139,13 @@ def detect_vhost_target(ssh: SshClient) -> VhostTarget:
     rc2, conf2, _ = ssh.exec_command("cat /etc/nginx/nginx.conf 2>&1 | head -200")
     std_conf = rc2 == 0 and conf2.strip()
 
-    # Iterate probes
     for family, path in _PROBES:
         rc, _, _ = ssh.exec_command(f"test -d {path}")
         if rc != 0:
             continue
-        notes = ""
+        notes = "⚠️ 未探测到运行中的 nginx master（ps），按目录存在性猜测"
         if family == "baota" and baota_conf and "include /www/server/panel/vhost/nginx" in conf:
-            notes = "Baota nginx — site MUST be placed here, not sites-enabled."
+            notes += ";Baota nginx — site MUST be placed here, not sites-enabled."
         return VhostTarget(
             include_dir=path,
             config_dir=path,                 # Baota/cPanel flat directories
@@ -93,7 +160,8 @@ def detect_vhost_target(ssh: SshClient) -> VhostTarget:
             include_dir="/etc/nginx/sites-enabled",
             config_dir="/etc/nginx/sites-available",
             family="debian-native",
-            notes=std_conf or "vanilla sites-enabled layout",
+            notes=(std_conf or "vanilla sites-enabled layout")
+            + " ⚠️ 未探测到运行中的 nginx master（ps），按目录存在性猜测",
         )
 
     # Final fallback: conf.d (RHEL)
@@ -101,7 +169,7 @@ def detect_vhost_target(ssh: SshClient) -> VhostTarget:
         include_dir="/etc/nginx/conf.d",
         config_dir="/etc/nginx/conf.d",
         family="rhel-native",
-        notes="fallback conf.d — vanilla deployment",
+        notes="fallback conf.d — vanilla deployment ⚠️ 未探测到运行中的 nginx master（ps）",
     )
 
 

@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""media-study 产物自检：Step 5 的四类机械项一次跑完。
+"""media-study 产物自检：收尾自检的机械项一次跑完。
 
 用法:
     python check-output.py <产物目录>
 
-产物目录 = 含 note.md / study/ / images/ 的那一层。检查:
+产物目录 = 含 note.md 的那一层（study/ 可选）。检查:
   1. note.md 里引用的本地图片都在盘上
-  2. study/ 下每个 .md（README.md 除外）都被 study/README.md 导航到
-  3. note.md 每个「讲点」下的要点都带 mm:ss 时间戳（弹点与数字列表都认；
-     note-format 骨架规定用弹点，数字列表本身属格式偏差，但漏检比误报危险——
-     报出来让作者顺手改回弹点或补时间戳，两个问题一起解决）
-  4. README 若宣称「术语速查（N 条）」，全部术语文件的表格数据行**求和**等于 N
-     （spec 规定术语速查单件必产；出现多个含「术语」的文件时按总和核对，
-     免得静默只查第一个造成假绿）
+  2. study/ 存在时：study/ 下每个 .md（README.md 除外）都被 study/README.md 导航到
+  3. note.md 每个「讲点」下的要点都带 mm:ss 时间戳（弹点与数字列表都认）
+  4. study/ 存在时：README 若宣称「术语速查（N 条）」，全部术语文件的表格
+     数据行**求和**等于 N
 
-退出码: 0 全过；1 有失败项；2 目录结构不对（缺 note.md 或 study/）。
+note-only 降级（issue #40 3.2）：入库/归档路线只产 note.md（无 study/），
+自动只跑图片与时间戳两项，跳过 study 侧——不再直接退出码 2。
+
+退出码: 0 全过；1 有失败项；2 目录结构不对（缺 note.md）。
 """
 import re
 import sys
@@ -22,7 +22,9 @@ from pathlib import Path
 
 IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)")
 BULLET_RE = re.compile(r"^\s*(?:[-*]|\d+[.、)])\s+(.*)$")
-TS_RE = re.compile(r"\d{1,2}:\d{2}")
+# 时间戳必须带包裹形态（[mm:ss] 或 【mm:ss】）——kb-rag 只认这两种抽 t_start/t_end；
+# 裸数字/全角圆括号在自检就该报，不能等到入库才发现丢回跳（issue #40 3.3）
+TS_RE = re.compile(r"\[\d{1,2}:\d{2}(?:[-–]\d{1,2}:\d{2})?\]|【\d{1,2}:\d{2}(?:[-–]\d{1,2}:\d{2})?】")
 CLAIM_RE = re.compile(r"术语[^\n]{0,24}?(\d+)\s*条|(\d+)\s*条术语")
 SEP_ROW_RE = re.compile(r"^\|[\s:\-|]+\|$")
 
@@ -111,24 +113,35 @@ def main():
     root = Path(sys.argv[1]).resolve()
     note = root / "note.md"
     study = root / "study"
-    if not note.is_file() or not study.is_dir():
-        print("[FAIL] %s 下缺 note.md 或 study/，不是 media-study 产物目录" % root)
+    if not note.is_file():
+        print("[FAIL] %s 下缺 note.md，不是 media-study 产物目录" % root)
         return 2
+
+    # note-only 降级（issue #40 3.2）：入库/归档路线只产 note.md，
+    # 没有 study/ 时跑 note 侧两项、跳过 study 侧两项，不再直接退出码 2。
+    note_only = not study.is_dir()
+    if note_only:
+        print("[INFO] 未发现 study/——note-only 模式：跳过导航与术语条数两项")
 
     note_text = read(note)
     readme_text = read(study / "README.md") if (study / "README.md").is_file() else ""
     problems = []
     check_images(root, note_text, problems)
-    check_navigation(study, problems)
-    check_timestamps(note_text, problems)
-    check_glossary(study, readme_text, problems)
+    if note_only:
+        print("[SKIP] 导航检查（note-only）")
+        check_timestamps(note_text, problems)
+        print("[SKIP] 术语条数（note-only）")
+    else:
+        check_navigation(study, problems)
+        check_timestamps(note_text, problems)
+        check_glossary(study, readme_text, problems)
 
     if problems:
         print("\n自检失败 %d 项：" % len(problems))
         for p in problems:
             print("  - " + p)
         return 1
-    print("\n自检全过。判断题（无臆测 / 图文对应 / 画像裁剪）仍需人工过一遍 spec 清单。")
+    print("\n自检全过。判断题（无臆测 / 图文对应 / 口径一致）仍需人工过一遍 spec 清单。")
     return 0
 
 
