@@ -657,10 +657,59 @@ function cmdLedger() {
   return { ledger: f, count: entries.length, entries };
 }
 
-const COMMANDS = { pick: cmdPick, pack: cmdPack, migrate: cmdMigrate, upload: cmdUpload, verify: cmdVerify, restore: cmdRestore, ledger: cmdLedger };
+// ---- 同步表：本地原件留着，靠这张表找回网盘上的那份 ----
+// 台账是唯一事实源，这张表是它的**投影**（不要手改表，要改就改台账重生成）。
+function renderSyncTable(rows) {
+  const out = [];
+  out.push('# 模型同步表');
+  out.push('');
+  out.push('> 由 `model-backup.mjs sync-table` 从台账生成 —— 台账是唯一事实源，别手改这张表。');
+  out.push('> 网盘路径可直接配 `transfer.mjs download --remote=<路径>` 取回；解包还原用 `model-backup.mjs restore`。');
+  out.push('');
+  out.push('| 角色 | 本地路径 | 网盘路径 | 大小 | sha256 | 上传时间 |');
+  out.push('|---|---|---|---|---|---|');
+  for (const r of rows) {
+    const rp = r.parts > 1 ? `${r.remote}（${r.parts} 卷）` : r.remote;
+    out.push(`| ${r.role || '-'} | ${r.local} | ${rp} | ${human(r.bytes || 0)} | ${(r.sha256 || '').slice(0, 12)} | ${(r.ts || '').slice(0, 19).replace('T', ' ')} |`);
+  }
+  out.push('');
+  out.push(`共 ${rows.length} 个模型，累计 ${human(rows.reduce((a, b) => a + (b.bytes || 0), 0))}。`);
+  return out.join('\n') + '\n';
+}
+
+function cmdSyncTable() {
+  const dir = resolve(opt.dir || DEFAULT_WORK);
+  const f = join(dir, 'ledger.jsonl');
+  if (!existsSync(f)) { say('台账不存在: ' + f); return { table: f, rows: [], md: '' }; }
+  // 台账只增不减：同一 remote 可能有多条，取**最后**一条。
+  const seen = new Map();
+  for (const line of readFileSync(f, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    let e; try { e = JSON.parse(line); } catch { continue; }
+    if (!e || !e.remote) continue;
+    seen.set(e.remote, e);
+  }
+  const rows = [...seen.values()].map((e) => ({
+    local: e.model || '', role: e.role || '', remote: e.remote,
+    parts: (e.remotes || []).length || 1,
+    bytes: e.bytes || 0, sha256: e.sha256 || '', ts: e.ts || '',
+  })).sort((a, b) => (a.role || '').localeCompare(b.role || '') || a.local.localeCompare(b.local));
+  const md = renderSyncTable(rows);
+  if (opt.out) {
+    const p = resolve(opt.out);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, md, 'utf8');
+    say(`同步表已写入 ${p}（${rows.length} 行）`);
+  } else {
+    process.stderr.write(md);
+  }
+  return { table: f, count: rows.length, rows, md };
+}
+
+const COMMANDS = { pick: cmdPick, pack: cmdPack, migrate: cmdMigrate, upload: cmdUpload, verify: cmdVerify, restore: cmdRestore, ledger: cmdLedger, 'sync-table': cmdSyncTable };
 
 // 导出纯函数供自检复用；只有被直接当命令跑时才进 CLI 分支。
-export { classify, remoteFor, splitPack, joinParts, collect, asciiName, modelKey, roleOfName, ledgerHasRemote };
+export { classify, remoteFor, splitPack, joinParts, collect, asciiName, modelKey, roleOfName, ledgerHasRemote, renderSyncTable };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {

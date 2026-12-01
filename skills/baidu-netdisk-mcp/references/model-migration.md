@@ -75,6 +75,27 @@ node "$SK/scripts/model-backup.mjs" migrate --root=<库> --role=llm --include=gg
 台账：`--work-dir/ledger.jsonl`，每行一条，含 `model / role / remote / remotes / bytes /
 sha256 / parts / files[] / upload_speed_bps`。
 
+## 同步表（本地留着，靠表找回网盘那份）
+
+迁移**不等于搬走**。本地原件留着时，「这份模型网盘上有备份、在哪」要有一张表：
+
+```bash
+node "$SK/scripts/model-backup.mjs" sync-table --dir=<台账目录> --out=<同步表.md>
+```
+
+生成的表是**台账的投影**（台账是唯一事实源，别手改表，要改就改台账重生成）：
+
+| 角色 | 本地路径 | 网盘路径 | 大小 | sha256 | 上传时间 |
+|---|---|---|---|---|---|
+| llm | `<模型库>/xxx.gguf` | `/apps/bdpan/model-backup/llm/xxx.zip` | 12.6GB | a1b2c3d4e5f6 | 2026-12-01 |
+
+分卷的模型在表里标成「（N 卷）」。找回流程：
+
+```bash
+node "$SK/scripts/transfer.mjs" download --remote=<网盘路径> --to=<本地.zip>
+node "$SK/scripts/model-backup.mjs" restore --pack=<本地.zip> --to=<还原目录> --password=<口令>
+```
+
 ## 单文件上限与分卷
 
 百度单文件上限：**普通 4G / 会员 8G / 超级会员 16G**（`xpan/nas?method=uinfo` 的 `vip_type`

@@ -348,6 +348,20 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   // 只有 remote、没有 upload_bytes 的条目不算「已迁」（那是半途失败的记录）
   writeFileSync(lf, JSON.stringify({ ts: 't3', remote: '/apps/bdpan/y.zip' }) + '\n');
   eq('缺 upload_bytes 不算已迁', ledgerHasRemote(ldir, '/apps/bdpan/y.zip'), null);
+
+  // ---- 同步表：本地留着，靠表找回网盘那份 ----
+  const { renderSyncTable } = await import('./model-backup.mjs');
+  const md = renderSyncTable([
+    { local: 'D:\\m\\a.gguf', role: 'llm', remote: '/apps/bdpan/model-backup/llm/a.zip', parts: 1, bytes: 1024 * 1024, sha256: 'abcdef0123456789', ts: '2026-12-01T10:00:00.000Z' },
+    { local: 'D:\\m\\b.safetensors', role: 'diffusion', remote: '/apps/bdpan/model-backup/diffusion/b.zip', parts: 3, bytes: 1024, sha256: '', ts: '2026-12-01T11:00:00.000Z' },
+  ]);
+  eq('同步表有本地路径', md.includes('D:\\m\\a.gguf'), true);
+  eq('同步表有网盘路径', md.includes('/apps/bdpan/model-backup/llm/a.zip'), true);
+  eq('同步表标出分卷数', md.includes('（3 卷）'), true);
+  eq('同步表 sha256 截断到 12 位', md.includes('abcdef012345'), true);
+  eq('同步表 sha256 不出现完整 16 位', md.includes('abcdef0123456789'), false);
+  eq('同步表表头齐全', md.includes('| 角色 | 本地路径 | 网盘路径 | 大小 | sha256 | 上传时间 |'), true);
+  eq('同步表有汇总行', md.includes('共 2 个模型'), true);
   rmSync(ldir, { recursive: true, force: true });
 }
 
