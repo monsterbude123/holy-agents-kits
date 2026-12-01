@@ -26,7 +26,10 @@ requires-optional: []
 | 找 python 解释器 | 依次 `python` → `python3` → `py -3`（Windows 常见裸 `python` 不在 PATH）；脚本里写降级序列而不是赌某一个 |
 | 临时夹具/验证目录 | **MUST** `mktemp -d` + `trap 'rm -rf' EXIT`；git 类夹具注意上面的路径形态问题 |
 | 命令挂住/超时不明 | 先静态排查（`grep -nE "process.stdin|readline|while" `+ 网络调用），再带 `< /dev/null` 限时复现——**不要盲目重跑等它自己好** |
-| 批处理清理进程（pkill/kill 配 pattern） | **NEVER** 让 pattern 匹配到执行它的 shell 自身命令行——`bash -lc "… pkill -f '<标记串>' …"` 会连自己一起 SIGTERM（退出码 143）；**MUST** 用 `[j]ava` 括号技巧断自匹配，或先落 PID 再 kill |
+| 批处理清理进程（pkill/kill 配 pattern） | **NEVER** 让 pattern 匹配到执行它的 shell 自身命令行
+| 复跑/重建长驻服务（演练/冒烟/批跑） | **MUST** 起新代前 `ps -eo pid,cmd` 清点并清掉旧代进程——残留旧进程占端口、继续消费/写库，与新代互扰，表现为「改了行为不变」；清理按 pkill 行防自匹配 |
+| 宿主侧 SQL 断言用 psql 变量（`-v` + `:var`） | **NEVER** 依赖 psql 变量插值配合 `-c`——`-c` 参数不做变量替换，`:var` 原样进服务端报 `syntax error at ":"`；宿主侧先算好值拼入，或 SQL 落文件走 `-f` |
+| SQL/断言文本经多层引号传 `bash -lc` | **NEVER** 把含引号 SQL 塞进外层单引号串——内层引号被剥，SQL 语义静默改变（双写 `''` 经 eval 同被剥）；**MUST** 宿主侧先算数值、脚本只比数字，复杂 SQL 落文件 `-f` |——`bash -lc "… pkill -f '<标记串>' …"` 会连自己一起 SIGTERM（退出码 143）；**MUST** 用 `[j]ava` 括号技巧断自匹配，或先落 PID 再 kill |
 | 长任务输出走 `cmd | tail -N` 管道 | **NEVER** 把 tail 的中间沉默当「挂死」——管道攥着输出到 EOF 才吐，任务在正常跑也表现为 0 字节（实测假死 111 分钟）；**MUST** 后台长任务输出**直接重定向到文件**、不接管道（汇报给该文件绝对路径、逐轮读尾部；真要过滤先落盘再筛），并巡查**真状态源**（容器内进程/DB 计数/端口），不是被缓冲的日志 |
 | 前台 `sleep ≥25s` 的等待 | **NEVER** 用一串短 sleep 拼出长等待绕拦截——执行环境/工具层会拦（不是 OS 行为）；**MUST** 轮询循环（`until <check>; do sleep 2; done`）放后台任务，或把等待写进被验证脚本内部 |
 | 容器编排调试（docker exec 断言） | **MUST** 先探测再分工：默认**业务容器里没有 docker/psql 等运维 CLI**，docker 断言/SQL 查询在宿主侧执行，业务 curl 在容器内执行——先 `docker exec <容器> which docker psql` 实测再写脚本 |
@@ -51,6 +54,7 @@ requires-optional: []
 4. 临时目录：trap 清理了吗？git 调用走真实路径了吗？
 5. 改过头注释的脚本：usage 切片区间同步了吗？
 6. 批处理 kill/pkill：pattern 匹配到执行它的 shell 自身了吗（`[x]` 括号化了吗）？
+7. 复跑前旧代进程清点清完了吗（残留旧进程=「改了行为不变」的第一嫌疑）？
 7. 长任务「无响应」：真状态源（进程/DB/端口）查过没有，还是只盯了 tail 管道？
 8. 等待逻辑：sleep 拼长被拦了吗？改轮询循环/后台了吗？
 9. Windows 原生程序报「文件不存在」但文件在：`/d/` 型前缀过 `cygpath -w`/改相对了吗？concat 清单用的是清单同目录相对名吗？
