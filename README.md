@@ -132,6 +132,11 @@ mindmap
       截断视图禁删
       活实例探测
       文档口径纪律
+    adversarial-design-review
+      红队子代理逐条攻击
+      裁决者不等于提出者
+      盲区挖掘最高产出
+      升版依赖清单防漂移
     web-harvest
       网页原样搬回本机
       微信文章一等公民
@@ -185,6 +190,7 @@ mindmap
 | `study-plan` | 把一份可溯源笔记（media-study 产物）按学习者画像加工成结构化学习包 `study/`：导航、原理深挖、术语速查必产；概念迁移表、题库、动手验收标准、前置知识清单按画像裁剪；不可溯源的笔记打回不加工 | 「学」「消化」「教我」「面试」「上手」「学习计划」「出题」「验收标准」 |
 | `win-shell-craft` | Windows/Git Bash/MSYS 环境跑 agent 任务的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味、printf 与内联脚本转义、usage 切片联动——每条对应真实翻车案例 | 「后台跑测试卡住」「命令挂住」「grep 结果可疑」「脚本转义报错」「Windows 写检查器」 |
 | `gate-craft` | 写检查器/门禁脚本与做代码审计的工程铁律：路径防逃逸真包含、截断视图禁删、活实例探测、selftest 契约、豁免标记双消费者、文档口径四反模式——假阴性比误报贵 | 「写检查器」「门禁脚本」「selftest」「代码审计」「路径防逃逸」「文档口径」 |
+| `adversarial-design-review` | 设计方案/技能/文档的对抗式评审：派红队子代理逐条攻击（任务书工程化：放行禁令/攻击前置/盲区配额）、裁决表定案（裁决者≠提出者）、盲区挖掘；方案升版带依赖章节清单防编辑漂移，AI 评审链要异构 | 「评审架构方案」「方案定稿前审查」「派红队」「方案升版」「对抗评审」 |
 | `kb-distill` | 采集条目蒸馏成 KB 语料：trafilatura 抽正文出 article.md（契约 frontmatter + archive_sha 溯源幂等），assets 随行，图片流文章自动补图集；只做格式归一，与学习解耦 | 「入库知识库」「蒸馏文章」「采集转markdown」「文章入库」 |
 | `kb-rag` | KB 语料语义检索唯一权威（块级召回+标题导航）：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，关键词腿内置（rapidfuzz），--nav 标题级导航 | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
 | `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show 六工具薄壳，驻留会话热查询，路径逃逸防护；检索逻辑在 kb-rag、运营逻辑在 kb-flow | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
@@ -230,7 +236,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 二十九个技能分别做什么
+## 三十个技能分别做什么
 
 ### analysis-codegraph —— 按符号查代码
 
@@ -376,6 +382,14 @@ npx holy-agents-kits install jenkins-cli --force
 
 **边界**：管检查器与审计工程纪律；规则立法流程归 vibe-coding-standards，文档读者口径归 human-docs，会话蒸馏归 session-distiller。
 
+### adversarial-design-review —— 设计方案/技能/文档的对抗式评审
+
+**做什么**：派红队子代理对设计方案/技能/文档逐条攻击——任务书工程化三件套（宁可推翻不可放行 / 每条先论证最强反方再裁决 / 盲区硬性配额 ≥2）；裁决表定案（裁决者 ≠ 提出者、行数 = 意见条数）；方案升版必带依赖章节清单（字段级也触发）+ 双向 grep 防编辑漂移；AI 评审链要异构（同模型收敛 ≠ 稳）。
+
+**用法**：说「评审这个方案」「方案定稿前过一遍红队」「方案升版了」，agent 填任务书派对抗子代理，回收裁决表逐条处置，定稿前跑独立工具评审。
+
+**边界**：审的是方案/文档，不是代码实现（方案-实现漂移归代码审查）；不质询用户需求本身；规则落盘决策归 vibe-coding-standards。
+
 ### kb-distill —— 采集条目蒸馏成 KB 语料
 
 **做什么**：读 web-harvest 采集条目 → trafilatura 抽正文出 `article.md`（契约 frontmatter + archive_sha 溯源幂等）→ assets 随行、图片引用重写为本地路径；图片流文章自动补图集节。增量扫描有界。
@@ -436,6 +450,7 @@ holy-agents-kits/
 │   ├── study-plan/                 SKILL.md + references/（学习包规范）
 │   ├── win-shell-craft/            SKILL.md + references/（环境坑案例集）
 │   ├── gate-craft/                 SKILL.md + references/（审计翻车案例集）
+│   ├── adversarial-design-review/  SKILL.md + references/（红队任务书模板）
 │   ├── kb-distill/                 SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-rag/                     SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-mcp/                     SKILL.md + references/ + scripts/kb_mcp.py + .env.example
@@ -484,7 +499,7 @@ npx holy-agents-kits feedback
 | `web-harvest` | 本机 Node（采集脚本零 npm 依赖，自带单元测试）；JS 渲染页需先经浏览器拿到渲染后完整 HTML |
 | `media-study` | 宿主已有的媒体工具（video-agent-kit / video2code / 多模态 ASR / OCR / ffmpeg 降级）；既无 ASR 又无字幕文件时才停下报告 |
 | `kb-distill` · `kb-rag` · `kb-mcp` | Python 环境（`uv run`）；`kb-rag` 与 `kb-mcp` 的检索子进程需装 chromadb 与 sentence-transformers |
-| `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` · `study-plan` · `win-shell-craft` · `gate-craft` | 纯方法论/自带脚本技能；死引用/文档底线门禁的脚本模板随 `vibe-coding-standards` 分发，落到项目里再按项目路径改；`codebase-slimming` 的语义判定委托 `vscode-backend` |
+| `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` · `study-plan` · `win-shell-craft` · `gate-craft` · `adversarial-design-review` | 纯方法论/自带脚本技能；死引用/文档底线门禁的脚本模板随 `vibe-coding-standards` 分发，落到项目里再按项目路径改；`codebase-slimming` 的语义判定委托 `vscode-backend` |
 
 缺环境时，多数技能仍可先读各自 `references/` 里的做法与排障表；`idea-backend` 没有 IDEA 时同样只能走这条路。
 
