@@ -1,6 +1,6 @@
 # holy-agents-kits
 
-> 28 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
+> 29 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
 > 一个命令装一个，或一次装多个。
 
 ```bash
@@ -34,6 +34,10 @@ mindmap
       三方合并保两侧改动
       不同步台账
       逐路径完整性核对
+    git-conflict-craft
+      merge 与 rebase 通用五步
+      逐文件一次读全双方变更
+      语义碰撞藏自动合并区
     jenkins-cli
       写 / 改 Jenkinsfile
       DooD 构建与部署
@@ -161,6 +165,7 @@ mindmap
 | `idea-backend` | 把本机 IDEA 当 agent 的多语言语义后端，分两段用：把项目接进 IDEA（按语言分册给版本门禁、项目侧清单、IDE 侧设置、模板，每条带真跑的 verify 与官方出处），用 IDEA 的语义能力干活（PSI 检索、inspection 门禁含阿里 P3C、审查到修复流水线、IDE 级重构与运行配置）。语言不是前提，档位才是：装上对应插件就能用这门语言，能到哪一档由能力矩阵判定并可探测 | 「用 IDEA 查这个符号」「按 P3C 审一遍」「这个仓怎么接进 IDEA」「tsconfig 改了 IDE 不生效」「社区版能不能跑 TS」 |
 | `vscode-backend` | 把 VS Code 与语言服务器当 agent 的语义后端，多条腿并行用：借 VS Code 自己的能力（BifrostMCP 原生 MCP 通道）、借宿主聚合好的诊断与原生改名（vsc-lsp-mcp，给全项目问题清单与全局改名落盘）、不依赖窗口直跑 LSP（agent-lsp，给引用、影响面、改名）、直连语言服务器（仓内脚本，给抽方法落盘）。能力到哪一档以实测数字为准 | 「用 VS Code 查这个符号」「这个仓的引用有哪些」「这个仓有哪些问题」「改一个方法名全局一起改」「把这段抽成一个函数」「关掉 VS Code 还能查吗」 |
 | `git-selective-branch-sync` | 两个分支差距大时只搬指定部分，保住目标分支已有改动 | 「把这个分支的功能并过来，文档不要」 |
+| `git-conflict-craft` | git merge/rebase 冲突通用解算：溯源双方变更集意图→逐文件一次读全双方 diff→以文件为单位一次解完全部 hunk（不兼容按合并目标选边，禁 --abort）→跑自动检查→收尾提交/续 rebase；语义碰撞藏在自动合并区，逐文件通读才看得见 | 「合并冲突」「解冲突」「both modified」「rebase 卡住」 |
 | `jenkins-cli` | 写/改/校验 Jenkinsfile，DooD 构建部署，接 GitLab | 「帮我写条流水线」「这个 Jenkinsfile 报错」 |
 | `jenkins-controller` | 控制器容器的部署、迁移、切流、口令轮换、体检 | 「Jenkins 容器起不来」「切回宿主机」 |
 | `fy-new-api-app-framework` | 用 new-api 做身份与 AI 网关，开发外部 Web 应用（含参考 demo） | 「用 new-api 做登录」「接 new-api 的计费和充值」 |
@@ -225,7 +230,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 二十八个技能分别做什么
+## 二十九个技能分别做什么
 
 ### analysis-codegraph —— 按符号查代码
 
@@ -244,6 +249,12 @@ npx holy-agents-kits install jenkins-cli --force
 **做什么**：三方合并保住目标分支既有改动；不迁的部分进台账可核对；迁移后逐路径比对证明「该迁的迁了、不该迁的没动」。
 
 **边界**：跨仓库搬运不适用。
+
+### git-conflict-craft —— merge/rebase 冲突通用解算
+
+**做什么**：溯源双方变更集意图（提交信息/PR/issue）→ 逐文件一次读全双方变更 diff → 以文件为单位一次解完全部冲突 hunk（不兼容按本次合并的目标选边并记录取舍，不发明新行为，禁 `--abort`）→ 跑项目自动检查修复合并破坏 → 暂存提交/续 rebase 收尾。冲突 marker 只标文本碰撞，语义碰撞藏在自动合并成功的区域——逐文件通读双方变更才看得见。
+
+**边界**：只处理进行中的合并冲突；分支策略、提交规范、发布流程不在职责内。
 
 ### jenkins-cli —— 流水线怎么写
 
@@ -404,6 +415,7 @@ holy-agents-kits/
 │   ├── idea-backend/               SKILL.md + references/（含 langs/<语言> 分册）+ scripts/（含 langs/<语言>）+ templates/
 │   ├── vscode-backend/             SKILL.md + references/（含 measurements/）+ scripts/
 │   ├── git-selective-branch-sync/  SKILL.md + references/ + scripts/
+│   ├── git-conflict-craft/         SKILL.md
 │   ├── jenkins-cli/                SKILL.md + references/ + scripts/
 │   ├── jenkins-controller/         SKILL.md + references/ + scripts/
 │   ├── fy-new-api-app-framework/   SKILL.md + references/（含参考 demo）+ scripts/
