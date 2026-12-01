@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""KB 语料语义检索（带 provenance），可合并 docmap 关键词腿。
+"""KB 语料语义检索（带 provenance），可合并关键词腿。
 
 用法:
-  python search.py --query "怎么理解白模绿幕" [--kb "<KB根>"] [--top 5] [--with-docmap] [--full]
+  python search.py --query "怎么理解白模绿幕" [--kb "<KB根>"] [--top 5] [--nav] [--with-docmap] [--full]
 
---with-docmap：入口层合并 doc-map-manager 的 --grab 关键词结果（不自建 BM25）。
+--nav：标题级语义导航（kb_titles collection，KB 语料找哪篇/哪节用；docs/ 项目文档的
+       文件级语义检索归 doc-map-manager --semantic，不在本脚本职责内）。
+--with-docmap：合并内置关键词腿（rapidfuzz 进程内模糊匹配语料标题，不 spawn docmap）。
 --full：附带第一名命中的整篇 markdown。
 I/O 契约：stdout 一行 JSON；进度走 stderr；退出 0/1。
-依赖同 ingest.py（chromadb + sentence-transformers）。
+依赖同 ingest.py（chromadb + fastembed；sentence-transformers 自动兜底）。
 """
 
 from __future__ import annotations
@@ -65,26 +67,66 @@ def log(*args: object) -> None:
 
 
 def open_index(kb_root: Path, model_name: str):
-    """加载 collection 与模型（serve 模式只加载一次；CLI 模式每进程一次）。"""
+    """加载 collection 与嵌入器（serve 模式只加载一次；CLI 模式每进程一次）。
+
+    嵌入器优先级：**fastembed（ONNX，无 torch）** → sentence-transformers 兜底。
+    两者对同一模型（BAAI/bge-small-zh-v1.5）产出一致向量；fastembed 冷启动无 CUDA 初始化、
+    环境体积 300MB vs torch 栈 900MB+（实测）。
+    """
     import chromadb
-    from sentence_transformers import SentenceTransformer
 
     col_dir = kb_root / ".kb" / "chroma"
     if not col_dir.exists():
         fail("NO_INDEX", "还没有向量索引——先跑 ingest.py 建索引")
     client = chromadb.PersistentClient(path=str(col_dir), settings=chromadb.config.Settings(anonymized_telemetry=False))
+    titles = client.get_or_create_collection("kb_titles")  # 标题级（nav 语义模式用）
     try:
         collection = client.get_collection("kb_chunks")
     except Exception:
         fail("NO_INDEX", "还没有向量索引——先跑 ingest.py 建索引")
-    model = SentenceTransformer(model_name)
-    return collection, model
+    return collection, titles, Embedder(model_name)
 
 
-def query_once(collection, model, query: str, top: int) -> list[dict]:
+class Embedder:
+    """统一嵌入接口：fastembed 优先，sentence-transformers 兜底；backend 记进 collection 元数据
+    （换 backend = 向量语义可能变 → 必须重建 collection，不能静默混用）。
+
+    回退时把 fastembed 的原始失败原因带进异常文本——否则模型缓存缺失/网络不通时，
+    兜底的 ST 也会失败，用户只看到 tokenizers 的天书报错（实测踩过）。
+    """
+
+    def __init__(self, model_name: str):
+        self.model_name = model_name
+        self.backend = "?"
+        self._impl = None
+        try:
+            from fastembed import TextEmbedding
+
+            self._impl = TextEmbedding(model_name)
+            self.backend = "fastembed"
+        except Exception as fe:
+            try:
+                from sentence_transformers import SentenceTransformer
+
+                self._impl = SentenceTransformer(model_name)
+                self.backend = "sentence-transformers"
+                print(f"[kb-rag] fastembed 不可用（{str(fe)[:120]}），回退 sentence-transformers", file=sys.stderr)
+            except Exception as se:
+                raise RuntimeError(
+                    f"嵌入器都不可用：fastembed: {str(fe)[:160]} | sentence-transformers: {str(se)[:160]}"
+                    f"（若报模型下载失败，检查 HOME/HF_HOME 缓存目录可写与网络）"
+                ) from se
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        if self.backend == "fastembed":
+            return [v.tolist() for v in self._impl.embed(texts)]
+        return self._impl.encode(texts, normalize_embeddings=True).tolist()
+
+
+def query_once(collection, embedder, query: str, top: int) -> list[dict]:
     if not collection.count():
         return []
-    res = collection.query(query_embeddings=[model.encode(query).tolist()], n_results=min(top, collection.count()),
+    res = collection.query(query_embeddings=[embedder.encode([query])[0]], n_results=min(top, collection.count()),
                            include=["documents", "metadatas", "distances"])
     hits = []
     for doc, meta, dist in zip(res["documents"][0], res["metadatas"][0], res["distances"][0]):
@@ -103,49 +145,107 @@ def query_once(collection, model, query: str, top: int) -> list[dict]:
     return hits
 
 
-def vector_hits(kb_root: Path, model_name: str, query: str, top: int) -> list[dict]:
-    collection, model = open_index(kb_root, model_name)
-    return query_once(collection, model, query, top)
+def title_hits(titles_col, embedder, query: str, top: int) -> list[dict]:
+    """标题级语义检索（docmap --semantic 的替代）：kb_titles collection，按文件聚合。"""
+    if not titles_col.count():
+        return []
+    res = titles_col.query(query_embeddings=[embedder.encode([query])[0]], n_results=min(top, titles_col.count()),
+                       include=["metadatas", "distances"])
+    out = []
+    seen = set()
+    for meta, dist in zip(res["metadatas"][0], res["distances"][0]):
+        meta = meta or {}
+        rel = meta.get("relpath", "")
+        if rel in seen:
+            continue
+        seen.add(rel)
+        out.append({"path": rel, "doc_type": meta.get("doc_type", ""), "title": meta.get("title", ""),
+                    "score": round(1.0 - float(dist), 4)})
+    return out
 
 
 def serve(kb_root: Path, model_name: str) -> None:
     """常驻模式：模型只加载一次；stdin 每行一个 JSON {"query","top"}，stdout 回一行 JSON。
     供 kb-mcp 等常驻消费方使用（避免每次查询重载模型 30–60s）。"""
-    collection, model = open_index(kb_root, model_name)
-    log("serve 就绪（模型已加载，等 stdin NDJSON 查询）")
+    collection, titles_col, embedder = open_index(kb_root, model_name)
+    log(f"serve 就绪（嵌入器 {embedder.backend} / {model_name} 已加载，等 stdin NDJSON 查询）")
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
         try:
             req = json.loads(line)
-            hits = query_once(collection, model, req["query"], int(req.get("top", 5)))
-            print(json.dumps({"ok": bool(hits), "hits": hits}, ensure_ascii=False), flush=True)
+            hits = query_once(collection, embedder, req["query"], int(req.get("top", 5)))
+            titles = title_hits(titles_col, embedder, req["query"], int(req.get("top", 5))) if req.get("titles") else []
+            print(json.dumps({"ok": bool(hits or titles), "hits": hits, "titles": titles}, ensure_ascii=False), flush=True)
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False), flush=True)
 
 
 def docmap_hits(kb_root: Path, query: str) -> list[dict]:
-    """docmap 关键词腿（best-effort：失败不致命，附 note）。"""
-    script = Path(os.environ.get("DOCMAP_SCRIPT", "")) or (
-        Path.home() / ".agents" / "skills" / "doc-map-manager" / "scripts" / "query-index.py")
-    if not script.exists():
-        return [{"note": "docmap 脚本不存在，跳过关键词腿"}]
+    """关键词腿：进程内 rapidfuzz 模糊匹配语料标题（不再 spawn docmap 子进程）。
+
+    为什么换：docmap 的 --grab 只做标题 LIKE 精确匹配，且每探一个关键词要起一次 Python 子进程
+    （慢、且只能整词命中）。这里直接扫 KB 树的 md 标题，用 rapidfuzz 的模糊匹配打分，
+    既容忍错字/变体，又快（毫秒级）且不耦合 docmap 的 schema。
+    """
     try:
-        r = subprocess.run([sys.executable, str(script), "--docs-dir", str(kb_root), "--grab", query, "--json"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-        data = json.loads(r.stdout) if r.stdout.strip() else None
-    except Exception as e:  # noqa: BLE001
-        return [{"note": f"docmap 腿失败（不致命）: {e}"}]
-    if not data:
-        return [{"note": "docmap 无命中"}]
-    entries = data if isinstance(data, list) else data.get("results", data.get("data", []))
-    out = []
-    for e in entries if isinstance(entries, list) else []:
-        if isinstance(e, dict):
-            out.append({"path": e.get("path") or e.get("file_path", ""), "doc_type": "docmap-heading",
-                        "heading": e.get("title", ""), "quote": str(e.get("content", ""))[:QUOTE_LEN]})
-    return out or [{"note": "docmap 无命中"}]
+        from rapidfuzz import fuzz, process as rf_process
+    except ImportError:
+        return [{"note": "rapidfuzz 未安装，跳过关键词腿（pip install rapidfuzz）"}]
+
+    headings = corpus_headings(kb_root)
+    if not headings:
+        return [{"note": "语料里没有标题，关键词腿无命中"}]
+    tokens = [t for t in re.split(r"[\s，。、？?！!；;：:]+", query) if len(t) >= 2]
+    # 中文长句：2–4 字滑窗（'AI审美提升' → 'AI审美'/'审美'/'提升'）
+    windows = []
+    for t in tokens:
+        for size in (4, 3, 2):
+            if len(t) >= size:
+                windows.extend(t[i:i + size] for i in range(len(t) - size + 1))
+    probes = list(dict.fromkeys(tokens + windows))[:12]
+
+    titles = [h["title"] for h in headings]
+    scored: dict[str, dict] = {}
+    for kw in probes:
+        # partial_ratio：短词命中长标题里的子串也给满分（默认 WRatio 有长度惩罚，只给 60 分）。
+        # extract（非 extractOne）取前 3：并列分时 extractOne 永远只回第一个——同名标题条目被无声吞掉
+        for choice, score, idx in rf_process.extract(kw, titles, scorer=fuzz.partial_ratio,
+                                                     score_cutoff=55, limit=3):
+            h = headings[idx]
+            s = round(float(score) / 100, 3)
+            prev = scored.get(h["relpath"])
+            if not prev or s > prev["score"]:
+                scored[h["relpath"]] = {"path": h["relpath"], "doc_type": "keyword-heading",
+                                        "heading": h["title"], "lines": f"L{h['line']}",
+                                        "score": s, "quote": ""}
+    hits = sorted(scored.values(), key=lambda x: -x["score"])[:8]
+    return hits or [{"note": "关键词腿无命中（标题模糊匹配未过阈值）"}]
+
+
+def corpus_headings(kb_root: Path) -> list[dict]:
+    """扫 KB 树的 md 文件取标题（含行号）——关键词腿的数据源；上限 2000 文件防无界扫描。"""
+    out: list[dict] = []
+    # 不跳 study/：向量腿（ingest）索引全树，关键词腿同边界——两腿对同一棵树给一致的覆盖，
+    # 任何一边多跳一个目录都会造成「向量腿能中、关键词腿无命中」的静默不一致
+    skip = {".kb", ".docmap", ".git", "node_modules", "images"}
+    for path in sorted(kb_root.rglob("*.md")):
+        if any(part in skip for part in path.parts):
+            continue
+        if len(out) >= 2000:
+            break
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rel = str(path.relative_to(kb_root)).replace("\\", "/")
+        for i, line in enumerate(text.splitlines(), start=1):
+            if line.startswith("#"):
+                title = line.lstrip("#").strip()
+                if title:
+                    out.append({"relpath": rel, "title": title, "line": i})
+    return out
 
 
 def main() -> None:
@@ -165,7 +265,8 @@ def main() -> None:
     parser.add_argument("--top", type=int, default=5)
     parser.add_argument("--with-docmap", action="store_true", default=False)
     parser.add_argument("--full", action="store_true", default=False)
-    parser.add_argument("--serve", action="store_true", default=False)
+    parser.add_argument("--nav", action="store_true", default=False)  # 标题级语义导航（docmap --semantic 替代）
+    parser.add_argument("--serve", action="store_true", default=False)  # 常驻模式（kb-mcp 用）
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -180,9 +281,8 @@ def main() -> None:
     if args.serve:
         try:
             import chromadb  # noqa: F401
-            from sentence_transformers import SentenceTransformer  # noqa: F401
         except ImportError as e:
-            fail("MISSING_DEPS", f"缺依赖: {e} —— pip install chromadb sentence-transformers")
+            fail("MISSING_DEPS", f"缺依赖: {e} —— pip install chromadb fastembed")
         serve(kb_root, model_name)
         return
 
@@ -191,12 +291,17 @@ def main() -> None:
 
     try:
         import chromadb  # noqa: F401
-        from sentence_transformers import SentenceTransformer  # noqa: F401
     except ImportError as e:
-        fail("MISSING_DEPS", f"缺依赖: {e} —— pip install chromadb sentence-transformers")
+        fail("MISSING_DEPS", f"缺依赖: {e} —— pip install chromadb fastembed")
 
-    hits = vector_hits(kb_root, model_name, args.query, args.top)
+    collection, titles_col, embedder = open_index(kb_root, model_name)
+    if args.nav:  # 标题级语义导航：不返回块级命中
+        data: dict = {"model": model_name, "titles": title_hits(titles_col, embedder, args.query, args.top)}
+        sys.stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
+        return 0
+    hits = query_once(collection, embedder, args.query, args.top)
     data: dict = {"model": model_name, "hits": hits}
+    data["titles"] = title_hits(titles_col, embedder, args.query, args.top)
     if args.with_docmap:
         data["docmap"] = docmap_hits(kb_root, args.query)
     if args.full and hits:

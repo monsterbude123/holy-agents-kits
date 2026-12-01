@@ -11,7 +11,7 @@ import { createReadStream, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const TASK_TYPES = ['baidu'];
-export const TASK_SOURCES = ['collection', 'kb'];
+export const TASK_SOURCES = ['collection', 'kb', 'media'];
 
 /** 校验任务对象：返回错误消息数组（空=合法）。 */
 export function validateTask(t) {
@@ -55,7 +55,9 @@ function sha256File(path) {
 }
 
 /** 扫描一个任务的备份文件集：Promise<[ {rel, abs, bytes, sha256} ]>。
- *  collection → 仅 *.zip 与 *.zip.sha256；kb → 全部文件（排除 SKIP_DIRS 与点开头目录、根级 .gitignore）。 */
+ *  collection → 仅 *.zip 与 *.zip.sha256（网页采集条目，自包含归档）；
+ *  kb → 全部文件（排除派生目录与 .gitignore）；
+ *  media → 全部文件（视频/音频实体：mp4 + sidecar json + 笔记资产）。 */
 export async function scanBackupFiles(sourceKind, sourceDir, excludes = [], { limit = 5000 } = {}) {
   const out = [];
   const walk = async (dir, relBase) => {

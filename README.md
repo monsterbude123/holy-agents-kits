@@ -1,6 +1,6 @@
 # holy-agents-kits
 
-> 28 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
+> 29 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
 > 一个命令装一个，或一次装多个。
 
 ```bash
@@ -34,6 +34,10 @@ mindmap
       三方合并保两侧改动
       不同步台账
       逐路径完整性核对
+    git-conflict-craft
+      merge 与 rebase 通用五步
+      逐文件一次读全双方变更
+      语义碰撞藏自动合并区
     jenkins-cli
       写 / 改 Jenkinsfile
       DooD 构建与部署
@@ -161,13 +165,14 @@ mindmap
 | `idea-backend` | 把本机 IDEA 当 agent 的多语言语义后端，分两段用：把项目接进 IDEA（按语言分册给版本门禁、项目侧清单、IDE 侧设置、模板，每条带真跑的 verify 与官方出处），用 IDEA 的语义能力干活（PSI 检索、inspection 门禁含阿里 P3C、审查到修复流水线、IDE 级重构与运行配置）。语言不是前提，档位才是：装上对应插件就能用这门语言，能到哪一档由能力矩阵判定并可探测 | 「用 IDEA 查这个符号」「按 P3C 审一遍」「这个仓怎么接进 IDEA」「tsconfig 改了 IDE 不生效」「社区版能不能跑 TS」 |
 | `vscode-backend` | 把 VS Code 与语言服务器当 agent 的语义后端，多条腿并行用：借 VS Code 自己的能力（BifrostMCP 原生 MCP 通道）、借宿主聚合好的诊断与原生改名（vsc-lsp-mcp，给全项目问题清单与全局改名落盘）、不依赖窗口直跑 LSP（agent-lsp，给引用、影响面、改名）、直连语言服务器（仓内脚本，给抽方法落盘）。能力到哪一档以实测数字为准 | 「用 VS Code 查这个符号」「这个仓的引用有哪些」「这个仓有哪些问题」「改一个方法名全局一起改」「把这段抽成一个函数」「关掉 VS Code 还能查吗」 |
 | `git-selective-branch-sync` | 两个分支差距大时只搬指定部分，保住目标分支已有改动 | 「把这个分支的功能并过来，文档不要」 |
+| `git-conflict-craft` | git merge/rebase 冲突通用解算：溯源双方变更集意图→逐文件一次读全双方 diff→以文件为单位一次解完全部 hunk（不兼容按合并目标选边，禁 --abort）→跑自动检查→收尾提交/续 rebase；语义碰撞藏在自动合并区，逐文件通读才看得见 | 「合并冲突」「解冲突」「both modified」「rebase 卡住」 |
 | `jenkins-cli` | 写/改/校验 Jenkinsfile，DooD 构建部署，接 GitLab | 「帮我写条流水线」「这个 Jenkinsfile 报错」 |
 | `jenkins-controller` | 控制器容器的部署、迁移、切流、口令轮换、体检 | 「Jenkins 容器起不来」「切回宿主机」 |
 | `fy-new-api-app-framework` | 用 new-api 做身份与 AI 网关，开发外部 Web 应用（含参考 demo） | 「用 new-api 做登录」「接 new-api 的计费和充值」 |
 | `fy-newapi-cli` | 在终端运维 new-api：用户、渠道、Token、日志、套餐 | 「登进 new-api 看下渠道」「给它建个 API key」 |
 | `human-docs` | 文档按读者分离：给人看的表达层 + 给 agent 的记忆层 | 「写份给人看的文档」「这笔记下个上下文就忘了」 |
 | `knowledge-surface` | 把 Markdown 文档库变成一眼全图 + 披露式明细的可探索界面 | 「把这堆文档做成脑图」「给我个能钻进去的知识图谱」 |
-| `doc-map-manager` | 给 docs/ 建结构化索引（SQLite + 链接图谱 + 新鲜度评分），agent 检索文档的唯一入口：grab/lookup/语义搜索 + 影响面分析 | 「文档索引」「这篇文档被谁引用」「改它影响哪些文档」「语义搜索文档」 |
+| `doc-map-manager` | 给 docs/ 建结构化索引（SQLite + 链接图谱 + 新鲜度评分），agent 检索文档的唯一入口：grab/lookup/语义搜索（限 docs/ 项目文档；KB 语料语义检索走 kb-rag）+ 影响面分析 | 「文档索引」「这篇文档被谁引用」「改它影响哪些文档」「语义搜索文档」 |
 | `skill-creator-v2` | 开发、拆分、校验、评测 Skill 本身 | 「写一个 skill」「SKILL.md 太长」 |
 | `codebase-slimming` | 巨石代码库消肿与安全拔除：全景摸底五张账本 → 三权分立定靶心 → 剪断寄生 → 整包拔除 → 门禁棘轮，数万行真实净减 | 「代码库太臃肿」「老代码整包下线」「死代码排查」「代码分布摸底」 |
 | `session-distiller` | 从完整会话历史蒸馏可验证、可复用的技能包，附错误路径诊断与反向提示词 | 「把这次会话提炼成 skill」「蒸馏会话」「诊断 agent 反复道歉」 |
@@ -181,7 +186,7 @@ mindmap
 | `win-shell-craft` | Windows/Git Bash/MSYS 环境跑 agent 任务的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味、printf 与内联脚本转义、usage 切片联动——每条对应真实翻车案例 | 「后台跑测试卡住」「命令挂住」「grep 结果可疑」「脚本转义报错」「Windows 写检查器」 |
 | `gate-craft` | 写检查器/门禁脚本与做代码审计的工程铁律：路径防逃逸真包含、截断视图禁删、活实例探测、selftest 契约、豁免标记双消费者、文档口径四反模式——假阴性比误报贵 | 「写检查器」「门禁脚本」「selftest」「代码审计」「路径防逃逸」「文档口径」 |
 | `kb-distill` | 采集条目蒸馏成 KB 语料：trafilatura 抽正文出 article.md（契约 frontmatter + archive_sha 溯源幂等），assets 随行，图片流文章自动补图集；只做格式归一，与学习解耦 | 「入库知识库」「蒸馏文章」「采集转markdown」「文章入库」 |
-| `kb-rag` | KB 语料段落级向量召回：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，--with-docmap 入口层合并关键词腿（不自建 BM25） | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
+| `kb-rag` | KB 语料语义检索唯一权威（块级召回+标题导航）：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，关键词腿内置（rapidfuzz），--nav 标题级导航 | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
 | `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show 六工具薄壳，驻留会话热查询，路径逃逸防护；检索逻辑在 kb-rag、运营逻辑在 kb-flow | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
 | `kb-flow` | 知识库流水线编排：kb.mjs 一条命令串 采集→蒸馏→双索引→混合检索，流程纪律与全局配置契约的可见面；纯转发零业务逻辑 | 「知识库流水线」「入库知识库」「知识库检索」「重建索引」「跑一遍知识库」 |
 | `web-harvest` | 网页采集存档：原站内容原样爬回本机（原始 HTML + 图片资产 + metadata sidecar + zip 包），微信公众号一等公民；只管采集，与学习解耦 | 「爬微信文章」「采集这个网页」「存档这个链接」「离线保存文章」 |
@@ -225,7 +230,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 二十八个技能分别做什么
+## 二十九个技能分别做什么
 
 ### analysis-codegraph —— 按符号查代码
 
@@ -244,6 +249,12 @@ npx holy-agents-kits install jenkins-cli --force
 **做什么**：三方合并保住目标分支既有改动；不迁的部分进台账可核对；迁移后逐路径比对证明「该迁的迁了、不该迁的没动」。
 
 **边界**：跨仓库搬运不适用。
+
+### git-conflict-craft —— merge/rebase 冲突通用解算
+
+**做什么**：溯源双方变更集意图（提交信息/PR/issue）→ 逐文件一次读全双方变更 diff → 以文件为单位一次解完全部冲突 hunk（不兼容按本次合并的目标选边并记录取舍，不发明新行为，禁 `--abort`）→ 跑项目自动检查修复合并破坏 → 暂存提交/续 rebase 收尾。冲突 marker 只标文本碰撞，语义碰撞藏在自动合并成功的区域——逐文件通读双方变更才看得见。
+
+**边界**：只处理进行中的合并冲突；分支策略、提交规范、发布流程不在职责内。
 
 ### jenkins-cli —— 流水线怎么写
 
@@ -404,6 +415,7 @@ holy-agents-kits/
 │   ├── idea-backend/               SKILL.md + references/（含 langs/<语言> 分册）+ scripts/（含 langs/<语言>）+ templates/
 │   ├── vscode-backend/             SKILL.md + references/（含 measurements/）+ scripts/
 │   ├── git-selective-branch-sync/  SKILL.md + references/ + scripts/
+│   ├── git-conflict-craft/         SKILL.md
 │   ├── jenkins-cli/                SKILL.md + references/ + scripts/
 │   ├── jenkins-controller/         SKILL.md + references/ + scripts/
 │   ├── fy-new-api-app-framework/   SKILL.md + references/（含参考 demo）+ scripts/

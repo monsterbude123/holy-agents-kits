@@ -86,15 +86,18 @@ export function buildStatus(entries, manifestInfo, model, kbRoot) {
   }
   const orphanManifest = Object.keys(manifest).filter((rel) => !entries.some((e) => e.relpath === rel));
   return {
+    // 键名用下划线（与 kb-mcp kb_stats / search 结果一致——JSON 是给 agent 消费的 API 面，命名必须统一）
     model: Object.values(manifest)[0]?.model || model,
-    mdFiles: entries.length,
-    indexedFiles, chunks,
-    byDocType, bySource,
-    lastIndexedAt,
-    staleCount: stale.length,
-    staleSample: stale.slice(0, 5),
-    orphanManifest,
-    docmapBuilt: existsSync(join(kbRoot, '.docmap', 'docmap.db')),
+    md_files: entries.length,
+    indexed_files: indexedFiles,
+    chunks,
+    by_doc_type: byDocType,
+    by_source: bySource,
+    last_indexed_at: lastIndexedAt,
+    stale_count: stale.length,
+    stale_sample: stale.slice(0, 5),
+    orphan_manifest: orphanManifest,
+    docmap_built: existsSync(join(kbRoot, '.docmap', 'docmap.db')),
   };
 }
 
@@ -149,11 +152,11 @@ export function verifyCorpus(entries, kbRoot, collectionRoot) {
 /** doctor 的纯检查项（环境探针由调用方传入）。 */
 export function assembleDoctor(envChecks, corpusStatus, gitInfo) {
   const out = [...envChecks];
-  out.push({ name: '语料文件', ok: corpusStatus.mdFiles > 0, detail: `${corpusStatus.mdFiles} 个 md` });
-  out.push({ name: '向量索引', ok: corpusStatus.indexedFiles > 0, detail: `${corpusStatus.indexedFiles} 文件 / ${corpusStatus.chunks} chunks（model=${corpusStatus.model}）` });
-  out.push({ name: '索引新鲜度', ok: corpusStatus.staleCount === 0, detail: corpusStatus.staleCount === 0 ? '语料与索引一致' : `${corpusStatus.staleCount} 个文件未索引（先跑 index）: ${corpusStatus.staleSample.join('、')}` });
-  out.push({ name: '索引孤儿', ok: corpusStatus.orphanManifest.length === 0, detail: corpusStatus.orphanManifest.length ? `${corpusStatus.orphanManifest.length} 条 manifest 记录在语料树已消失（index 会自动清）` : '无' });
-  out.push({ name: '导航索引', ok: corpusStatus.docmapBuilt, detail: corpusStatus.docmapBuilt ? 'docmap.db 在档' : '未建——跑 docmap build-index' });
+  out.push({ name: '语料文件', ok: corpusStatus.md_files > 0, detail: `${corpusStatus.md_files} 个 md` });
+  out.push({ name: '向量索引', ok: corpusStatus.indexed_files > 0, detail: `${corpusStatus.indexed_files} 文件 / ${corpusStatus.chunks} chunks（model=${corpusStatus.model}）` });
+  out.push({ name: '索引新鲜度', ok: corpusStatus.stale_count === 0, detail: corpusStatus.stale_count === 0 ? '语料与索引一致' : `${corpusStatus.stale_count} 个文件未索引（先跑 index）: ${corpusStatus.stale_sample.join('、')}` });
+  out.push({ name: '索引孤儿', ok: corpusStatus.orphan_manifest.length === 0, detail: corpusStatus.orphan_manifest.length ? `${corpusStatus.orphan_manifest.length} 条 manifest 记录在语料树已消失（index 会自动清）` : '无' });
+  out.push({ name: '导航索引', ok: corpusStatus.docmap_built, detail: corpusStatus.docmap_built ? 'docmap.db 在档' : '未建——跑 docmap build-index' });
   if (gitInfo) out.push({ name: '语料 git', ok: true, detail: gitInfo });
   return out;
 }

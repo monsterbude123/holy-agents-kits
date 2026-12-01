@@ -1,6 +1,9 @@
 ---
 name: media-study
 description: 把一个媒体文件（视频/播客/音频/图片图集）加工成可溯源、可入库的图文笔记：转写+全量摸底+逐章深挖抽帧，产出 note.md（kb-entry 契约 frontmatter、[mm:ss] 时间戳、tags）+ transcript.md + 关键帧 images/，可选建索引入知识库。机械层复用宿主已有工具（video-agent-kit、ffmpeg、OCR/多模态读图），不做剪辑渲染。触发词：整理视频、收录、入库、归档、做笔记、打标签、这个视频讲了什么、播客笔记、视频笔记、看图整理笔记。学习计划类需求（消化、教我、面试、题库、按画像裁剪学习包）走 study-plan 技能——本技能只管把媒体如实记成笔记，知识无状态、不按人裁剪。
+owns: [media-note-authoring]
+requires-skills: []
+requires-optional: [study-plan, kb-rag, kb-flow, doc-map-manager, kb-distill]
 ---
 
 # Media Study — 媒体 → 笔记 + 标签 + 入库
@@ -34,7 +37,12 @@ description: 把一个媒体文件（视频/播客/音频/图片图集）加工�
 python "$HOME/.agents/skills/media-study/scripts/check-output.py" <产物目录>
 ```
 
-`python` 不在 PATH 时依次试 `python3` / `py -3`（Windows）。要进知识库时用 doc-map-manager 建索引（`build-index.py --docs-dir <KB根>`），之后 `query-index.py --tag <标签>` 应能命中本条。
+**落 KB 树时（收尾必做）** —— 自检全绿后，把产物索引进知识库，否则新笔记检索不到：
+跑 **kb-flow 技能的 `index` 命令**（门面脚本 `kb.mjs`，在 kb-flow 技能目录内；向量+导航双索引，语料指纹未变时自动跳过）。
+`note.md`/`transcript.md` 的 frontmatter 用 kb-entry 契约（填法见 [frontmatter-template.md](references/frontmatter-template.md)）——
+kb-rag 按 doc_type 自动选分块策略（时间窗切分，命中可回跳媒体原位置）。
+
+`python` 不在 PATH 时依次试 `python3` / `py -3`（Windows）。
 
 ## 分叉与退出
 

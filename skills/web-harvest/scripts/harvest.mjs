@@ -11,11 +11,12 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const SKILL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const PAGE_TIMEOUT = 25_000, ASSET_TIMEOUT = 20_000;
 const PAGE_MAX = 10 * 1024 * 1024, ASSET_MAX = 30 * 1024 * 1024, TOTAL_MAX = 300 * 1024 * 1024, MAX_ASSETS = 150;
+const ASSET_CONCURRENCY = 6; // 图片下载并发数（实测 62 张：串行 2.5 分钟 → 6 路约 25 秒；仍守限速）
 
 // —— .env 三级链：系统环境变量 > <项目根>/.agents/.env > <技能目录>/.env（剥 BOM，不覆盖已有） ——
 function loadEnvFile(path) {
@@ -306,23 +307,32 @@ async function main() {
     writeFileSync(rawPath, html);
     files.push({ file: 'raw.html', bytes: statSync(rawPath).size, role: 'raw' });
 
-    for (let i = 0; i < queue.length; i++) {
-      const { raw, abs } = queue[i];
-      try {
-        const { buf, ext } = await downloadAsset(abs, isWx, finalUrl);
-        totalBytes += buf.length;
-        if (totalBytes > TOTAL_MAX) { notes.push(`资产总量超过 ${TOTAL_MAX} 字节上限，停止扩采`); break; }
-        const name = `img-${String(++okCount).padStart(3, '0')}${ext}`;
-        writeFileSync(join(entryAbs, 'assets', name), buf);
-        files.push({ file: `assets/${name}`, bytes: buf.length, role: 'asset', source: abs }); // source=绝对 URL，供蒸馏侧重写图片引用
-        replacements.push([raw, `assets/${name}`]); // 按 HTML 原样串匹配改写（含 &amp; 转义形态，见 rewriteOffline）
-        if ((i + 1) % 10 === 0 || i + 1 === queue.length) log(`图片 ${i + 1}/${queue.length}`);
-      } catch (e) {
-        failedAssets.push(abs);
-        log(`资产失败: ${abs} → ${e.message}`);
+    // 图片并发下载：实测串行 62 张 ≈ 2.5 分钟（每张 ~2.3s 网络 RTT），6 路并发 ≈ 25 秒。
+    // 仍守限速红线：每张之间 sleep(80)，并发上限 6（不轰炸）。
+    let cursor = 0;
+    let stopped = false;
+    const worker = async () => {
+      while (cursor < queue.length && !stopped) {
+        const i = cursor++;
+        const { raw, abs } = queue[i];
+        try {
+          const { buf, ext } = await downloadAsset(abs, isWx, finalUrl);
+          totalBytes += buf.length;
+          if (totalBytes > TOTAL_MAX) { notes.push(`资产总量超过 ${TOTAL_MAX} 字节上限，停止扩采`); stopped = true; break; }
+          const name = `img-${String(++okCount).padStart(3, '0')}${ext}`;
+          writeFileSync(join(entryAbs, 'assets', name), buf);
+          files.push({ file: `assets/${name}`, bytes: buf.length, role: 'asset', source: abs }); // source=绝对 URL，供蒸馏侧重写图片引用
+          replacements.push([raw, `assets/${name}`]); // 按 HTML 原样串匹配改写（含 &amp; 转义形态，见 rewriteOffline）
+          log(`图片 ${++doneCount}/${queue.length}`);
+        } catch (e) {
+          failedAssets.push(abs);
+          log(`资产失败: ${abs} → ${e.message}`);
+        }
+        await sleep(80); // 轻微限速（并发下仍守节奏）
       }
-      await sleep(120); // 轻微限速，不做并发轰炸
-    }
+    };
+    let doneCount = 0;
+    await Promise.all(Array.from({ length: Math.min(ASSET_CONCURRENCY, queue.length) }, worker));
 
     const indexPath = join(entryAbs, 'index.html');
     writeFileSync(indexPath, rewriteOffline(html, replacements, isWx));

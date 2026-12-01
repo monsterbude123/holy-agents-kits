@@ -1,6 +1,9 @@
 ---
 name: gate-craft
 description: 写检查器/门禁脚本与做代码审计的工程铁律：路径防逃逸用真包含、截断视图禁删、活实例探测替代目录存在、selftest 退出码契约、FAIL 输出契约、豁免标记双消费者、文档口径纪律（权威表滞后代码＝教用户做错事）。每条都对应一个真实审计翻车案例，写 gate 脚本、审代码、修文档口径前先过一遍。触发词：写检查器、门禁脚本、selftest、代码审计、路径校验、防逃逸、FAIL 契约、文档口径、审计反模式。
+owns: [gate-checker-craft]
+requires-skills: []
+requires-optional: [win-shell-craft]
 ---
 
 # Gate Craft — 检查器/门禁脚本与代码审计的工程铁律

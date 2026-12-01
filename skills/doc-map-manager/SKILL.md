@@ -1,6 +1,9 @@
 ---
 name: doc-map-manager
-description: "文档知识图谱管理器 — 为 docs/ 目录构建结构化索引（.docmap/docmap.db SQLite + 链接图谱 + 新鲜度评分），支持精确匹配、模糊搜索、ChromaDB / Zvec 语义向量检索、文档间链接查询（context）、影响面分析（impact）、新鲜度反幻觉验证。当用户需要 \"文档索引\"、\"搜索文档\"、\"文档地图\"、\"docmap\"、\"查找某篇文档的章节\"、\"更新文档索引\"、\"build index\"、\"查询文档\"、\"模糊搜索文档标题\"、\"语义搜索文档\"、\"文档影响面\"、\"文档关联查询\"、\"知识图谱\" 时自动加载。"
+description: "文档知识图谱管理器 — 为 docs/ 目录构建结构化索引（.docmap/docmap.db SQLite + 链接图谱 + 新鲜度评分），支持精确匹配、模糊搜索、语义向量检索（限 docs/ 项目文档；KB 语料的语义检索走 kb-rag）、文档间链接查询（context）、影响面分析（impact）、新鲜度反幻觉验证。当用户需要 \"文档索引\"、\"搜索文档\"、\"文档地图\"、\"docmap\"、\"查找某篇文档的章节\"、\"更新文档索引\"、\"build index\"、\"查询文档\"、\"模糊搜索文档标题\"、\"语义搜索文档\"、\"文档影响面\"、\"文档关联查询\"、\"知识图谱\" 时自动加载。"
+owns: [docs-structure-index, docs-keyword-search]
+requires-skills: []
+requires-optional: [kb-rag, knowledge-surface, analysis-codegraph]
 ---
 # 文档知识图谱管理器（doc-map-manager）
 
@@ -36,7 +39,7 @@ python "$HOME/.agents/skills/doc-map-manager/scripts/query-index.py" --docs-dir 
 | 改某文档前的影响面 | `query-index.py --impact FILE.md` |
 | 刚改了文档，谁要同步更新 | `build-index.py --detect-changes` |
 | 不确定索引新不新 | `build-index.py --diff` → 有变化再 `--incremental` |
-| 完全不知道关键词 | `query-index.py --semantic "自然语言"`（3s，需向量依赖） |
+| 完全不知道关键词（docs/ 项目文档） | `query-index.py --semantic "自然语言"`（3s，需向量依赖；KB 语料的语义检索走 kb-rag，不走这里） |
 
 降级路径：`--grab` 无结果 → `--fuzzy`；拿到行号后 `read_file(offset, limit)` 局部读，不整文件读。
 
@@ -61,6 +64,9 @@ python "$HOME/.agents/skills/doc-map-manager/scripts/query-index.py" --docs-dir 
 ## 边界
 
 - 只管「建索引 + 查询 + 新鲜度/影响面」；不做给人看的可视化图（→ `knowledge-surface`）、不做代码符号图（→ `analysis-codegraph`）
+- **语义检索分工**：KB 语料的语义检索（块级召回+标题导航）唯一权威在 `kb-rag`；本技能的 `--semantic`
+  只服务 docs/ 项目文档的**文件级**语义检索，不给 KB 树建向量索引。关键词层（grab/fuzzy/exact）、
+  新鲜度、影响面保留在本技能——分工一句话：docmap 管「找哪篇」，kb-rag 管「哪段话」
 - `.docmap/` 产物：`docmap.db` 建议 git track（便携）；`chroma/`、`zvec/` 与缓存进 `.gitignore`
 - 五层架构、决策树全文、优先级表、排除目录配置、新鲜度评分规则、降级策略、依赖明细 → `references/architecture.md`
 

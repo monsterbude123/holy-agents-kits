@@ -1,6 +1,9 @@
 ---
 name: study-plan
 description: 把一份可溯源的笔记（media-study 产出的 note.md 或同构笔记：要点带时间戳/锚、含关键帧引用）按学习者画像加工成结构化学习包 study/——README 导航、逐主题原理深挖、术语速查必产；概念迁移表、题库、动手验收标准、前置知识清单按画像裁剪。本技能是「学习计划」层：输入是笔记而非媒体，不重复转写、不重复贴帧。触发词：学、消化、教我、面试、上手、出题、学习计划、按画像裁剪、验收标准、概念迁移表、前置知识清单。媒体转写与入库归档走 media-study 技能——本技能不碰媒体文件、不做如实记录。
+owns: [media-study-pack]
+requires-skills: []
+requires-optional: [media-study]
 ---
 
 # Study Plan — 笔记 → 学习计划

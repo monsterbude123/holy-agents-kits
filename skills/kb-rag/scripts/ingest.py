@@ -9,7 +9,7 @@ article 按标题层级+递归 ~500 字；transcript/study-note 按时间窗/段
 manifest（<KB根>/.kb/manifest.json）幂等：sha+模型未变跳过，树里消失的自动删除。
 I/O 契约：stdout 一行 JSON；进度走 stderr；退出 0/1。
 
-依赖（宿主 Python）：chromadb + sentence-transformers + torch。
+依赖（宿主 Python）：chromadb + fastembed（ONNX，无 torch；sentence-transformers 自动兜底）。
 完整规范：holy-agents-kits skills/skill-creator-v2/references/structure.md §5。
 """
 
@@ -72,12 +72,16 @@ def log(*args: object) -> None:
 
 
 def probe_deps() -> None:
-    try:
-        import chromadb  # noqa: F401
-        from sentence_transformers import SentenceTransformer  # noqa: F401
-    except ImportError as e:
-        fail("MISSING_DEPS", f"缺依赖: {e} —— 在宿主环境执行 pip install chromadb sentence-transformers"
-                             f"（已验证组合 chromadb 1.5.2 + sentence-transformers 5.2.3 + torch 2.10）")
+    """轻量探测：只看模块可导入性（importlib.util.find_spec），不真导入——
+    真导入 sentence_transformers 会拉 torch，实测 ~10s；跳过路径不该付这个成本。"""
+    import importlib.util
+
+    missing = [m for m in ("chromadb",) if importlib.util.find_spec(m) is None]
+    if not any(importlib.util.find_spec(m) for m in ("fastembed", "sentence_transformers")):
+        missing.append("fastembed|sentence-transformers")
+    if missing:
+        fail("MISSING_DEPS", f"缺依赖: {', '.join(missing)} —— 在宿主环境执行 pip install chromadb fastembed"
+                             f"（推荐 fastembed：ONNX 无 torch，环境 300MB；实测组合 chromadb 1.5.2 + fastembed 0.3）")
 
 
 def doc_type_of(relpath: str, text: str) -> str:
@@ -144,11 +148,6 @@ def main() -> None:
     manifest_path = kb_dir / "manifest.json"
 
     probe_deps()
-    import chromadb
-    from sentence_transformers import SentenceTransformer
-
-    log("加载 embedding 模型:", model_name, "（首次运行会下载权重）")
-    model = SentenceTransformer(model_name)
 
     manifest: dict = {}
     if manifest_path.exists() and not args.rebuild:
@@ -156,13 +155,64 @@ def main() -> None:
     if args.rebuild and manifest_path.exists():
         manifest_path.unlink()
 
+    # 先算计划再开模型：全 skip 且无删除、标题索引健康时秒退（实测省 28.9s——那全是模型加载）
+    tree = collect_tree(kb_root, args.limit)
+    truncated = len(tree) >= args.limit  # 达上限=截断视图：超限文件不在树里，「manifest 有、树里没有」不等于已消失
+    plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
+                         manifest, model_name)
+
+    import chromadb
+
     client = chromadb.PersistentClient(path=str(kb_dir / "chroma"), settings=chromadb.config.Settings(anonymized_telemetry=False))
+    # kb_titles 健康探测（早退前做）：存量库升级后可能没有 kb_titles（0.21.0 前建的库），
+    # 或只有变化过的文件有标题向量（半残）——不健康就不早退，宁可付一次模型加载把 --nav 补齐。
+    # 静默空结果比慢更伤：--nav 返回 {"titles": []} 而用户以为建了索引就有导航（实测复现过）。
+    titles_need_fix = False
+    if not args.rebuild:
+        try:
+            tp = client.get_collection("kb_titles")
+            titles_need_fix = tp.count() < len(manifest)
+        except Exception:
+            titles_need_fix = len(manifest) > 0  # collection 不存在：库里有货才需要补
+    if not plan.upserts and not plan.deletes and not titles_need_fix:
+        log(f"无需更新：{len(plan.skips)} 个文件未变（跳过，未加载模型）")
+        reply({"ok": True, "data": {"kb_root": str(kb_root), "model": model_name,
+                                    "collection": COLLECTION,
+                                    "counts": {"files": len(tree), "upserts": 0, "skips": len(plan.skips),
+                                               "deletes": 0, "chunks": 0}, "skipped": True}})
+
+    model = None
+    backend = None
+    if plan.upserts or titles_need_fix:  # 标题补齐同样要编码——只看 upserts 会让补齐路径拿到 None 模型
+        try:
+            from fastembed import TextEmbedding
+
+            log("加载 embedding 模型(fastembed/ONNX):", model_name, "（首次运行会下载权重）")
+            model = TextEmbedding(model_name)
+            backend = "fastembed"
+        except Exception as fe:
+            try:
+                from sentence_transformers import SentenceTransformer
+
+                log("加载 embedding 模型(sentence-transformers):", model_name)
+                model = SentenceTransformer(model_name)
+                backend = "sentence-transformers"
+            except Exception as se:
+                # 兜底 import 也可能失败（纯 fastembed 环境没装 ST）——裸抛会违反「stdout 一行 JSON」契约
+                fail("MISSING_DEPS",
+                     f"嵌入器都不可用：fastembed: {str(fe)[:160]} | sentence-transformers: {str(se)[:160]}"
+                     f"（若报模型下载失败，检查 HOME/HF_HOME 缓存目录可写与网络）")
     collection = None
     if not args.rebuild:
         try:
             collection = client.get_collection(COLLECTION)
-            if (collection.metadata or {}).get("model") != model_name:  # 换模型 = 全量重建
-                log("模型与索引不一致（", (collection.metadata or {}).get("model"), "→", model_name, "），重建 collection")
+            meta_m = collection.metadata or {}
+            if meta_m.get("model") != model_name or (backend and meta_m.get("backend") != backend):
+                # 换模型 或 换嵌入 backend = 向量语义可能变 → 必须重建 collection（不能静默混用）
+                # backend 为 None（本进程纯删除/纯跳过，没加载模型）时不算切换——
+                # 旧条件会把已记录的 "fastembed" 与 None 比成「切换」，删库重建后 model=None 直接崩
+                # （实测：删一篇旧笔记 → index → 索引清空 + 崩溃死循环，--rebuild 才能救）
+                log("索引与当前配置不一致（", meta_m.get("model"), "/", meta_m.get("backend"), "→", model_name, "/", backend, "），重建 collection")
                 collection = None
         except Exception:
             collection = None
@@ -171,13 +221,10 @@ def main() -> None:
             client.delete_collection(COLLECTION)
         except Exception:
             pass
-        collection = client.create_collection(COLLECTION, metadata={"model": model_name, "hnsw:space": "cosine"})
+        collection = client.create_collection(COLLECTION, metadata={"model": model_name, "backend": backend or "?", "hnsw:space": "cosine"})
         manifest = {}
-
-    tree = collect_tree(kb_root, args.limit)
-    truncated = len(tree) >= args.limit
-    plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
-                         manifest, model_name)
+        plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
+                             manifest, model_name)  # 重建后重算计划：空 manifest ⇒ 全量回 upsert
 
     # 达上限时 tree 是截断视图——此时「manifest 有、树里没有」不代表文件已消失，
     # 按 deletes 执行会把超限部分的向量静默删掉。截断轮跳过清理：宁可留旧不可误删。
@@ -193,11 +240,53 @@ def main() -> None:
             log("删除失效条目:", len(plan.deletes))
 
     counts = {"files": len(tree), "upserts": 0, "skips": 0, "deletes": 0 if truncated else len(plan.deletes), "chunks": 0}
+    # kb_titles（标题级 collection）与主 collection 同一「模型/backend 切换 ⇒ 重建」语义：
+    # 不重建 ⇒ 切模型后旧标题向量留旧维度（--nav 查询直接报维度错）、已删文件留孤儿标题向量。
+    # 探测期判了 titles_need_fix（存量库没有 kb_titles / 半残）⇒ 强制走重建 + 全量补标题。
+    titles_col = None
+    if not args.rebuild and not titles_need_fix:
+        try:
+            titles_col = client.get_collection("kb_titles")
+            tmeta = titles_col.metadata or {}
+            if tmeta.get("model") != model_name or (backend and tmeta.get("backend") != backend):
+                log("kb_titles 与当前配置不一致（", tmeta.get("model"), "/", tmeta.get("backend"), "→",
+                    model_name, "/", backend, "），重建 collection")
+                titles_col = None
+        except Exception:
+            titles_col = None
+    if titles_col is None:
+        try:
+            client.delete_collection("kb_titles")
+        except Exception:
+            pass
+        titles_col = client.create_collection(
+            "kb_titles", metadata={"model": model_name, "backend": backend or "?", "hnsw:space": "cosine"})
+        # 重建后给全部存量文件补标题——upserts 只含变化文件，skip 的不补则 --nav 永远半残
+        if model is None:
+            fail("INVALID_STATE", "标题索引需要重建但模型未加载（不应发生）——跑 --rebuild 修复")
+        for rel, m in sorted(manifest.items()):
+            if rel not in tree:
+                continue
+            text = tree[rel].read_text(encoding="utf-8", errors="replace")
+            title = front_title(text)
+            tvec = (list(model.embed([title or rel]))[0].tolist() if backend == "fastembed"
+                    else model.encode([title or rel], normalize_embeddings=True)[0].tolist())
+            titles_col.upsert(ids=[f"{rel}::title"], embeddings=[tvec], documents=[title or rel],
+                              metadatas=[{"relpath": rel, "doc_type": m.get("doc_type") or doc_type_of(rel, text),
+                                          "title": title, "sha": m.get("sha", ""), "model": model_name}])
+        log("kb_titles 重建/补齐:", len(manifest), "个文件的标题向量")
+    if not truncated:
+        for rel in plan.deletes:  # 树里已消失 → 标题向量同步清（防孤儿）；截断轮同上，宁可留旧不可误删
+            try:
+                titles_col.delete(ids=[f"{rel}::title"])
+            except Exception:
+                pass
     for rel in plan.upserts:
         path = tree[rel]
         text = path.read_text(encoding="utf-8", errors="replace")
         sha = sha256_text(text)
         doc_type = doc_type_of(rel, text)
+        title = front_title(text)
         chunks = chunk_for(doc_type, strip_frontmatter(text))  # frontmatter 不进语料（字段已在 metadata）
         ids = chunk_ids(rel, chunks)
         metas = [
@@ -208,8 +297,17 @@ def main() -> None:
             }
             for c in chunks
         ]
-        embeds = model.encode([c.text for c in chunks], normalize_embeddings=True)  # 显式用 KB 模型编码——不传会被 chroma 默认嵌入器（384 维）接管，与查询维度错位
-        collection.upsert(ids=ids, embeddings=embeds.tolist(), documents=[c.text for c in chunks], metadatas=metas)
+        texts = [c.text for c in chunks]
+        # fastembed 返回 ndarray 列表；sentence-transformers 返回 ndarray → 统一成 list[list[float]]
+        embeds = ([v.tolist() for v in model.embed(texts)] if backend == "fastembed"
+                  else model.encode(texts, normalize_embeddings=True).tolist())
+        # 显式用 KB 模型编码——不传会被 chroma 默认嵌入器（384 维）接管，与查询维度错位
+        collection.upsert(ids=ids, embeddings=embeds, documents=texts, metadatas=metas)
+        # 标题级向量（nav 语义模式用）：唯一写点（正文 upsert 时顺带刷新，不做第二次遍历）
+        tvec = list(model.embed([title or rel]))[0].tolist()
+        titles_col.upsert(ids=[f"{rel}::title"], embeddings=[tvec], documents=[title or rel],
+                          metadatas=[{"relpath": rel, "doc_type": doc_type, "title": title,
+                                      "sha": sha, "model": model_name}])
         manifest[rel] = {"sha": sha, "model": model_name, "chunker": CHUNKER_VER, "doc_type": doc_type, "chunk_ids": ids}
         counts["upserts"] += 1
         counts["chunks"] += len(chunks)
