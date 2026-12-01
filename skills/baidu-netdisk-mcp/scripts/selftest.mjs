@@ -258,5 +258,98 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   eq('嵌套结构解析', nested.a.b[2].c, 3);
 }
 
+// ---- 迁移的分类与分卷（migrate 用） ----
+{
+  const { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createHash } = await import('node:crypto');
+  const { classify, remoteFor, splitPack, joinParts, collect, ledgerHasRemote } = await import('./model-backup.mjs');
+
+  // ---- 角色分类 ----
+  // 分类层 = 角色，结构层 = 原相对路径。断言写死字面量，不能写成
+  // 「roleOfName(x) === roleOfName(y)」那种同义反复。
+  const R = 'D:/m';
+  eq('ComfyUI loras 目录 → lora', classify(R, 'D:/m/loras/a.safetensors').role, 'lora');
+  eq('ComfyUI loras 目录 → 保留剩余结构', classify(R, 'D:/m/loras/a.safetensors').sub, '');
+  eq('ComfyUI 嵌套角色目录', classify(R, 'D:/m/diffusion_models/unet/x.safetensors').role, 'diffusion');
+  eq('ComfyUI 嵌套角色目录去首段', classify(R, 'D:/m/diffusion_models/unet/x.safetensors').sub, 'unet');
+  eq('LLM 目录大小写归一', classify(R, 'D:/m/LLM/q.gguf').role, 'llm');
+  eq('发布者目录不算角色 → 按扩展名兜底', classify(R, 'D:/m/mradermacher/Some-Model/x.gguf').role, 'llm');
+  eq('发布者目录原样保留在结构里', classify(R, 'D:/m/mradermacher/Some-Model/x.gguf').sub, 'mradermacher/Some-Model');
+  eq('根名命中角色（.latentsync16_models）', classify('C:/.latentsync16_models', 'C:/.latentsync16_models/u.pt').role, 'video');
+  eq('子目录命中角色（whisper）', classify('C:/.latentsync16_models', 'C:/.latentsync16_models/whisper/tiny.pt').role, 'speech');
+  eq('onnx → matting', classify(R, 'D:/m/birefnet-general.onnx').role, 'matting');
+  eq('--role 显式覆盖', classify(R, 'D:/m/loras/a.safetensors', 'custom').role, 'custom');
+
+  // ---- 网盘落点 ----
+  eq('网盘路径 = 角色 + 原结构 + 包名',
+    remoteFor(R, 'D:/m/mradermacher/Some-Model/x.gguf', null, 'x_1234abcd.zip'),
+    '/apps/bdpan/model-backup/llm/mradermacher/Some-Model/x_1234abcd.zip');
+  eq('角色目录做首段时不重复',
+    remoteFor(R, 'D:/m/loras/a.safetensors', null, 'a_1234abcd.zip'),
+    '/apps/bdpan/model-backup/lora/a_1234abcd.zip');
+
+  // ---- 分卷：切了能合回来，且字节一模一样 ----
+  const dir = mkdtempSync(join(tmpdir(), 'bnm-split-'));
+  const data = Buffer.alloc(10 * 1024 * 1024 + 12345);
+  for (let i = 0; i < data.length; i++) data[i] = (i * 31 + 7) % 251;
+  const src = join(dir, 'big.zip');
+  writeFileSync(src, data);
+  const parts = splitPack(src, 4 * 1024 * 1024);
+  eq('切成 3 卷', parts.length, 3);
+  eq('卷名带序号', basenameOf(parts[0]), 'big.zip.001');
+  eq('每卷不超过上限', parts.every((p) => statSize(p) <= 4 * 1024 * 1024), true);
+  // 合回来
+  for (const p of parts) rmSync(p);
+  writeFileSync(src, data);
+  const parts2 = splitPack(src, 4 * 1024 * 1024);
+  const joined = joinParts(src);
+  eq('分卷能被找回', joined && joined.length, 3);
+  eq('合并后字节与原文件一致', createHash('sha256').update(readFileSync(src)).digest('hex'),
+    createHash('sha256').update(data).digest('hex'));
+  eq('合并后大小一致', statSize(src), data.length);
+  // 不分卷时返回 null
+  const small = join(dir, 'small.zip');
+  writeFileSync(small, Buffer.alloc(10));
+  eq('小包不分卷', splitPack(small, 4 * 1024 * 1024), null);
+  rmSync(dir, { recursive: true, force: true });
+
+  // ---- 投影头归组：mmproj 是主权重的一部分，不该单独成一个模型 ----
+  // 目录里必须放**两个**主权重，否则「归给体积最大的那个」这条规则测不到。
+  const tree = mkdtempSync(join(tmpdir(), 'bnm-proj-'));
+  mkdirSync(join(tree, 'pub', 'mod'), { recursive: true });
+  writeFileSync(join(tree, 'pub', 'mod', 'big.gguf'), Buffer.alloc(4096, 1));
+  writeFileSync(join(tree, 'pub', 'mod', 'mid.gguf'), Buffer.alloc(2048, 4));
+  writeFileSync(join(tree, 'pub', 'mod', 'mmproj-f16.gguf'), Buffer.alloc(512, 2));
+  writeFileSync(join(tree, 'pub', 'mod', 'other.mmproj-f16.gguf'), Buffer.alloc(512, 3));
+  const got = collect(tree, null, 0);
+  eq('投影头不单独成模型', got.list.length, 2);
+  const bigG = got.list.find((g) => basenameOf(g.model) === 'big.gguf');
+  const midG = got.list.find((g) => basenameOf(g.model) === 'mid.gguf');
+  eq('投影头挂到主权重上', bigG.attaches.length, 2);
+  eq('投影头不挂到小模型上', midG.attaches.length, 0);
+  eq('主权重是体积大的那个', basenameOf(bigG.model), 'big.gguf');
+  rmSync(tree, { recursive: true, force: true });
+
+  function basenameOf(p) { return p.replace(/\\/g, '/').split('/').pop(); }
+  function statSize(p) { return statSync(p).size; }
+
+  // ---- 台账幂等：迁过的模型重跑要跳过，不能重复传 ----
+  const ldir = mkdtempSync(join(tmpdir(), 'bnm-led-'));
+  const lf = join(ldir, 'ledger.jsonl');
+  eq('台账不存在时返回 null', ledgerHasRemote(ldir, '/apps/bdpan/x.zip'), null);
+  writeFileSync(lf, JSON.stringify({ ts: 't1', remote: '/apps/bdpan/other.zip', upload_bytes: 10 }) + '\n'
+    + JSON.stringify({ ts: 't2', remote: '/apps/bdpan/x.zip', upload_bytes: 20 }) + '\n');
+  const hit = ledgerHasRemote(ldir, '/apps/bdpan/x.zip');
+  eq('命中已迁的远端', hit && hit.ts, 't2');
+  eq('命中的条目带上传字节数', hit && hit.upload_bytes, 20);
+  eq('没迁过的远端返回 null', ledgerHasRemote(ldir, '/apps/bdpan/nope.zip'), null);
+  // 只有 remote、没有 upload_bytes 的条目不算「已迁」（那是半途失败的记录）
+  writeFileSync(lf, JSON.stringify({ ts: 't3', remote: '/apps/bdpan/y.zip' }) + '\n');
+  eq('缺 upload_bytes 不算已迁', ledgerHasRemote(ldir, '/apps/bdpan/y.zip'), null);
+  rmSync(ldir, { recursive: true, force: true });
+}
+
 console.log(`${failed ? 'FAIL' : 'OK'}：${passed} 通过，${failed} 失败`);
 process.exit(failed ? 1 : 0);

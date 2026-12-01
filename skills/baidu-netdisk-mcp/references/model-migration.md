@@ -1,0 +1,121 @@
+# 模型迁移方法（本地模型库 → 百度网盘）
+
+把本机的模型库**按角色分类**、保留原目录结构、逐个加密压缩后迁到网盘。
+脚本：`../scripts/model-backup.mjs` 的 `migrate` 子命令（备份方法见
+[model-backup-method.md](model-backup-method.md)，本文件讲的是「迁移」这一层）。
+
+## 一句话
+
+```
+选模型 → 归类 → 加密打包 → 超限分卷 → 上传 → 记账 → 删本地暂存包
+```
+
+`migrate` = `pack` + `upload` 一条龙，额外做三件事：分类、保留结构、超限分卷。
+
+## 分类法：角色层 + 结构层
+
+网盘落点 = `/apps/bdpan/model-backup/<角色>/<原结构>/<包名>`。
+
+- **角色层**：模型在这个模型库里扮演什么角色（llm / diffusion / vae / lora /
+  text-encoder / upscale / speech / matting / checkpoint / embedding / clip / controlnet / misc）
+- **结构层**：模型**原来**在哪（LM Studio 是「发布者/模型名」，ComfyUI 是「角色目录/文件名」）
+
+角色判定顺序（先命中先算）：
+
+1. `--role=<角色>` 显式指定（对本次运行的所有模型生效）
+2. 第一个路径段命中角色词表 → 用它，并**把这一段从结构层去掉**
+3. 模型库**根目录名**命中角色词表 → 用它（`.latentsync16_models` → `video`，`.u2net` → `matting`）
+4. 扩展名兜底：`.gguf`→llm `.onnx`→matting `.safetensors`→diffusion `.ckpt/.pt/.pth/.bin`→checkpoint
+5. 都不中 → `misc`
+
+词表（`ROLE_WORDS`）：`loras/lycoris`→lora、`text_encoders`→text-encoder、`vae(s)`→vae、
+`diffusion_models/unet`→diffusion、`checkpoints`→checkpoint、`latent_upscale_models/upscalers`→upscale、
+`embeddings`→embedding、`clip`→clip、`controlnet`→controlnet、`llm(s)`→llm、`vlm`→vlm、
+`matting/u2net`→matting、`latentsync*`/`sync`→video、`whisper*`→speech。
+
+### 落点实例
+
+| 本机 | 角色 | 网盘落点 |
+|---|---|---|
+| `<LM Studio库>/<发布者>/<模型名>/x.gguf` | llm | `llm/<发布者>/<模型名>/x_<hash>.zip` |
+| `<ComfyUI库>/loras/a.safetensors` | lora | `lora/a_<hash>.zip` |
+| `<ComfyUI库>/LLM/q.gguf` | llm | `llm/q_<hash>.zip` |
+| `<latentsync库>/whisper/tiny.pt` | speech | `speech/tiny_<hash>.zip` |
+| `<抠图库>/birefnet-general.onnx` | matting | `matting/birefnet-general_<hash>.zip` |
+
+包名 = `asciiName(原文件名) + '.zip'`：可读部分 + 原名 sha1 前 8 位（同名不同模型不会撞）。
+包内一律 ASCII 暂存名 + `manifest.json`（原名 + sha256），还原时按 manifest 换回原名。
+
+## 命令
+
+```bash
+SK="${BAIDU_SKILL_DIR:-$HOME/.agents/skills/baidu-netdisk-mcp}"
+
+# 先看会怎么分类、落到哪（不打包不上传）
+node "$SK/scripts/model-backup.mjs" pick --root="<模型库根>"
+
+# 迁移一个模型库：分类 → 打包 → 上传 → 记账
+node "$SK/scripts/model-backup.mjs" migrate --root="<模型库根>" --work-dir="<暂存目录>"
+
+# 强制角色 / 限定范围 / 演练
+node "$SK/scripts/model-backup.mjs" migrate --root=<库> --role=llm --include=gguf --dry-run
+```
+
+| 选项 | 作用 |
+|---|---|
+| `--root` | 模型库根目录（一次一个库；要迁多个库就多次调用） |
+| `--work-dir` | 暂存目录。**放得下最大那个包 + 一份暂存副本**（跨盘时 `stage()` 会复制而不是硬链接） |
+| `--role` | 强制角色，覆盖自动判定 |
+| `--include` | 只处理路径里含该关键字的模型 |
+| `--limit` | 只处理前 N 个 |
+| `--password` | zip 口令，默认 `MODEL_BACKUP_PASSWORD`（默认 `ai123456`） |
+| `--keep-packs` | 上传完**不删**本地暂存包（默认删，原件始终不动） |
+| `--dry-run` | 只列计划 |
+
+台账：`--work-dir/ledger.jsonl`，每行一条，含 `model / role / remote / remotes / bytes /
+sha256 / parts / files[] / upload_speed_bps`。
+
+## 单文件上限与分卷
+
+百度单文件上限：**普通 4G / 会员 8G / 超级会员 16G**（`xpan/nas?method=uinfo` 的 `vip_type`
+0/1/2 对应三档）。超限的模型**存不下**，所以：
+
+- 打包后 > `PART_MAX`（默认 4 GiB，`MODEL_BACKUP_PART_MAX` 可改）→ 切成 `.001 .002 …`
+- 分卷也上传同名分卷：`foo.zip` → `foo.zip.001`、`foo.zip.002`
+- 还原时 `restore --pack=foo.zip` 会自动把分卷合并回完整包再解压
+- 选 4 GiB 而不是 16 GiB：4 GiB 在**所有档位**都安全，代价是分卷数多几个
+
+## 实测基线（本机，2026-12）
+
+| 项 | 值 |
+|---|---|
+| 上传速度（32MB 切片） | **~5.1 MB/s**（SVIP 档，200MB 探针实测 4.8–5.3 MB/s） |
+| 压缩率（`.onnx`） | 972,666,916 → 816,808,322 = **84.0%**（省 16%） |
+| 压缩率（`.gguf`/`.safetensors`） | 约 **100%** —— 这些格式已是熵编码，deflate 几乎压不动，ZipCrypto 还会加 0.03% 开销 |
+| 嵌套目录 | `precreate` 会**自动建**（实测 `/model-backup/_probe/nested/deep/` 直接建成） |
+| 网盘余量 | SVIP 账号实测 18 TB 总量 / 可用 2.8 TB（**以自己账号的 quota 为准**） |
+
+> **压缩对模型权重几乎不省空间** —— 压缩的价值是「一个模型一个文件 + manifest + sha256 + 可还原」，
+> 不是省字节。别拿压缩率当迁移的收益依据。
+
+## 还原
+
+```bash
+# 分卷包直接给 .zip 基名即可，restore 会先合并分卷
+node "$SK/scripts/model-backup.mjs" restore --pack=<本地.zip> --to=<还原目录> --password=<密码>
+# 判据：stderr 出现 `sha256 校验: N/N 通过` 且 exit=0
+```
+
+## 坑
+
+- **`.qkdownloading` 这类下载残留不会被当成模型**（扩展名不在模型白名单里），但也**不会自动清掉** ——
+  它们是「断点续传残留」，要清得单独确认（80 GB 级别的重下流量）。
+- **`mmproj` 投影头**名字和主权重对不上（`mmproj-*.gguf` 或 `*.mmproj-f16.gguf`），
+  会被当成独立模型。脚本已按「同目录里归给体积最大的非投影头模型」处理（见 `collect()`）。
+- **跨盘 `stage()` 是复制不是硬链接**（`linkSync` 跨卷失败会退回复制）——
+  暂存目录要放得下「模型大小 + 包大小」。
+- **Git Bash 会把 `/apps/...` 转成 `<Git目录>/apps/...`** —— 从 Git Bash 调用时加
+  `MSYS2_ARG_CONV_EXCL='*'`，或用 `model-backup.mjs` 自己的 `normalizeRemote()`（它会还原）。
+- **`precreate` 不校验单文件上限** —— 超限的包会一路传到 `create` 才被拒。
+  所以上限只能靠「分卷」提前规避，不能指望服务端提前报错。
+- **迁移不删模型原件** —— 只删暂存包。删原件是人的决定（要先确认）。

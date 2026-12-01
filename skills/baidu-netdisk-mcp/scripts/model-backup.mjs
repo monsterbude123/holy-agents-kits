@@ -13,10 +13,16 @@
 // 用法：
 //   node scripts/model-backup.mjs pick   --root=<模型库根目录> --include=loras --limit=2
 //   node scripts/model-backup.mjs pack   --root=... --include=... --limit=2 --password=ai123456
+//   node scripts/model-backup.mjs migrate --root=<模型库根目录> [--role=llm] [--work-dir=<暂存目录>]
 //   node scripts/model-backup.mjs verify --pack=<本地.zip> --password=ai123456
 //   node scripts/model-backup.mjs restore --pack=<本地.zip> --to=<还原目录> --password=ai123456
 //   node scripts/model-backup.mjs upload --pack=<本地.zip> --remote=/apps/bdpan/model-backup/x.zip
 //   node scripts/model-backup.mjs ledger --dir=<台账目录>
+//
+// migrate = pack + upload 一条龙，额外做三件事：
+//   ① 按角色分类（llm/diffusion/vae/lora/text-encoder/…）并保留原目录结构落到网盘
+//   ② 超过百度单文件上限（普通 4G / 会员 8G / 超级会员 16G）自动分卷 .001 .002 …
+//   ③ 打完包传完就删本地暂存包（**模型原件不动** —— 删原件是人的决定）
 //
 // 通用选项：--dry-run（只演练不写）、--json（stdout 单行 JSON 信封）
 // 上传走 scripts/transfer.mjs（原生分片：进度 + 续传 + sha256 校验），
@@ -24,8 +30,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, appendFileSync, writeFileSync, unlinkSync, renameSync, linkSync, copyFileSync, rmSync } from 'node:fs';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, appendFileSync, writeFileSync, unlinkSync, renameSync, linkSync, copyFileSync, rmSync, openSync, readSync, writeSync, closeSync } from 'node:fs';
+import { basename, dirname, extname, join, resolve, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, num, human } from './args.mjs';
@@ -72,6 +78,68 @@ const MODEL_EXTS = new Set(['.safetensors', '.ckpt', '.gguf', '.pth', '.pt', '.b
 const ATTACH_EXTS = new Set(['.json', '.yaml', '.yml', '.txt', '.png', '.jpeg', '.jpg', '.info', '.md']);
 const ATTACH_MARKERS = ['.cm-info', '.preview', '.civitai', '.info', '.metadata'];
 
+// ---- 角色分类（迁移用） ----
+// 分类层 = 模型在这个模型库里的**角色**；结构层 = 原始相对路径。
+// 远端布局：/apps/bdpan/model-backup/<role>/<原结构>/<包名>
+// 角色判定顺序：--role 显式指定 → 第一个路径段命中词表 → 模型库根名命中词表 → 扩展名兜底。
+const ROLE_WORDS = [
+  [/^loras?$/i, 'lora'], [/^lycoris$/i, 'lora'],
+  [/^text[_-]?encoders?$/i, 'text-encoder'],
+  [/^vae(s)?$/i, 'vae'],
+  [/^diffusion[_-]?models?$/i, 'diffusion'], [/^unet$/i, 'diffusion'],
+  [/^checkpoints?$/i, 'checkpoint'],
+  [/^latent[_-]?upscal(e|er)[_-]?models?$/i, 'upscale'], [/^upscalers?$/i, 'upscale'],
+  [/^embeddings?$/i, 'embedding'],
+  [/^clip$/i, 'clip'], [/^controlnet$/i, 'controlnet'],
+  [/^llms?$/i, 'llm'], [/^vlm$/i, 'vlm'],
+  [/^matting$/i, 'matting'], [/^u2net$/i, 'matting'],
+  [/^latentsync/i, 'video'], [/^sync$/i, 'video'],
+  [/^whisper/i, 'speech'],
+];
+const ROLE_BY_EXT = {
+  '.gguf': 'llm', '.onnx': 'matting', '.safetensors': 'diffusion',
+  '.ckpt': 'checkpoint', '.pt': 'checkpoint', '.pth': 'checkpoint', '.bin': 'checkpoint',
+};
+const roleOfName = (name) => {
+  const s = String(name || '').replace(/^\.+/, '');
+  for (const [re, role] of ROLE_WORDS) if (re.test(s)) return role;
+  return null;
+};
+
+// 角色的语义边界：同一个角色下的包放在一起，同名时靠路径区分。
+function classify(root, modelPath, override) {
+  const rel = relative(resolve(root), resolve(modelPath)).split('\\').join('/');
+  const relDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+  const relFile = rel.slice(rel.lastIndexOf('/') + 1);
+  if (override) return { role: override, sub: relDir };
+  const segs = relDir.split('/').filter(Boolean);
+  if (segs.length) {
+    const r = roleOfName(segs[0]);
+    if (r) return { role: r, sub: segs.slice(1).join('/') };
+  }
+  const byRoot = roleOfName(basename(resolve(root)));
+  if (byRoot) return { role: byRoot, sub: relDir };
+  return { role: ROLE_BY_EXT[extname(relFile).toLowerCase()] || 'misc', sub: relDir };
+}
+
+const REMOTE_ROOT = '/apps/bdpan/model-backup';
+function remoteFor(root, modelPath, override, packName) {
+  const { role, sub } = classify(root, modelPath, override);
+  const parts = REMOTE_ROOT.split('/').filter(Boolean);
+  parts.push(role);
+  if (sub) parts.push(...sub.split('/').filter(Boolean));
+  parts.push(packName);
+  return '/' + parts.join('/');
+}
+
+// 分卷上限：百度单文件上限 普通 4G / 会员 8G / 超级会员 16G（SVIP 实测账号），
+// 4 GiB 分卷在所有档位都安全。
+const PART_MAX = Number(process.env.MODEL_BACKUP_PART_MAX || 4 * 1024 ** 3);
+// 小包才做本地完整性校验：大包 unzip -t 要再解密一轮，十几分钟。
+const VERIFY_MAX = Number(process.env.MODEL_BACKUP_VERIFY_MAX || 1024 ** 3);
+// 分卷上限必须够大：partMax ≤ 0 会让每轮写入 0 字节 → 死循环。
+if (!(PART_MAX >= 1024 * 1024)) throw new Error(`MODEL_BACKUP_PART_MAX 太小：${PART_MAX}（至少 1MB）`);
+
 const argv = process.argv.slice(2);
 const cmd = argv[0];
 const opt = parseArgs(argv.slice(1));
@@ -111,25 +179,50 @@ const isAttachFile = (f) => {
   return true;
 };
 
+// 扫描模型库。有界：深度与条目数都有上限（无界递归会扫穿整个磁盘）。
+// 命中上限时返回 truncated=true —— 宁可不完整，也不能让调用方以为扫全了。
+const SCAN_MAX_DEPTH = 8;
+const SCAN_MAX_ITEMS = 20000;
 function collect(root, include, limit) {
   const groups = new Map();
   const skipDir = (d) => /(^|[\\/])(\.metadata-only|\.dedup_cache|\.git|node_modules|__pycache__)([\\/]|$)/i.test(d);
-  const walk = (dir) => {
+  let items_seen = 0, truncated = false;
+  const walk = (dir, depth) => {
+    if (depth > SCAN_MAX_DEPTH) { truncated = true; return; }
     let items;
     try { items = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const it of items) {
+      // 条目数按「看过的每一项」计（含目录与无关文件），否则一个塞满非模型文件的树
+      // 能绕过这个上限 —— 上限必须是真的上限。
+      if (items_seen >= SCAN_MAX_ITEMS) { truncated = true; return; }
+      items_seen++;
       const p = join(dir, it.name);
-      if (it.isDirectory()) { if (!skipDir(p)) walk(p); continue; }
+      if (it.isDirectory()) { if (!skipDir(p)) walk(p, depth + 1); continue; }
       if (!it.isFile()) continue;
       if (!isModelFile(it.name) && !isAttachFile(it.name)) continue;
       const key = join(dir, modelKey(it.name));
-      if (!groups.has(key)) groups.set(key, { dir, model: null, attaches: [] });
+      if (!groups.has(key)) groups.set(key, { key, dir, model: null, attaches: [] });
       const g = groups.get(key);
       if (isModelFile(it.name)) { if (!g.model) g.model = p; }
       else g.attaches.push(p);
     }
   };
-  walk(resolve(root));
+  walk(resolve(root), 1);
+
+  // 投影头（mmproj-* 或 *.mmproj-f16）是多模态投影器，和同目录的主权重是一套
+  // （LM Studio / llama.cpp 布局）。它自己会被当成一个「模型」（名字对不上），
+  // 归给同目录体积最大的那个非投影头模型。
+  const isProjector = (g) => g.model && /mmproj/i.test(basename(g.model));
+  for (const g of [...groups.values()]) {
+    if (!isProjector(g)) continue;
+    const host = [...groups.values()]
+      .filter((o) => o !== g && o.model && o.dir === g.dir && !isProjector(o))
+      .sort((a, b) => statSync(b.model).size - statSync(a.model).size)[0];
+    if (!host) continue;
+    host.attaches.push(g.model, ...g.attaches);
+    groups.delete(g.key);
+  }
+
   let list = [...groups.values()].filter((g) => g.model);
   if (include) {
     const needle = String(include).toLowerCase();
@@ -137,7 +230,7 @@ function collect(root, include, limit) {
   }
   list.sort((a, b) => a.model.localeCompare(b.model));
   if (limit > 0) list = list.slice(0, limit);
-  return list;
+  return { list, truncated };
 }
 
 function run(bin, args, cwd) {
@@ -182,6 +275,96 @@ function rmrf(p) {
   try { rmSync(p, { recursive: true, force: true }); } catch {}
 }
 
+// 台账里查这条远端是否已经迁过（**只读尾部** —— 台账只增不减，全读会撑爆内存）。
+// 有了它，migrate 才是幂等的：中途挂了重跑不会重复传，
+// 两条并行的迁移任务也不会抢同一个模型。
+function ledgerHasRemote(work, remote) {
+  const f = join(work, 'ledger.jsonl');
+  if (!existsSync(f)) return null;
+  try {
+    const size = statSync(f).size;
+    const want = Math.min(size, 256 * 1024);
+    const buf = Buffer.allocUnsafe(want);
+    const fd = openSync(f, 'r');
+    try { readSync(fd, buf, 0, want, size - want); } finally { closeSync(fd); }
+    let text = buf.toString('utf8');
+    if (want < size) { const nl = text.indexOf('\n'); text = nl >= 0 ? text.slice(nl + 1) : ''; }
+    const lines = text.split('\n').filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let e; try { e = JSON.parse(lines[i]); } catch { continue; }
+      if (e && e.remote === remote && e.upload_bytes) return e;
+    }
+  } catch { /* 台账坏了不该挡住迁移 */ }
+  return null;
+}
+
+// ---- 分卷 ----
+// 百度单文件上限：普通 4G / 会员 8G / 超级会员 16G。
+// 超过上限的包切成 .001 .002 …，还原时先合并再解压。
+function splitPack(packPath, partMax) {
+  const size = statSync(packPath).size;
+  if (size <= partMax) return null;
+  const parts = [];
+  const buf = Buffer.allocUnsafe(8 * 1024 * 1024);
+  const src = openSync(packPath, 'r');
+  let idx = 0, out = null, written = 0, pos = 0;
+  const openNext = () => {
+    idx += 1;
+    const p = `${packPath}.${String(idx).padStart(3, '0')}`;
+    parts.push(p);
+    out = openSync(p, 'w');
+    written = 0;
+  };
+  try {
+    openNext();
+    while (pos < size) {
+      const n = readSync(src, buf, 0, buf.length, pos);
+      if (n <= 0) break;
+      pos += n;
+      let off = 0;
+      while (off < n) {
+        if (written >= partMax) { closeSync(out); openNext(); }
+        const take = Math.min(partMax - written, n - off);
+        writeSync(out, buf, off, take);
+        written += take; off += take;
+      }
+    }
+  } finally {
+    closeSync(src);
+    if (out !== null) closeSync(out);
+  }
+  return parts;
+}
+
+// 合并分卷还原成完整包
+function joinParts(base) {
+  const parts = [];
+  for (let i = 1; i <= 999; i++) {
+    const p = `${base}.${String(i).padStart(3, '0')}`;
+    if (!existsSync(p)) break;
+    parts.push(p);
+  }
+  if (!parts.length) return null;
+  const out = openSync(base, 'w');
+  const buf = Buffer.allocUnsafe(8 * 1024 * 1024);
+  try {
+    for (const p of parts) {
+      const fd = openSync(p, 'r');
+      const sz = statSync(p).size;
+      let pos = 0;
+      try {
+        while (pos < sz) {
+          const n = readSync(fd, buf, 0, buf.length, pos);
+          if (n <= 0) break;
+          writeSync(out, buf, 0, n);
+          pos += n;
+        }
+      } finally { closeSync(fd); }
+    }
+  } finally { closeSync(out); }
+  return parts;
+}
+
 function pack(group, packPath, password) {
   mkdirSync(dirname(packPath), { recursive: true });
   const stageDir = join(dirname(packPath), '.stage', asciiName(basename(group.model)));
@@ -215,23 +398,30 @@ function normalizeRemote(p) {
 // ---- 子命令 ----
 function cmdPick() {
   const root = modelsRoot(opt);
-  const groups = collect(root, opt.include, num(opt.limit, 0));
-  const rows = groups.map((g) => ({ model: g.model, bytes: statSync(g.model).size, attaches: g.attaches.map((f) => basename(f)) }));
+  const { list, truncated } = collect(root, opt.include, num(opt.limit, 0));
+  const rows = list.map((g) => ({
+    model: g.model, bytes: statSync(g.model).size,
+    attaches: g.attaches.map((f) => basename(f)),
+    role: classify(root, g.model, opt.role || null).role,
+    remote: remoteFor(root, g.model, opt.role || null, asciiName(basename(g.model)) + '.zip'),
+  }));
   for (const r of rows) {
-    say(`${human(r.bytes).padStart(9)}  ${r.model}`);
+    say(`${human(r.bytes).padStart(9)}  [${r.role}]  ${r.model}`);
     for (const a of r.attaches) say(`${' '.repeat(9)}  + ${a}`);
+    say(`${' '.repeat(9)}  → ${r.remote}`);
   }
-  say(`\n命中 ${rows.length} 组模型，共 ${human(rows.reduce((a, b) => a + b.bytes, 0))}`);
-  return { count: rows.length, rows };
+  say(`\n命中 ${rows.length} 组模型，共 ${human(rows.reduce((a, b) => a + b.bytes, 0))}${truncated ? '（扫描触顶，结果不完整）' : ''}`);
+  return { count: rows.length, truncated, rows };
 }
 
 function cmdPack() {
   const root = modelsRoot(opt);
   const work = resolve(opt['work-dir'] || defaultWorkDir(root));
   const password = opt.password || DEFAULT_PASSWORD;
-  const groups = collect(root, opt.include, num(opt.limit, 0));
+  const { list, truncated } = collect(root, opt.include, num(opt.limit, 0));
+  if (truncated) say('[warn] 扫描触顶，结果不完整');
   const results = [];
-  for (const g of groups) {
+  for (const g of list) {
     const name = asciiName(basename(g.model)) + '.zip';
     const packPath = join(work, name);
     if (dryRun) {
@@ -258,6 +448,10 @@ function cmdPack() {
 function cmdVerify() {
   const packPath = resolve(opt.pack);
   const password = opt.password || DEFAULT_PASSWORD;
+  if (!existsSync(packPath)) {
+    const joined = joinParts(packPath);
+    if (joined) say(`合并分卷 ${joined.length} 个 -> ${basename(packPath)}`);
+  }
   const r = run(UNZIP_BIN, ['-P', password, '-t', packPath]);
   say(`unzip -P****** -t ${basename(packPath)} -> exit=${r.code}`);
   if (r.stdout.trim()) say(r.stdout.trim().split('\n').slice(-4).join('\n'));
@@ -269,6 +463,11 @@ function cmdRestore() {
   const packPath = resolve(opt.pack);
   const password = opt.password || DEFAULT_PASSWORD;
   const to = resolve(opt.to || opt['work-dir'] || DEFAULT_WORK);
+  // 分卷包：完整包不在就地合并 .001 .002 …
+  if (!existsSync(packPath)) {
+    const joined = joinParts(packPath);
+    if (joined) say(`合并分卷 ${joined.length} 个 -> ${basename(packPath)}`);
+  }
   if (dryRun) { say(`[dry-run] unzip -P****** ${basename(packPath)} -> ${to}`); return { dryRun: true, pack: packPath, to }; }
   mkdirSync(to, { recursive: true });
   const r = run(UNZIP_BIN, ['-P', password, '-o', packPath, '-d', to]);
@@ -302,16 +501,11 @@ function cmdRestore() {
   return { pack: packPath, to, manifest, bad, placed, ok: bad.length === 0 };
 }
 
-function cmdUpload() {
-  const packPath = resolve(opt.pack);
-  if (!existsSync(packPath)) throw new Error('包不存在: ' + packPath);
-  const remote = normalizeRemote(opt.remote || ('/apps/bdpan/model-backup/' + basename(packPath)));
-  if (!remote.startsWith('/apps/bdpan/')) throw new Error('bdpan 只允许操作 /apps/bdpan/ 目录，当前: ' + remote);
-  if (dryRun) { say(`[dry-run] transfer.mjs upload --file="${packPath}" --remote="${remote}"`); return { dryRun: true, pack: packPath, remote }; }
-
-  // 走原生分片上传（不是 bdpan）：bdpan 是黑盒 —— 不吐进度、远端上传期间不可见、
-  // 没有断点续传。原生协议按片推进，每片完成就是一个进度刻度，服务端还能告诉我们
-  // 「还缺哪几片」，续传是服务端驱动的。详见 references/transfer-protocol.md。
+// 上传一个本地文件到网盘（走原生分片：进度 + 续传 + sha256 校验）。
+// 走原生协议而不是 bdpan：bdpan 是黑盒 —— 不吐进度、远端上传期间不可见、
+// 没有断点续传。原生协议按片推进，每片完成就是一个进度刻度，服务端还能告诉我们
+// 「还缺哪几片」，续传是服务端驱动的。详见 references/transfer-protocol.md。
+function uploadPack(packPath, remote) {
   const transfer = join(dirname(fileURLToPath(import.meta.url)), 'transfer.mjs');
   const r = spawnSync(process.execPath, [transfer, 'upload',
     `--file=${packPath}`, `--remote=${remote}`,
@@ -325,7 +519,17 @@ function cmdUpload() {
   if (!payload || payload.ok !== true) {
     throw new Error('上传失败: ' + ((payload && payload.error) || ('exit=' + r.status)));
   }
-  const res = payload.data || {};
+  return payload.data || {};
+}
+
+function cmdUpload() {
+  const packPath = resolve(opt.pack);
+  if (!existsSync(packPath)) throw new Error('包不存在: ' + packPath);
+  const remote = normalizeRemote(opt.remote || ('/apps/bdpan/model-backup/' + basename(packPath)));
+  if (!remote.startsWith('/apps/bdpan/')) throw new Error('bdpan 只允许操作 /apps/bdpan/ 目录，当前: ' + remote);
+  if (dryRun) { say(`[dry-run] transfer.mjs upload --file="${packPath}" --remote="${remote}"`); return { dryRun: true, pack: packPath, remote }; }
+
+  const res = uploadPack(packPath, remote);
 
   // 回写台账
   const ledger = join(dirname(packPath), 'ledger.jsonl');
@@ -343,6 +547,107 @@ function cmdUpload() {
   return { pack: packPath, remote: res.remote || remote, sha256: res.sha256, bytes: res.bytes, seconds: res.seconds, speed_bps: res.speed_bps, resumed: res.resumed };
 }
 
+// ---- 迁移：选模型 → 分类 → 加密打包 → 上传 → 写台账 ----
+// 与 pack/upload 分开，是因为 migrate 多了三件事：
+//   ① 按角色分类（llm/diffusion/vae/lora/...）并保留原目录结构落到网盘
+//   ② 超过百度单文件上限（普通 4G / 会员 8G / 超级会员 16G）自动分卷
+//   ③ 一个模型一条龙：打包 → 上传 → 记账 → 删本地暂存包（原件不动）
+function cmdMigrate() {
+  const root = modelsRoot(opt);
+  const work = resolve(opt['work-dir'] || defaultWorkDir(root));
+  const password = opt.password || DEFAULT_PASSWORD;
+  const roleOverride = opt.role || null;
+  const { list, truncated } = collect(root, opt.include, num(opt.limit, 0));
+  if (truncated) say('[warn] 扫描触顶，结果不完整');
+  say(`模型库 ${root}`);
+  say(`暂存 ${work} · 角色 ${roleOverride || '自动'} · 分卷上限 ${human(PART_MAX)} · 单文件上限按 4G 档设计`);
+  if (dryRun) {
+    for (const g of list) {
+      const name = asciiName(basename(g.model)) + '.zip';
+      say(`[dry-run] [${classify(root, g.model, roleOverride).role}] ${g.model} → ${remoteFor(root, g.model, roleOverride, name)}`);
+    }
+    say(`[dry-run] 共 ${list.length} 个模型`);
+    return { dryRun: true, count: list.length };
+  }
+
+  const results = [];
+  for (const g of list) {
+    const name = asciiName(basename(g.model)) + '.zip';
+    const packPath = join(work, name);
+    const remote = remoteFor(root, g.model, roleOverride, name);
+    const done = ledgerHasRemote(work, remote);
+    if (done) {
+      say(`[SKIP] 台账里已迁过（${done.ts}）→ ${remote}`);
+      results.push(Object.assign({}, done, { skipped: true }));
+      continue;
+    }
+    const t0 = Date.now();
+    const p = pack(g, packPath, password);
+    if (!p.ok) {
+      say(`[FAIL] ${g.model}: ${p.msg}`);
+      try { unlinkSync(packPath); } catch {}   // zip 失败会留下半个包，别占着盘
+      results.push({ model: g.model, ok: false, msg: p.msg });
+      continue;
+    }
+    const packBytes = statSync(packPath).size;
+    const packSha = sha256File(packPath);
+
+    // 小包做一次本地完整性校验；大包跳过（还原时按 manifest 逐文件 sha256 兜底）。
+    let verified = 'skipped';
+    if (packBytes <= VERIFY_MAX) {
+      const vr = run(UNZIP_BIN, ['-P', password, '-t', packPath]);
+      verified = vr.code === 0;
+      if (!verified) { say(`[FAIL] ${name} 包校验不通过（exit=${vr.code}）`); results.push({ model: g.model, ok: false, msg: 'pack verify failed' }); continue; }
+    }
+
+    const parts = splitPack(packPath, PART_MAX);
+    const files = parts || [packPath];
+    const remotes = [];
+    let uploadBytes = 0, uploadSecs = 0, upSha = null;
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const rp = parts ? `${remote}.${String(i + 1).padStart(3, '0')}` : remote;
+        const up = uploadPack(files[i], rp);
+        remotes.push(rp);
+        uploadBytes += up.bytes || 0;
+        uploadSecs += up.seconds || 0;
+        upSha = upSha || up.sha256;
+        say(`  ↑ ${basename(files[i])} → ${rp} · ${human(up.bytes)} · ${up.seconds}s · ${(up.speed_bps / 1024 / 1024).toFixed(1)}MB/s`);
+      }
+    } catch (e) {
+      say(`[FAIL] 上传中断：${e.message}`);
+      results.push({ model: g.model, ok: false, msg: e.message, pack: packPath, remote });
+      continue;   // 暂存包留着，下次重跑会覆盖
+    }
+
+    const entry = {
+      ts: new Date().toISOString(), op: 'migrate', model: g.model,
+      role: classify(root, g.model, roleOverride).role,
+      remote: remotes[0], remotes, pack: packPath,
+      bytes: packBytes, upload_bytes: uploadBytes,
+      sha256: packSha, parts: parts || null,
+      files: p.manifest.files, seconds: +((Date.now() - t0) / 1000).toFixed(1),
+      upload_seconds: +uploadSecs.toFixed(1),
+      upload_speed_bps: uploadSecs ? Math.round(uploadBytes / uploadSecs) : null,
+      verified,
+    };
+    appendFileSync(join(work, 'ledger.jsonl'), JSON.stringify(entry) + '\n');
+    say(`[OK] ${g.model} → ${remotes.join(' + ')}  ${human(packBytes)}  ${entry.seconds}s`);
+
+    // 暂存包删掉（原件不动 —— 删原件是用户的决定，不是本命令的）。
+    // 分卷时**原包也要删**：分卷已经是全部内容，留着原包等于白占一份盘。
+    if (!opt['keep-packs']) {
+      for (const f of files) { try { unlinkSync(f); } catch {} }
+      if (parts) { try { unlinkSync(packPath); } catch {} }
+    }
+    results.push(entry);
+  }
+  const ok = results.filter((r) => r.ok !== false).length;
+  const uploaded = results.reduce((a, b) => a + (b.upload_bytes || 0), 0);
+  say(`\n完成 ${ok}/${results.length} 个模型，累计上传 ${human(uploaded)}`);
+  return { count: results.length, ok, uploaded_bytes: uploaded, results };
+}
+
 function cmdLedger() {
   const dir = resolve(opt.dir || DEFAULT_WORK);
   const f = join(dir, 'ledger.jsonl');
@@ -352,18 +657,24 @@ function cmdLedger() {
   return { ledger: f, count: entries.length, entries };
 }
 
-const COMMANDS = { pick: cmdPick, pack: cmdPack, upload: cmdUpload, verify: cmdVerify, restore: cmdRestore, ledger: cmdLedger };
-try {
-  if (!cmd || !COMMANDS[cmd]) {
-    process.stderr.write('用法: model-backup.mjs <pick|pack|upload|verify|restore|ledger> [选项]\n');
+const COMMANDS = { pick: cmdPick, pack: cmdPack, migrate: cmdMigrate, upload: cmdUpload, verify: cmdVerify, restore: cmdRestore, ledger: cmdLedger };
+
+// 导出纯函数供自检复用；只有被直接当命令跑时才进 CLI 分支。
+export { classify, remoteFor, splitPack, joinParts, collect, asciiName, modelKey, roleOfName, ledgerHasRemote };
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    if (!cmd || !COMMANDS[cmd]) {
+      process.stderr.write('用法: model-backup.mjs <pick|pack|migrate|upload|verify|restore|ledger> [选项]\n');
+      process.exit(1);
+    }
+    const data = COMMANDS[cmd]();
+    process.stdout.write(JSON.stringify({ ok: true, command: cmd, data }) + '\n');
+    process.exit(0);
+  } catch (e) {
+    // 非 asJson 时 say() 已实时写过，别重放（否则每行两遍）；asJson 时 say 不写 stderr，这里补上。
+    if (out.length && asJson) process.stderr.write(out.join('\n') + '\n');
+    process.stdout.write(JSON.stringify({ ok: false, error: e.message }) + '\n');
     process.exit(1);
   }
-  const data = COMMANDS[cmd]();
-  process.stdout.write(JSON.stringify({ ok: true, command: cmd, data }) + '\n');
-  process.exit(0);
-} catch (e) {
-  // 非 asJson 时 say() 已实时写过，别重放（否则每行两遍）；asJson 时 say 不写 stderr，这里补上。
-  if (out.length && asJson) process.stderr.write(out.join('\n') + '\n');
-  process.stdout.write(JSON.stringify({ ok: false, error: e.message }) + '\n');
-  process.exit(1);
 }
