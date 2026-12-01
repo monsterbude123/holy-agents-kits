@@ -1,6 +1,9 @@
 ---
 name: git-selective-branch-sync
 description: 当两个分支差距很大、且用户指定了部分内容不同步时，把需要的部分从源分支搬到目标分支，同时保住目标分支的既有改动。触发词：分支合并、分支同步、两个分支差距大、只同步一部分、不需要那些文档、选择性合并、merge 分支、把 A 分支的东西并到 B 分支、fork 同步 upstream、补回漏掉的文件。
+owns: [selective-branch-porting]
+requires-skills: []
+requires-optional: [git-conflict-craft]
 ---
 
 # 选择性分支同步
@@ -68,6 +71,11 @@ python <skill-dir>/scripts/merge3way.py --repo <repo> --target main --source <so
 
 逐块按判断依据定，不要整文件取一边。判断依据见 `references/decision-rules.md`
 （同一文件两边都改时谁做骨架、语义移植怎么做、结构化文件怎么合）。
+
+> 解冲突的**组织方式**（一次读全双方变更 diff、以文件为单位解算）与 git-conflict-craft 同源；
+> 但取舍依据是本技能的台账 + decision-rules——块级三方取舍（含「这个块两边都不要」），**NEVER**
+> 套用其「保留双方意图」的二相原则（那是有意全量合并的语义）。git 原生 merge/rebase 卡住的冲突
+> （非本技能脚本落盘的 marker）走 git-conflict-craft。
 
 解完立刻复查零残留（`git grep` 覆盖已跟踪文件，第二条兜底未跟踪的新文件）：
 

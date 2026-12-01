@@ -4,13 +4,18 @@ description: git merge/rebase 卡在冲突时的通用解算流程：溯源双�
 license: MIT
 owns: [git-conflict-resolution]
 requires-skills: []
-requires-optional: []
+requires-optional: [git-selective-branch-sync]
 ---
 
 # Git Conflict Craft — merge/rebase 冲突解算
 
 一条主原则：**先理解、再解算、最后验证**。动手前每个冲突都要能答出「两边为什么改」；
 不解意图就解冲突，等于掷硬币。完成态不是「冲突 marker 清零」，而是「仓库自己的自动检查全绿」。
+
+**边界**：只处理进行中的 git merge/rebase 冲突；分支策略、提交规范、发布流程不在职责内。
+**选择性搬运**（两个分支差距大、用户点名部分内容不同步）走 git-selective-branch-sync——那边是
+台账驱动的块级三方取舍（允许「两边都不要」），不是本技能「保留双方意图」的二相语义；
+解冲突的组织方式（一次读全双方变更、以文件为单位）两边同源，取舍依据各归各。
 
 ## 粒度模型
 
