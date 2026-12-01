@@ -18,6 +18,9 @@ license: MIT
 - **找重复** = `dup --min-size=50MB` 看 md5 相同组 → `plan` 校验 → `move` 隔离到 `/90_待清理/`
 - **按用途重排** = 写 spec（{from,to,name}）→ `plan` 校验源路径在库中 → `move` 执行 → 写 `/99_索引/` 索引
 - **备份模型到网盘** = `model-backup.mjs pack`（模型 + 同名附件 → 加密 zip）→ `upload` → 台账；还原走 `restore`
+- **迁移整个模型库到网盘** = `model-backup.mjs migrate --root=<库>` —— 按**角色**分类（llm/diffusion/vae/lora/…）+
+  保留原目录结构落到 `/apps/bdpan/model-backup/<角色>/<原结构>/`，超单文件上限（普通 4G/会员 8G/SVIP 16G）自动分卷；
+  详见 `references/model-migration.md`
 - **传文件（要进度/续传/校验）** = `transfer.mjs upload|download` —— 原生分片上传，每片一个进度刻度，断点续传，sha256 校验
   （**只支持单文件**，目录要先打包；续传会在本地文件已改变时自动作废重来）
 - **只查一两个目录** = 直接用 `file_list` / `file_meta` 工具，别灌库
@@ -84,6 +87,10 @@ node "$SK/scripts/model-backup.mjs" verify --pack=<包.zip> --password=<密码>
 node "$SK/scripts/model-backup.mjs" restore --pack=<包.zip> --to=<还原目录> --password=<密码>
 node "$SK/scripts/model-backup.mjs" upload --pack=<包.zip> --remote=/apps/bdpan/model-backup/x.zip
 
+# 模型库迁移到网盘（分类 → 加密打包 → 分卷 → 上传 → 记账）
+node "$SK/scripts/model-backup.mjs" migrate --root=<模型库根> --work-dir=<暂存目录>   # 先 pick 看分类与落点
+node "$SK/scripts/model-backup.mjs" migrate --root=<模型库根> --role=llm --dry-run      # 强制角色 / 只演练
+
 # 传输层（原生分片：进度 + 速度 + 断点续传 + sha256 校验）
 node "$SK/scripts/transfer.mjs" upload   --file=<本地文件> --remote=/99_索引/x.zip   # 切片按会员等级自动选，可 --slice=32MB
 node "$SK/scripts/transfer.mjs" download --remote=/apps/bdpan/x.zip --to=<本地文件> --expect-sha256=<hex>
@@ -123,6 +130,7 @@ Git Bash 下跑这两个脚本必须加 `MSYS2_ARG_CONV_EXCL='*'`，否则 `/课
 - `references/counter-examples.md` —— **反例清单**（网盘 API 与用法）：19 条（另 14 条脚本与运行时层的在 `counter-examples-runtime.md`，合计 33）（枚举算体积、猜接口名、`category` 判目录、按 100 判断末页、`make_dir` 默认 rtype、`async=1` 误判失败、`AbortSignal.timeout` 提前退出、Git Bash 路径转换、并发开 mcp-remote、以为 MCP 没有删除…）；**动手前先扫一眼，能省掉几小时的错**
 - `references/counter-examples-runtime.md` —— **反例清单（脚本与运行时）**：参数解析的 NaN、块内 `const` 遮蔽、MCP 返回格式与参数类型、幂等回查掩盖失败、扫描不剪枝 —— **改脚本前读**
 - `references/model-backup-method.md` —— **模型备份方法（我们自己的做法）**：选模型 → 收集同名附件 → zip 加密 → 上传网盘 → 台账，含目录命名约定、密码约定、还原流程与踩过的坑；**要备份模型到网盘、或要还原某个备份时读**
+- `references/model-migration.md` —— **模型库迁移方法**：角色分类法（角色层 + 结构层怎么算）、网盘落点、单文件上限（普通 4G/会员 8G/SVIP 16G）与分卷、`migrate` 命令与选项、实测速度与压缩率；**要迁整个模型库、或模型包超过 4G 时读**
 - `references/transfer-protocol.md` —— **传输协议与实测边界**：百度原生分片上传三段式（precreate/superfile2/create）、服务端驱动的续传、下载 dlink 与 Range、**两级哈希口径**（片级 md5 / 文件级 sha256 / 网盘 md5 为何不能当尺子）、bdpan CLI 的实测边界与速度基线；**要传大文件、排查上传下载、或做同步之前读**
 - `references/governance-playbook.md` —— 治理决策手册（分类法怎么设计、怎么识别「体量-用途错配」、隔离与删除的取舍、索引怎么写）；**定分类法或用户问「该删什么」时读**
 - `references/INDEX.md` —— 本目录索引
