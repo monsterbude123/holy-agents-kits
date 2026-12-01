@@ -4,6 +4,22 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.22.1
+
+> **git 两个冲突域技能互划边界**：解冲突的组织方式同源，取舍语义分家——顺带把
+> git-selective-branch-sync 补进职责登记。
+
+### 变更
+
+- **`git-conflict-craft` ↔ `git-selective-branch-sync` 互划边界**：解冲突的**组织方式**
+  （一次读全双方变更 diff、以文件为单位解算）两边同源；**取舍语义分家**——conflict-craft
+  是「保留双方意图」的二相语义（有意全量合并），selective 是台账驱动的块级三方取舍
+  （允许「这个块两边都不要」），**NEVER** 互套原则；git 原生 merge/rebase 卡冲突走
+  conflict-craft，脚本落盘 marker 的选择性搬运走 selective
+- **`git-selective-branch-sync` 补职责登记**：`owns: [selective-branch-porting]` +
+  `requires-optional: [git-conflict-craft]`（14/30 已声明，棘轮 16=基线）
+- package.json description 补「git 冲突解算（merge/rebase 通用）」词条
+
 ## 0.22.0
 
 > **把「检查器可信度＝假阴性率」落到机器**：上一版发布后，一轮三路只读审计（30 提交）与
