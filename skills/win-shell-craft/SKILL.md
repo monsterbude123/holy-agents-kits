@@ -1,6 +1,9 @@
 ---
 name: win-shell-craft
-description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试。
+description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲。
+owns: [win-shell-craft]
+requires-skills: []
+requires-optional: []
 ---
 
 # Win Shell Craft — Windows/MSYS 环境跑 agent 任务
@@ -17,15 +20,17 @@ description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、�
 | 内联 `node -e '…正则…'` | **NEVER** 传含 `\` 的正则——MSYS 参数折叠会把 `\\` 吃成 `\` 直接语法错；引擎写 `.mjs` 文件，不经 bash 参数传递 |
 | printf 输出含 `\U` `\x` 等序列的文本 | **MUST** 用 `printf '%s\n' '数据'` 格式化形态；格式串里混数据会把 `\U` 当 unicode 转义吃掉 |
 | bash 里调原生 git / node 操作 `/tmp` 等虚拟路径 | **MUST** 先 `cygpath -m`（或 `-w`）换真实路径；环境可能设了 `MSYS_NO_PATHCONV=1`，原生程序不认 `/tmp/…` |
+| Windows 原生程序（ffmpeg/ffprobe 等）吃 `/d/…` 型路径 | **NEVER** 把 MSYS 前缀 `/d/…` 直接喂给 Windows 程序——报 `No such file or directory` 而文件明明在；**MUST** 过 `cygpath -w` 或改相对路径；「路径相对清单所在目录解析」的场景（如 ffmpeg `concat` 清单）最稳是**清单同目录的相对文件名** |
 | 脚本里用 `$0` 定位自己 | **MUST** 先 `cd "$(dirname "$0")" && pwd` 绝对化——调用方传相对路径时，cd 进别的目录后 `$0` 即失效 |
 | 脚本 usage 靠 `sed -n '2,20p' "$0"` 切头注释 | **MUST** 增删头注释行时同步改切片区间——碰坏的先是 `--help` 不是业务逻辑 |
 | 找 python 解释器 | 依次 `python` → `python3` → `py -3`（Windows 常见裸 `python` 不在 PATH）；脚本里写降级序列而不是赌某一个 |
 | 临时夹具/验证目录 | **MUST** `mktemp -d` + `trap 'rm -rf' EXIT`；git 类夹具注意上面的路径形态问题 |
 | 命令挂住/超时不明 | 先静态排查（`grep -nE "process.stdin|readline|while" `+ 网络调用），再带 `< /dev/null` 限时复现——**不要盲目重跑等它自己好** |
 | 批处理清理进程（pkill/kill 配 pattern） | **NEVER** 让 pattern 匹配到执行它的 shell 自身命令行——`bash -lc "… pkill -f '<标记串>' …"` 会连自己一起 SIGTERM（退出码 143）；**MUST** 用 `[j]ava` 括号技巧断自匹配，或先落 PID 再 kill |
-| 长任务输出走 `cmd | tail -N` 管道 | **NEVER** 把 tail 的中间沉默当「挂死」——管道攥着输出到 EOF 才吐，任务在正常跑也表现为 0 字节（实测假死 111 分钟）；**MUST** 巡查**真状态源**（容器内进程/DB 计数/端口），不是被缓冲的日志 |
+| 长任务输出走 `cmd | tail -N` 管道 | **NEVER** 把 tail 的中间沉默当「挂死」——管道攥着输出到 EOF 才吐，任务在正常跑也表现为 0 字节（实测假死 111 分钟）；**MUST** 后台长任务输出**直接重定向到文件**、不接管道（汇报给该文件绝对路径、逐轮读尾部；真要过滤先落盘再筛），并巡查**真状态源**（容器内进程/DB 计数/端口），不是被缓冲的日志 |
 | 前台 `sleep ≥25s` 的等待 | **NEVER** 用一串短 sleep 拼出长等待绕拦截——执行环境/工具层会拦（不是 OS 行为）；**MUST** 轮询循环（`until <check>; do sleep 2; done`）放后台任务，或把等待写进被验证脚本内部 |
 | 容器编排调试（docker exec 断言） | **MUST** 先探测再分工：默认**业务容器里没有 docker/psql 等运维 CLI**，docker 断言/SQL 查询在宿主侧执行，业务 curl 在容器内执行——先 `docker exec <容器> which docker psql` 实测再写脚本 |
+| 容器/镜像里找不到二进制 | **MUST** 三段判定：宿主 `which` → 容器 `command -v` → `node_modules/@*-installer` 安装包——安装包**可能是只剩 `lib/` 与 manifest 的空壳**，看到包名 ≠ 有二进制 |
 
 ## 反例对照（当时以为 X，实际是 Y）
 
@@ -35,6 +40,8 @@ description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、�
 - **以为**：`node -e "…\\d\\s…"` 能把正则原样交给 node。**实际**：MSYS 折叠后正则语法错误（还因为 stderr 被吞而表现为「静默零输出」）。**教训**：先怀疑参数折叠，把引擎落成文件。
 - **以为**：验证脚本跑了几十分钟没动静是任务挂死。**实际**：输出被 `tail -N` 管道攥着，任务在正常跑（业务实测 200）。**教训**：判断挂死先查真状态源（进程/DB/端口），别盯被缓冲的日志。
 - **以为**：`pkill -f '<标记串>'` 只杀目标进程。**实际**：同一条命令行里含同款字样的执行 shell 一起被杀（退出 143）。**教训**：清理标记一律 `[x]` 括号化或先落 PID。
+- **以为**：ffmpeg 报 `No such file or directory` 是输入文件丢了。**实际**：MSYS 前缀 `/d/…` Windows 程序不认；改成绝对 `/d/…` 仍失败，最终写「清单同目录的相对文件名」才通。**教训**：跨 MSYS→原生边界先 `cygpath -w` 或用相对路径；清单类路径按清单所在目录解析。 <!-- doc-hygiene:allow -->
+- **以为**：容器里没有 ffmpeg 是项目缺依赖、准备装包。**实际**：二进制在宿主（MSYS2 full build）；容器里 `@ffmpeg-installer` 只剩 `lib/`+manifest 的空壳。**教训**：找二进制按 宿主→容器→node_modules 三段查，安装包验真身。
 
 ## 判定式自检（交付前逐条问）
 
@@ -46,6 +53,9 @@ description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、�
 6. 批处理 kill/pkill：pattern 匹配到执行它的 shell 自身了吗（`[x]` 括号化了吗）？
 7. 长任务「无响应」：真状态源（进程/DB/端口）查过没有，还是只盯了 tail 管道？
 8. 等待逻辑：sleep 拼长被拦了吗？改轮询循环/后台了吗？
+9. Windows 原生程序报「文件不存在」但文件在：`/d/` 型前缀过 `cygpath -w`/改相对了吗？concat 清单用的是清单同目录相对名吗？
+10. 后台长任务：输出直接落文件（没接管道）了吗？汇报给文件绝对路径了吗？
+11. 找不到二进制：宿主→容器→node_modules 三段查完了吗？安装包验过真身吗？
 
 细节案例与定位手法 → [references/pitfalls.md](references/pitfalls.md)。
 

@@ -60,3 +60,20 @@
 - **实际是**：某机器裸 `python` 不在 PATH（只有 anaconda 的 `python.exe` 与 `py -3` launcher，
   且 `py -3` 默认指向 3.9，跑含 `dict[str, Any]` 注解的脚本直接 TypeError）。
 - **教训**：脚本写降级序列 `python → python3 → py -3`；类型注解语法按目标版本最低档写。
+
+## 9 Windows 原生程序不认 MSYS 路径前缀（2026-11-07 实战）
+
+- **当时以为**：ffmpeg 报 `No such file or directory` 是输入文件丢了或路径拼错。
+- **实际是**：Git Bash 里 `pwd` 给的 `/d/…` 前缀 Windows 版 ffmpeg 不认，文件明明在；先改成绝对
+  `/d/...` 仍失败——`concat` 清单里的路径是**相对清单文件所在目录**解析的，最后写清单同目录的
+  相对文件名才通。
+- **教训**：跨 MSYS→Windows 原生边界传路径：过 `cygpath -w` 或直接用相对路径；清单类
+  「相对自身解析」的场景写同目录相对名最稳。 <!-- doc-hygiene:allow -->
+
+## 10 二进制三段查找与空壳安装包（2026-11-07 实战）
+
+- **当时以为**：容器里 ffmpeg 找不到 = 项目缺依赖，准备 `npm install` 装包。
+- **实际是**：宿主装着 MSYS2 full build 的 ffmpeg（`which` 秒中，容器里反而没有）；容器里
+  `node_modules/@ffmpeg-installer` 是空壳——只剩 `lib/` 与 manifest，没有二进制。
+- **教训**：找不到二进制按 宿主 `which` → 容器 `command -v` → node_modules 安装包 三段判定；
+  安装包必须验真身（有没有真二进制），别看到包名就以为有。
