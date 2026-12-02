@@ -1,6 +1,9 @@
 ---
 name: adversarial-design-review
 description: 设计方案/架构方案的对抗式评审方法论——派对抗子代理逐条攻击、裁决表定案、盲区挖掘；方案文档升版必须带依赖章节清单（判据=凡使既有章节结论失效或口径变化，不分层级）；AI 评审链要异构（子代理审过≠稳，升版后与定稿前必跑独立工具评审）。当任务涉及「评审架构方案」「设计方案定稿前审查」「派红队子代理」「方案文档升版」时加载。触发词：对抗评审、红队、架构审查、方案定稿、评审子代理、设计评审、方案升版、编辑漂移、依赖清单。
+owns: [adversarial-design-review]
+requires-skills: []
+requires-optional: [vibe-coding-standards]
 ---
 
 # adversarial-design-review · 设计方案对抗评审

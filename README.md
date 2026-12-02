@@ -107,6 +107,11 @@ mindmap
       索引与文档地图
       版本快照与知识沉淀
       CLI 查询与影响面
+    github-issue-loop
+      检测 res n res 0
+      幂等修复闭环
+      评论并关闭 issue
+      新增提交增量审核
     generic-storage-sync
       驱动 SPI 抽象
       索引账本与快照
@@ -185,6 +190,7 @@ mindmap
 | `website-helper-skill` | 本地网页或已有后端发布到子域名（HTTPS 自动证书），DNS / Nginx / SSL 一条命令走完；多台机器与多个主域拆成两个独立的池，部署前问用户选哪套 | 「发布上线」「部署子域名」「更新网站」「回滚上一版」 |
 | `baidu-netdisk-mcp` | 盘点并整理百度网盘：目录树灌进本地 SQLite 后做体量汇总、md5 重复检测、路径深度检查，再执行隔离/重排/索引；传输走百度原生分片协议（进度/速度/断点续传/sha256 校验）；模型库按角色分类迁网盘（保留原结构、超限自动分卷） | 「网盘很乱」「网盘占了多少」「找重复文件」「整理网盘」「腾空间」「上传看不到进度」「大文件传到一半断了」「本地模型太多搬上云」 |
 | `github-kownledge-helper` | 把 GitHub 仓库做成可检索的本地知识库：全量镜像 + 索引 + 文档地图，按需生成版本快照，沉淀讨论产出的知识；带 CLI 直接查仓、查索引、算影响面 | 「把这个仓的代码拉到本地」「这个仓有哪些文档」「这个改动会影响什么」「把这个仓的某个版本存下来」 |
+| `github-issue-loop` | GitHub issue 幂等闭环：检测（res n/res 0）→ 逐 issue 修复→commit→push→评论并关闭→记账，并对上次基线以来的新增提交做增量审核（首次审最新 20 条）；脚本只做检测与记账两件机械事 | 「定时巡检 issue」「拉 issue 修复闭环」「幂等修 issue」「新增提交审核」 |
 | `generic-storage-sync` | 通用异构存储同步引擎：驱动 SPI 抽象（本地/网盘/云盘各写一份即可接入）、索引账本、两阶段提交协调器、快照生命周期淘汰与安全清理；物理删除只有一个出口且需显式确认 | 「把这些东西同步到网盘」「同步失败了怎么续上」「旧快照什么时候能清」「接一个新介质怎么写驱动」 |
 | `media-study` | 把一个媒体（视频/播客/音频/图片图集）加工成可溯源、可入库的图文笔记：转写+摸底+深挖抽帧 → `note.md`（kb-entry frontmatter、`[mm:ss]` 时间戳、tags）+ `transcript.md` + 关键帧，可选建索引入知识库；机械层复用宿主已有工具，不剪辑不渲染 | 「整理视频」「收录」「入库」「归档」「做笔记」「打标签」「这个视频讲了什么」「播客笔记」 |
 | `study-plan` | 把一份可溯源笔记（media-study 产物）按学习者画像加工成结构化学习包 `study/`：导航、原理深挖、术语速查必产；概念迁移表、题库、动手验收标准、前置知识清单按画像裁剪；不可溯源的笔记打回不加工 | 「学」「消化」「教我」「面试」「上手」「学习计划」「出题」「验收标准」 |
@@ -236,7 +242,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 三十个技能分别做什么
+## 三十一个技能分别做什么
 
 ### analysis-codegraph —— 按符号查代码
 
@@ -352,6 +358,12 @@ npx holy-agents-kits install jenkins-cli --force
 
 **边界**：只读追踪，绝不改第三方仓库源码；本机路径一律走项目根 `.agents/.env`；`repos/`、`docs/`、`manifest.json` 是使用者项目的数据，不随技能分发。
 
+### github-issue-loop —— GitHub issue 幂等闭环 + 新增提交审核
+
+**做什么**：把一个仓库的 open issues 从「检测」跑到「修完关掉」：检测脚本输出 `res n`/`res 0`（processed 记账幂等），逐 issue 修复→commit→push→评论并关闭→`--mark-done` 记账；再对 `last-reviewed-commit.txt` 基线以来的新增提交做增量审核（首次审最新 20 条），报告落 `review-reports/`。
+
+**边界**：只管 GitHub（GitLab 仓走 gitlab-issue-fix-loop）；脚本只做检测与记账两件机械事，修复、push、关 issue 是流程判断；发版归 kit-release 且须用户确认收敛。
+
 ### generic-storage-sync —— 通用异构存储同步
 
 **做什么**：介质透明的快照引擎：`pack`（git bundle + SHA-256）→ `push` 两阶段提交到介质 → `pull` 还原；索引账本记每仓当前版本，`diff` 出漂移清单，`prune`/`clean-trash` 淘汰与回收；新介质按驱动 SPI 继承 `BaseDriver` 跑合规套件即接入。
@@ -444,6 +456,7 @@ holy-agents-kits/
 │   ├── website-helper-skill/       SKILL.md + publish CLI + scripts/ + tests/ + references/
 │   ├── baidu-netdisk-mcp/          SKILL.md + references/ + scripts/（网盘点库 + 移动器 + 传输层）
 │   ├── github-kownledge-helper/    SKILL.md + references/ + scripts/（CLI + 库 + 命令 + 测试）
+│   ├── github-issue-loop/          SKILL.md + references/ + scripts/（检测记账 + 测试）
 │   ├── generic-storage-sync/       SKILL.md + references/ + SPEC.md + scripts/（驱动 + 协调器 + 生命周期 + CLI）
 │   ├── web-harvest/                SKILL.md + references/ + scripts/（含 test/）+ .env.example
 │   ├── media-study/                SKILL.md + references/（工具对照 + 笔记格式 + frontmatter 模板）+ scripts/（产物自检）
@@ -494,6 +507,7 @@ npx holy-agents-kits feedback
 | `doc-map-manager` | Python ≥ 3.9（精确查询仅标准库，语义检索为可选增强依赖） |
 | `knowledge-surface` | Node ≥ 18；`--echarts` 指定本地 `echarts.min.js` 则产物离线自包含，不给则走 CDN（需联网打开） |
 | `github-kownledge-helper` | Node ≥ 22（零构建、零 npm 依赖，只用内置模块）与 git；机器事实一律读项目根 `.agents/.env`（真实 .env 不入库）；`repos/` `docs/` `manifest.json` 是使用者项目的数据，不随技能分发 |
+| `github-issue-loop` | Node ≥ 20.12（零依赖）；公开仓匿名检测，私有仓/提限额配 `GITHUB_TOKEN`；评论/关 issue 需 gh CLI 登录或 token |
 | `generic-storage-sync` | Node ≥ 18 与可写的缓冲盘；介质端点、保留策略、TTL 全部走项目根 `.agents/.env`；第三方网盘驱动须跑通技能自带合规套件 |
 | `website-helper-skill` | 一台可部署的服务器与可控 DNS 的域名（HTTPS 证书自动申请）；凭据只从仓库根 `.agents/.env` 读取，绝不回显 |
 | `web-harvest` | 本机 Node（采集脚本零 npm 依赖，自带单元测试）；JS 渲染页需先经浏览器拿到渲染后完整 HTML |
