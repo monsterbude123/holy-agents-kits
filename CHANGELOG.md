@@ -4,30 +4,31 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
-## 0.25.4
+## 0.26.2
 
-> **测试与门禁：范围可以锁定，卡住能判定**。此前只有「全量」一档
-> （改一个技能也要跑 30 个技能的门禁与测试链），且卡住时只会干等到 15 分钟看门狗，
-> 最后报一句「失败：1 个批次未过」——不说是哪个文件、是不是环境问题。
+> **KB 检索能按「内容领域」过滤了** —— `kb-rag --domain`，领域取自条目 frontmatter。
+> 本版同时补上两处版本纪律：0.26.1 的 tarball 与 main 不同源（kb-rag 的 domain 改动
+> 在 publish 之后落进 main 且没 bump 版本），以及 CHANGELOG 的版本段顺序错乱。
 
 ### 变更
 
-- **新增项目技能 `scoped-test`**（`.agents/skills/scoped-test/`，项目专属、不随 npm 包分发）：
-  - `scripts/test-changed.mjs` —— 按 git 变更圈定范围：改动落在 `skills/<X>/` → 只跑 X；
-    改动落在**影响面不可判**的文件（package.json / 门禁脚本 / standards.json / AGENTS.md / bin / README）
-    → 回落全量；无改动 → 无事可做。改动集合 = 已提交未推 + 暂存 + 工作区（只看 base...HEAD 会漏未提交的）
-  - 复用仓根已有的 `check-skill.mjs`（0.4s vs 全仓 25.4s），不重写任何判定逻辑
-  - npm 入口：`npm run test:changed`（按改动跑）/ `npm run test:scope:list`（只列范围）
-- **`scripts/run-tests.mjs` 两级看门狗**（此前只有 15 分钟批次超时，且超时报错不可判定）：
-  - 单用例：`node --test` 默认**无超时**（Infinity），一个卡死的用例拖死整批 →
-    加 `--test-timeout`（120s = 实测最慢单用例 14.2s 的 8 倍余量），node 自己点名卡住的用例与文件
-  - 批次：超时 15min → **2min**；到点后**逐文件隔离复跑**给出判定
-    （`判定=真挂死，卡在：<文件>` / `判定=环境饱和`——不是用例失败，别改代码），
-    找到第一个卡住的就停（隔离本身不能变成新的长等）
-  - 退出码三态（gate-craft §输出契约）：**0 干净 / 1 有命中 / 2 环境错误**
-- **`skills/win-shell-craft` 新增反例 11**：门禁卡住的三分类（真挂死 / 环境饱和 / 管道缓冲假象）
-  + 定位手法（查真状态源看 CPU 涨不涨、隔离单跑、长链输出重定向到文件再轮询尾部）；
-  判定式自检清单补第 12 条
+- **`kb-rag` 新增 `--domain`（按内容领域过滤，单值或多值）**
+  - **domain 来源 = frontmatter**：`--domain` 只认 KB 条目 frontmatter 的 `domain` 字段
+    （受控枚举，缺失按「通用」）；枚举全表与 doc_type 权威级表见 kb-distill
+    `references/collection-entry-contract.md`。`domain`（内容领域）与 `doc_type`（权威级）**正交**，两者都要有
+  - **同条去重（始终生效）**：一次命中只回**一条知识**（一个条目目录 = 一条，
+    `note.md` 与 `transcript.md` 同属一条）—— 同一条只留分数最高的那块，
+    避免一篇内容的多块占满 top-N 把其他语料挤出去；要整篇用 `--full`
+  - **存量索引首次重嵌**：升级后第一次 ingest 会把老 chunk 重嵌一次补上 domain 元数据
+    （老记录没有 domain 字段，chroma 过滤不命中缺字段的记录）——一次性开销，不是故障
+  - **索引读不出来 = 重建索引目录**：报 `Error loading hnsw index` /
+    `Error sending backfill request to compactor` 时，是 chroma 的 HNSW 段没落盘
+    （索引目录被污染/写盘中断），不是语料坏了：删掉 `<KB根>/.kb/chroma` 重跑 ingest 即可
+  - 连带更新 `kb-mcp` 与 `kb-flow` 的参数透传与用例（`kb_flow.test.mjs`、`test_domain.py`）
+- **版本纪律修正**
+  - 0.26.1 的 tarball 与 main 不同源：kb-rag 的 domain 改动在 publish 之后落进 main 且未 bump 版本，
+    导致两份不同内容都声称 0.26.1 —— 本版起每个 commit 都带版本号
+  - CHANGELOG 版本段顺序修正：0.25.4 原先压在 0.26.1/0.26.0 之上，现按版本倒序排列
 
 ## 0.26.1
 
@@ -75,6 +76,31 @@
 - **`baidu-netdisk-mcp/scripts/model-backup.mjs`**：台账读取剥 BOM；**解析失败的行要报数**（不再静默跳过）；
   台账里同一模型有多条记录时，同步表选「真传过字节」的那条
 - 自检 123 → **124 项断言**（新增 BOM 用例）
+
+## 0.25.4
+
+> **测试与门禁：范围可以锁定，卡住能判定**。此前只有「全量」一档
+> （改一个技能也要跑 30 个技能的门禁与测试链），且卡住时只会干等到 15 分钟看门狗，
+> 最后报一句「失败：1 个批次未过」——不说是哪个文件、是不是环境问题。
+
+### 变更
+
+- **新增项目技能 `scoped-test`**（`.agents/skills/scoped-test/`，项目专属、不随 npm 包分发）：
+  - `scripts/test-changed.mjs` —— 按 git 变更圈定范围：改动落在 `skills/<X>/` → 只跑 X；
+    改动落在**影响面不可判**的文件（package.json / 门禁脚本 / standards.json / AGENTS.md / bin / README）
+    → 回落全量；无改动 → 无事可做。改动集合 = 已提交未推 + 暂存 + 工作区（只看 base...HEAD 会漏未提交的）
+  - 复用仓根已有的 `check-skill.mjs`（0.4s vs 全仓 25.4s），不重写任何判定逻辑
+  - npm 入口：`npm run test:changed`（按改动跑）/ `npm run test:scope:list`（只列范围）
+- **`scripts/run-tests.mjs` 两级看门狗**（此前只有 15 分钟批次超时，且超时报错不可判定）：
+  - 单用例：`node --test` 默认**无超时**（Infinity），一个卡死的用例拖死整批 →
+    加 `--test-timeout`（120s = 实测最慢单用例 14.2s 的 8 倍余量），node 自己点名卡住的用例与文件
+  - 批次：超时 15min → **2min**；到点后**逐文件隔离复跑**给出判定
+    （`判定=真挂死，卡在：<文件>` / `判定=环境饱和`——不是用例失败，别改代码），
+    找到第一个卡住的就停（隔离本身不能变成新的长等）
+  - 退出码三态（gate-craft §输出契约）：**0 干净 / 1 有命中 / 2 环境错误**
+- **`skills/win-shell-craft` 新增反例 11**：门禁卡住的三分类（真挂死 / 环境饱和 / 管道缓冲假象）
+  + 定位手法（查真状态源看 CPU 涨不涨、隔离单跑、长链输出重定向到文件再轮询尾部）；
+  判定式自检清单补第 12 条
 
 ## 0.25.3
 
