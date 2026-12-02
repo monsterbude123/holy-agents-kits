@@ -26,7 +26,7 @@ license: MIT
 - **只查一两个目录** = 直接用 `file_list` / `file_meta` 工具，别灌库
 - **岔路**：`scan` 撞上限 → 调大 `--depth`/`--max-dirs` 增量续灌；`move` 报 -9 → 源已被搬走，回目标核对；报 -8 → 要么目录太大改 `--async=1`，要么目标已有同名（网盘文件名**大小写不敏感**）→ 目标名去重
 
-**动手前先扫一眼反例清单**——`references/counter-examples.md`（网盘与用法 19 条）+ `references/counter-examples-runtime.md`（脚本与运行时 14 条），合计 33 个坑
+**动手前先扫一眼反例清单**——`references/counter-examples.md`（网盘与用法 20 条）+ `references/counter-examples-runtime.md`（脚本与运行时 16 条），合计 36 个坑
 （枚举算体积会少一半、按 100 判断末页、`make_dir` 默认重命名、`async=1` 误判失败…），
 照着避坑比读脚本源码快得多。
 
@@ -128,7 +128,7 @@ Git Bash 下跑这两个脚本必须加 `MSYS2_ARG_CONV_EXCL='*'`，否则 `/课
 
 - `references/api-quirks.md` —— 百度网盘 MCP 的九个 API 陷阱（分页每页 10 条、`make_dir` 默认重命名、`category` 字段不可靠、`file_move` 的 async 语义、depth 记的是相对层数、路径含 `+`/全角括号报 1002、`file_list` 不返回 mtime、`file_upload_by_content` 不覆盖同名、ZCode 里显示红色/toolCount=0）；**排查报错或算出来的体量不对时读**
 - `references/dirsize.md` —— 拿目录**权威体积**的正确接口（openapi 的 `method=dirsize` 提交任务 + web 端 `/mid_mucw/api/ostp/file/taskQuery` 取结果）、为什么自己枚举加总会偏低、以及怎么从网盘 JS bundle 里挖出未知接口；**要目录大小、或要查「网盘到底调了哪个接口」时读**
-- `references/counter-examples.md` —— **反例清单**（网盘 API 与用法）：19 条（另 14 条脚本与运行时层的在 `counter-examples-runtime.md`，合计 33）（枚举算体积、猜接口名、`category` 判目录、按 100 判断末页、`make_dir` 默认 rtype、`async=1` 误判失败、`AbortSignal.timeout` 提前退出、Git Bash 路径转换、并发开 mcp-remote、以为 MCP 没有删除…）；**动手前先扫一眼，能省掉几小时的错**
+- `references/counter-examples.md` —— **反例清单**（网盘 API 与用法）：20 条（另 16 条脚本与运行时层的在 `counter-examples-runtime.md`，合计 36）（枚举算体积、猜接口名、`category` 判目录、按 100 判断末页、`make_dir` 默认 rtype、`async=1` 误判失败、`AbortSignal.timeout` 提前退出、Git Bash 路径转换、并发开 mcp-remote、以为 MCP 没有删除…）；**动手前先扫一眼，能省掉几小时的错**
 - `references/counter-examples-runtime.md` —— **反例清单（脚本与运行时）**：参数解析的 NaN、块内 `const` 遮蔽、MCP 返回格式与参数类型、幂等回查掩盖失败、扫描不剪枝 —— **改脚本前读**
 - `references/model-backup-method.md` —— **模型备份方法（我们自己的做法）**：选模型 → 收集同名附件 → zip 加密 → 上传网盘 → 台账，含目录命名约定、密码约定、还原流程与踩过的坑；**要备份模型到网盘、或要还原某个备份时读**
 - `references/model-migration.md` —— **模型库迁移方法**：角色分类法（角色层 + 结构层怎么算）、网盘落点、单文件上限（普通 4G/会员 8G/SVIP 16G）与分卷、`migrate` 命令与选项、实测速度与压缩率；**要迁整个模型库、或模型包超过 4G 时读**

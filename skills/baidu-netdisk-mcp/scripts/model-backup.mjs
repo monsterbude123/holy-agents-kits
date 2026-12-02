@@ -30,7 +30,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, appendFileSync, writeFileSync, unlinkSync, renameSync, linkSync, copyFileSync, rmSync, openSync, readSync, writeSync, closeSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, appendFileSync, writeFileSync, unlinkSync, renameSync, linkSync, copyFileSync, rmSync, openSync, readSync, writeSync, closeSync, utimesSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -244,30 +244,52 @@ function run(bin, args, cwd) {
 // `#U95ea#U4eae...` 转义，跨机器还原就废了。所以包内一律 ASCII 名，
 // 原名与 sha256 记在包内 manifest.json（UTF-8），还原时按 manifest 还原。
 // 暂存区用硬链接（同盘不占空间），跨盘自动退回复制。
-function stage(group, stageDir) {
-  rmrf(stageDir);
-  mkdirSync(stageDir, { recursive: true });
+//
+// **包必须是字节确定的** —— 这是断点续传的前提：
+// `transfer.mjs` 的续传条件是「本地文件的 sha256 与上次一致」。
+// 只要包里有一处随时间变化（manifest 的 created_at、暂存文件的 mtime），
+// 重跑重新打包后 sha256 就变了 → 续传作废 → 已传的片全部白传。
+// 所以：created_at 取**模型文件的 mtime**（不是「现在」），暂存文件的 mtime 同步成源文件的 mtime
+// （copyFileSync 不保留 mtime，会变成「现在」）。
+function plan(group) {
   const src = [group.model, ...group.attaches];
-  const files = [];
   const extCount = new Map();
-  src.forEach((f, i) => {
+  return src.map((f, i) => {
     const orig = basename(f);
     const e = extname(orig).toLowerCase();
     const n = (extCount.get(e) || 0) + 1;
     extCount.set(e, n);
     const stored = i === 0 ? 'model' + e : (n === 1 ? 'model' + e : `model.${n}${e}`);
-    const dst = join(stageDir, stored);
+    const st = statSync(f);
+    return { stored, original: orig, size: st.size, sha256: sha256File(f), mtime: st.mtime };
+  });
+}
+
+function stage(group, stageDir, planList) {
+  rmrf(stageDir);
+  mkdirSync(stageDir, { recursive: true });
+  const src = [group.model, ...group.attaches];
+  const files = [];
+  planList.forEach((p, i) => {
+    const f = src[i];
+    const dst = join(stageDir, p.stored);
     try { linkSync(f, dst); } catch { copyFileSync(f, dst); }
-    files.push({ stored, original: orig, size: statSync(f).size, sha256: sha256File(f) });
+    // 硬链接保留 mtime，复制不保留 —— 统一按源文件的时间戳落盘，
+    // 否则 zip 里的 DOS 时间戳每次都不同 → 包的 sha256 每次都不同。
+    try { utimesSync(dst, p.mtime, p.mtime); } catch { /* 某些文件系统不支持 */ }
+    files.push({ stored: p.stored, original: p.original, size: p.size, sha256: p.sha256 });
   });
   const manifest = {
-    created_at: new Date().toISOString(),
+    // 不是「现在」，是源模型的 mtime —— 见上面「包必须是字节确定的」
+    created_at: new Date(planList[0].mtime).toISOString(),
     original_model_path: group.model,
     original_model_name: basename(group.model),
     original_dir: group.dir,
     files,
   };
-  writeFileSync(join(stageDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  const mf = join(stageDir, 'manifest.json');
+  writeFileSync(mf, JSON.stringify(manifest, null, 2), 'utf8');
+  try { utimesSync(mf, planList[0].mtime, planList[0].mtime); } catch { /* 同上 */ }
   return manifest;
 }
 
@@ -278,6 +300,10 @@ function rmrf(p) {
 // 台账里查这条远端是否已经迁过（**只读尾部** —— 台账只增不减，全读会撑爆内存）。
 // 有了它，migrate 才是幂等的：中途挂了重跑不会重复传，
 // 两条并行的迁移任务也不会抢同一个模型。
+//
+// **分卷的键要对齐**：分卷包的台账记的是 `foo.zip.001`，而查的键是 `foo.zip` ——
+// 不归一化的话分卷包永远匹配不上，幂等形同虚设（实测：已迁的 17GB 大模型被重传了一次）。
+const stripPartSuffix = (p) => String(p || '').replace(/\.\d{3}$/, '');
 function ledgerHasRemote(work, remote) {
   const f = join(work, 'ledger.jsonl');
   if (!existsSync(f)) return null;
@@ -290,9 +316,13 @@ function ledgerHasRemote(work, remote) {
     let text = buf.toString('utf8');
     if (want < size) { const nl = text.indexOf('\n'); text = nl >= 0 ? text.slice(nl + 1) : ''; }
     const lines = text.split('\n').filter(Boolean);
+    const key = stripPartSuffix(remote);
     for (let i = lines.length - 1; i >= 0; i--) {
       let e; try { e = JSON.parse(lines[i]); } catch { continue; }
-      if (e && e.remote === remote && e.upload_bytes) return e;
+      if (!e) continue;
+      const hit = stripPartSuffix(e.remote) === key
+        || (Array.isArray(e.remotes) && e.remotes.some((r) => stripPartSuffix(r) === key));
+      if (hit && e.upload_bytes) return e;
     }
   } catch { /* 台账坏了不该挡住迁移 */ }
   return null;
@@ -365,12 +395,40 @@ function joinParts(base) {
   return parts;
 }
 
+// 读出已有包里的 manifest（unzip -p 解密到 stdout）
+function readPackManifest(packPath, password) {
+  const r = run(UNZIP_BIN, ['-P', password, '-p', packPath, 'manifest.json']);
+  if (r.code !== 0 || !r.stdout) return null;
+  try { return JSON.parse(r.stdout); } catch { return null; }
+}
+
+// 已有包的 manifest 与当前源文件是否同一份内容
+function sameContent(oldFiles, planList) {
+  if (!Array.isArray(oldFiles) || oldFiles.length !== planList.length) return false;
+  const key = (f) => `${f.original}|${f.size}|${f.sha256}`;
+  const a = oldFiles.map(key).sort().join('\n');
+  const b = planList.map(key).sort().join('\n');
+  return a === b;
+}
+
 function pack(group, packPath, password) {
   mkdirSync(dirname(packPath), { recursive: true });
+  const planList = plan(group);
+  // **已有同名包且内容没变 → 直接复用，不重打包。**
+  // 重打包会改字节（哪怕内容等价），sha256 变了就断了续传 ——
+  // 已传的片要重传一遍。复用则字节不变 → transfer.mjs 的续传能用上。
+  if (existsSync(packPath)) {
+    const old = readPackManifest(packPath, password);
+    if (old && sameContent(old.files, planList)) {
+      return { ok: true, reused: true, code: 0, msg: '复用已有包（内容未变）', manifest: old, sha256: sha256File(packPath) };
+    }
+  }
   const stageDir = join(dirname(packPath), '.stage', asciiName(basename(group.model)));
-  const manifest = stage(group, stageDir);
+  const manifest = stage(group, stageDir, planList);
   try {
-    const names = readdirSync(stageDir);
+    // **必须排序**：readdirSync 返回的是文件系统顺序，两次打包可能不同 ——
+    // 归档里成员的顺序不同 → 字节不同 → sha256 不同 → 断点续传作废。
+    const names = readdirSync(stageDir).sort();
     // -P 传密码(ZipCrypto)；-X 去掉多余属性；-r 递归
     const args = ['-P', password, '-X', '-q', '-r', packPath, ...names];
     const r = run(ZIP_BIN, args, stageDir);
@@ -379,7 +437,7 @@ function pack(group, packPath, password) {
       const v = run(ZIP_BIN, ['-P', password, '-X', '-r', packPath, ...names], stageDir);
       return { ok: false, code: v.code, msg: (v.stderr || v.stdout || '').trim(), manifest };
     }
-    return { ok: true, code: r.code, msg: (r.stderr || '').trim(), manifest };
+    return { ok: true, reused: false, code: r.code, msg: (r.stderr || '').trim(), manifest, sha256: sha256File(packPath) };
   } finally {
     rmrf(stageDir);
   }
@@ -590,7 +648,8 @@ function cmdMigrate() {
       continue;
     }
     const packBytes = statSync(packPath).size;
-    const packSha = sha256File(packPath);
+    const packSha = p.sha256 || sha256File(packPath);
+    if (p.reused) say(`  复用已有包（内容未变，sha256 不变 → 断点续传可用）· ${human(packBytes)}`);
 
     // 小包做一次本地完整性校验；大包跳过（还原时按 manifest 逐文件 sha256 兜底）。
     let verified = 'skipped';
@@ -603,7 +662,7 @@ function cmdMigrate() {
     const parts = splitPack(packPath, PART_MAX);
     const files = parts || [packPath];
     const remotes = [];
-    let uploadBytes = 0, uploadSecs = 0, upSha = null;
+    let uploadBytes = 0, uploadSecs = 0, upSha = null, anySkipped = false;
     try {
       for (let i = 0; i < files.length; i++) {
         const rp = parts ? `${remote}.${String(i + 1).padStart(3, '0')}` : remote;
@@ -612,7 +671,11 @@ function cmdMigrate() {
         uploadBytes += up.bytes || 0;
         uploadSecs += up.seconds || 0;
         upSha = upSha || up.sha256;
-        say(`  ↑ ${basename(files[i])} → ${rp} · ${human(up.bytes)} · ${up.seconds}s · ${(up.speed_bps / 1024 / 1024).toFixed(1)}MB/s`);
+        // 远端已有同名同尺寸文件 → 传输层跳过了这次上传：**远端的字节是上次传的那份**，
+        // 与这次重新打包出来的字节（manifest 带 created_at，sha256 不同）不是同一份。
+        // 所以必须标记出来，同步表据此选「真传过」的那条记录。
+        if (up.skipped) anySkipped = true;
+        say(`  ↑ ${basename(files[i])} → ${rp} · ${human(up.bytes)} · ${up.seconds}s · ${(up.speed_bps / 1024 / 1024).toFixed(1)}MB/s${up.skipped ? '（远端已存在同尺寸文件，本次未传）' : ''}`);
       }
     } catch (e) {
       say(`[FAIL] 上传中断：${e.message}`);
@@ -623,9 +686,10 @@ function cmdMigrate() {
     const entry = {
       ts: new Date().toISOString(), op: 'migrate', model: g.model,
       role: classify(root, g.model, roleOverride).role,
-      remote: remotes[0], remotes, pack: packPath,
+      remote, remotes, pack: packPath,     // remote 记**基名**（分卷的 .001/.002 在 remotes 里）
       bytes: packBytes, upload_bytes: uploadBytes,
       sha256: packSha, parts: parts || null,
+      upload_skipped: anySkipped || undefined,
       files: p.manifest.files, seconds: +((Date.now() - t0) / 1000).toFixed(1),
       upload_seconds: +uploadSecs.toFixed(1),
       upload_speed_bps: uploadSecs ? Math.round(uploadBytes / uploadSecs) : null,
@@ -681,16 +745,24 @@ function cmdSyncTable() {
   const dir = resolve(opt.dir || DEFAULT_WORK);
   const f = join(dir, 'ledger.jsonl');
   if (!existsSync(f)) { say('台账不存在: ' + f); return { table: f, rows: [], md: '' }; }
-  // 台账只增不减：同一 remote 可能有多条，取**最后**一条。
-  const seen = new Map();
+  // 台账只增不减：同一个模型可能有多条（重跑/重打包）。
+  // 选哪条要看**远端现在到底是什么字节**：
+  //   真传过的（upload_speed_bps > 0）才是远端那份；
+  //   速度为 0 = 传输层发现远端已有同尺寸文件、**根本没传** → 远端还是上次那份字节。
+  // 所以优先选「真传过」的记录，而不是单纯取最后一条。
+  const base = (p) => String(p || '').replace(/\.\d{3}$/, '');
+  const best = new Map();
   for (const line of readFileSync(f, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     let e; try { e = JSON.parse(line); } catch { continue; }
     if (!e || !e.remote) continue;
-    seen.set(e.remote, e);
+    const key = base(e.remote);
+    const real = (e.upload_speed_bps || 0) > 0 && !e.upload_skipped;
+    const cur = best.get(key);
+    if (!cur || (real && !(cur.upload_speed_bps > 0 && !cur.upload_skipped))) best.set(key, e);
   }
-  const rows = [...seen.values()].map((e) => ({
-    local: e.model || '', role: e.role || '', remote: e.remote,
+  const rows = [...best.values()].map((e) => ({
+    local: e.model || '', role: e.role || '', remote: base(e.remote),
     parts: (e.remotes || []).length || 1,
     bytes: e.bytes || 0, sha256: e.sha256 || '', ts: e.ts || '',
   })).sort((a, b) => (a.role || '').localeCompare(b.role || '') || a.local.localeCompare(b.local));
@@ -709,7 +781,7 @@ function cmdSyncTable() {
 const COMMANDS = { pick: cmdPick, pack: cmdPack, migrate: cmdMigrate, upload: cmdUpload, verify: cmdVerify, restore: cmdRestore, ledger: cmdLedger, 'sync-table': cmdSyncTable };
 
 // 导出纯函数供自检复用；只有被直接当命令跑时才进 CLI 分支。
-export { classify, remoteFor, splitPack, joinParts, collect, asciiName, modelKey, roleOfName, ledgerHasRemote, renderSyncTable };
+export { classify, remoteFor, splitPack, joinParts, collect, asciiName, modelKey, roleOfName, ledgerHasRemote, renderSyncTable, pack, plan };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
