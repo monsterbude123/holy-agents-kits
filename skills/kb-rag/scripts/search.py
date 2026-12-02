@@ -3,11 +3,14 @@
 
 用法:
   python search.py --query "怎么理解白模绿幕" [--kb "<KB根>"] [--top 5] [--nav] [--with-docmap] [--full]
+                    [--domain 编码,调研]
 
 --nav：标题级语义导航（kb_titles collection，KB 语料找哪篇/哪节用；docs/ 项目文档的
        文件级语义检索归 doc-map-manager --semantic，不在本脚本职责内）。
 --with-docmap：合并内置关键词腿（rapidfuzz 进程内模糊匹配语料标题，不 spawn docmap）。
 --full：附带第一名命中的整篇 markdown。
+--domain：按内容领域过滤（frontmatter 的 domain 字段，受控枚举全表见 kb-distill
+       references/collection-entry-contract.md）；单值或逗号分隔多值。不传 = 不过滤。
 I/O 契约：stdout 一行 JSON；进度走 stderr；退出 0/1。
 依赖同 ingest.py（chromadb + fastembed；sentence-transformers 自动兜底）。
 """
@@ -25,8 +28,12 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from kbchunk import DOMAIN_DEFAULT, parse_domains  # noqa: E402
+
 ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 QUOTE_LEN = 240
+OVERFETCH = 4      # 过取倍数：过滤前多取 top*4 倍
+OVERFETCH_MIN = 20  # 过取下限：top 小时也保证候选池够大
 
 
 def load_env_file(path: Path) -> None:
@@ -123,17 +130,65 @@ class Embedder:
         return self._impl.encode(texts, normalize_embeddings=True).tolist()
 
 
-def query_once(collection, embedder, query: str, top: int) -> list[dict]:
+def domain_where(domains: list[str]) -> dict:
+    """chroma 元数据过滤：domain ∈ 给定集合（单值也走 $in 同一形状）。"""
+    return {"domain": {"$in": list(domains)}}
+
+
+def entry_key(relpath: str) -> str:
+    """一条知识 = 一个**条目目录**（KB 树结构：<来源>/<条目>/note.md + transcript.md）。
+
+    同一条知识的多个文件（note + transcript）以及同一文件切出的多个 chunk，
+    都算同一条；去重键取条目目录而不是文件路径。
+    根目录下的文件没有上级目录，此时用文件名本身当键——避免把互不相关的文件并成一条。
+    """
+    return relpath.rsplit("/", 1)[0] if "/" in relpath else relpath
+
+
+def dedupe_by_entry(hits: list[dict]) -> list[dict]:
+    """同条去重：同一条目目录只留分数最高的那块。
+
+    现状一条长内容会切出十几个 chunk，同一条知识还能拆成 note.md + transcript.md 两份，
+    实测 top5 里有 3 条来自同一篇——同源占位把其他语料挤出去了。一条知识留一块即可
+    （要整篇用 --full）。
+    """
+    seen: set[str] = set()
+    out: list[dict] = []
+    for h in hits:
+        key = entry_key(h.get("path", ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(h)
+    return out
+
+
+def query_once(collection, embedder, query: str, top: int, domains: list[str] | None = None) -> list[dict]:
+    """块级向量检索。
+
+    domains 非空时：过取 → where 过滤 → 分数降序 → 同条去重 → 取前 top。
+    domains 为空时：不过滤，但**同样做同条去重**——去重治的是「一条内容霸榜」，
+    与领域过滤无关，两条路径保持一致。
+    """
     if not collection.count():
         return []
-    res = collection.query(query_embeddings=[embedder.encode([query])[0]], n_results=min(top, collection.count()),
-                           include=["documents", "metadatas", "distances"])
+    qvec = embedder.encode([query])[0]
+    if domains:
+        # 过取：过滤会砍掉候选池（老版本 chroma 是「先取 top-N 再过滤」），
+        # 先多取 max(top*4, 20) 再过滤重排，避免过滤后返回空。
+        res = collection.query(query_embeddings=[qvec], n_results=min(max(top * OVERFETCH, OVERFETCH_MIN), collection.count()),
+                               where=domain_where(domains), include=["documents", "metadatas", "distances"])
+    else:
+        # 不过滤时也要留出候选池给去重用，否则同条去重会把结果砍到只剩 1 条
+        res = collection.query(query_embeddings=[qvec], n_results=min(max(top * OVERFETCH, OVERFETCH_MIN), collection.count()),
+                               include=["documents", "metadatas", "distances"])
     hits = []
     for doc, meta, dist in zip(res["documents"][0], res["metadatas"][0], res["distances"][0]):
         meta = meta or {}
         hits.append({
             "path": meta.get("relpath", ""),
             "doc_type": meta.get("doc_type", ""),
+            "domain": meta.get("domain") or DOMAIN_DEFAULT,
             "title": meta.get("title", ""),
             "source_url": meta.get("source_url", ""),
             "heading_path": meta.get("heading_path", ""),
@@ -142,30 +197,45 @@ def query_once(collection, embedder, query: str, top: int) -> list[dict]:
             "score": round(1.0 - float(dist), 4),  # cosine distance → 相似度
             "quote": (doc or "").strip()[:QUOTE_LEN],
         })
-    return hits
+    if domains:
+        # 过滤后重排：分数降序
+        hits = [h for h in hits if h["domain"] in domains]
+        hits.sort(key=lambda h: -h["score"])
+    return dedupe_by_entry(hits)[:top]
 
 
-def title_hits(titles_col, embedder, query: str, top: int) -> list[dict]:
+def title_hits(titles_col, embedder, query: str, top: int, domains: list[str] | None = None) -> list[dict]:
     """标题级语义检索（docmap --semantic 的替代）：kb_titles collection，按文件聚合。"""
     if not titles_col.count():
         return []
-    res = titles_col.query(query_embeddings=[embedder.encode([query])[0]], n_results=min(top, titles_col.count()),
-                       include=["metadatas", "distances"])
+    if domains:
+        res = titles_col.query(query_embeddings=[embedder.encode([query])[0]],
+                               n_results=min(max(top * OVERFETCH, OVERFETCH_MIN), titles_col.count()),
+                               where=domain_where(domains), include=["metadatas", "distances"])
+    else:
+        res = titles_col.query(query_embeddings=[embedder.encode([query])[0]], n_results=min(top, titles_col.count()),
+                               include=["metadatas", "distances"])
     out = []
     seen = set()
     for meta, dist in zip(res["metadatas"][0], res["distances"][0]):
         meta = meta or {}
         rel = meta.get("relpath", "")
-        if rel in seen:
+        dom = meta.get("domain") or DOMAIN_DEFAULT
+        if domains and dom not in domains:
             continue
-        seen.add(rel)
-        out.append({"path": rel, "doc_type": meta.get("doc_type", ""), "title": meta.get("title", ""),
-                    "score": round(1.0 - float(dist), 4)})
-    return out
+        key = entry_key(rel)  # 同一条知识只回一个标题（note + transcript 是同一条）
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"path": rel, "doc_type": meta.get("doc_type", ""), "domain": dom,
+                    "title": meta.get("title", ""), "score": round(1.0 - float(dist), 4)})
+    return out[:top]
 
 
 def serve(kb_root: Path, model_name: str) -> None:
-    """常驻模式：模型只加载一次；stdin 每行一个 JSON {"query","top"}，stdout 回一行 JSON。
+    """常驻模式：模型只加载一次；stdin 每行一个 JSON {"query","top","domain"}，stdout 回一行 JSON。
+
+    domain 可选（单值或逗号分隔多值），透传到向量腿与标题腿。
     供 kb-mcp 等常驻消费方使用（避免每次查询重载模型 30–60s）。"""
     collection, titles_col, embedder = open_index(kb_root, model_name)
     log(f"serve 就绪（嵌入器 {embedder.backend} / {model_name} 已加载，等 stdin NDJSON 查询）")
@@ -175,8 +245,9 @@ def serve(kb_root: Path, model_name: str) -> None:
             continue
         try:
             req = json.loads(line)
-            hits = query_once(collection, embedder, req["query"], int(req.get("top", 5)))
-            titles = title_hits(titles_col, embedder, req["query"], int(req.get("top", 5))) if req.get("titles") else []
+            domains = parse_domains(req.get("domain"))
+            hits = query_once(collection, embedder, req["query"], int(req.get("top", 5)), domains)
+            titles = title_hits(titles_col, embedder, req["query"], int(req.get("top", 5)), domains) if req.get("titles") else []
             print(json.dumps({"ok": bool(hits or titles), "hits": hits, "titles": titles}, ensure_ascii=False), flush=True)
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False), flush=True)
@@ -266,6 +337,7 @@ def main() -> None:
     parser.add_argument("--with-docmap", action="store_true", default=False)
     parser.add_argument("--full", action="store_true", default=False)
     parser.add_argument("--nav", action="store_true", default=False)  # 标题级语义导航（docmap --semantic 替代）
+    parser.add_argument("--domain", default=None)  # 内容领域过滤：单值或逗号分隔多值（受控枚举）
     parser.add_argument("--serve", action="store_true", default=False)  # 常驻模式（kb-mcp 用）
     try:
         args = parser.parse_args(argv)
@@ -295,13 +367,14 @@ def main() -> None:
         fail("MISSING_DEPS", f"缺依赖: {e} —— pip install chromadb fastembed")
 
     collection, titles_col, embedder = open_index(kb_root, model_name)
+    domains = parse_domains(args.domain)
     if args.nav:  # 标题级语义导航：不返回块级命中
-        data: dict = {"model": model_name, "titles": title_hits(titles_col, embedder, args.query, args.top)}
+        data: dict = {"model": model_name, "titles": title_hits(titles_col, embedder, args.query, args.top, domains)}
         sys.stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
         return 0
-    hits = query_once(collection, embedder, args.query, args.top)
+    hits = query_once(collection, embedder, args.query, args.top, domains)
     data: dict = {"model": model_name, "hits": hits}
-    data["titles"] = title_hits(titles_col, embedder, args.query, args.top)
+    data["titles"] = title_hits(titles_col, embedder, args.query, args.top, domains)
     if args.with_docmap:
         data["docmap"] = docmap_hits(kb_root, args.query)
     if args.full and hits:
@@ -310,7 +383,7 @@ def main() -> None:
             data["full"] = {"path": hits[0]["path"], "content": top_path.read_text(encoding="utf-8", errors="replace")}
         except OSError as e:
             data["full"] = {"error": str(e)}
-    log(f"查询完成: 向量命中 {len(hits)}")
+    log(f"查询完成: 向量命中 {len(hits)}" + (f"（domain={'/'.join(domains)}）" if domains else ""))
     reply({"ok": bool(hits), "data": data}, 0 if hits else 1)
 
 

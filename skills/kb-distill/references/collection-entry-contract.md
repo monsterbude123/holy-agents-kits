@@ -37,7 +37,7 @@ KB 层 frontmatter（kb-entry/1）：article.md / transcript.md / note.md 头部
 | 视频 | `duration`、`platform`、`stats`（点赞/播放等） | social-media-download sidecar（字段名对齐核心集即可接入） |
 | 音频 | `duration`、`transcript_file` | 待 audio-capture 落地时定 |
 | 图片 | `ocr_text_file`、`image_count` | 待 image-capture 落地时定 |
-| 蒸馏/笔记（KB 层独有） | `doc_type`、`provenance`（回指一手条目 id+sha）、`quality` | kb-entry/1 ✓ |
+| 蒸馏/笔记（KB 层独有） | `doc_type`、`domain`（内容领域，受控枚举）、`provenance`（回指一手条目 id+sha）、`quality` | kb-entry/1 ✓ |
 
 ## doc_type 与权威级（KB 层）
 
@@ -48,6 +48,34 @@ KB 层 frontmatter（kb-entry/1）：article.md / transcript.md / note.md 头部
 | `study-note` | 学习蒸馏笔记（media-study 产） | 二手——`provenance` 必须回指 article/transcript |
 
 检索方（kb-rag/agent）引用事实时一手优先；二手标注「据学习笔记」。
+
+## domain 与 doc_type 正交（KB 层）
+
+`doc_type` 说「这份东西是什么、权威级多高」（一手/二手）；`domain` 说「它讲哪个领域」。两者都要有、互不替代：
+一篇 `article`（一手）可以是 `domain: 架构`；一份 `study-note`（二手）也可以是 `domain: 编码`。
+
+| domain | 含义 |
+|---|---|
+| `编码` | 代码实现、调试、具体写法 |
+| `架构` | 系统设计、架构方案、技术选型 |
+| `调研` | 行业调研、竞品分析、市场信息 |
+| `产品设计` | 需求、交互、产品方案 |
+| `模型` | 机器学习/大模型相关（训练、推理、评测） |
+| `通用` | 不属于以上任一类（缺省值） |
+| `提示词` | Prompt 工程与模板 |
+| `工具` | 工具/软件的使用与运维 |
+
+上表是**参考枚举，不是封闭清单**——它给出一套通用的内容领域划分供起步用。
+消费方可以在自己的项目里定义并扩展自己的取值（例如按行业分 `医疗`/`法律`/`金融`），
+仓库只保证「字段 + 过滤机制」这一层通用能力，不管理具体词表。
+消费方的词表与「任务意图 → 领域」的映射表应放在消费方自己的项目内技能里，不进本仓库。
+
+规则：
+
+- **可选**：frontmatter 没有 `domain` 时按 `通用` 处理（kb-rag 建索引时写入 `通用`，不是错误）。
+- **写入方定值、检索方按值过滤**——写入方（kb-distill / media-study / 人工标注）负责选值，
+  检索方（kb-rag `--domain`）只按值过滤；仓库不做枚举强制（契约本身不做强制器，代码层同理）。
+- **正交**：`domain` 不替代 `doc_type`，两者都要有。
 
 ## 现有载体对照
 

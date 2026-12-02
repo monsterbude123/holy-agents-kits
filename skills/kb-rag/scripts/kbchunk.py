@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""kb-rag 分块纯函数库：markdown 标题切分 / 递归切分 / 时间窗切分 / manifest 计划。
+"""kb-rag 分块纯函数库：markdown 标题切分 / 递归切分 / 时间窗切分 / manifest 计划 /
+domain 字段解析（ingest 与 search 共用）。
 
-被 ingest.py 与 tests/test_chunking.py 共用；只依赖标准库，无副作用。
+被 ingest.py、search.py 与 tests/ 共用；只依赖标准库，无副作用。
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ CHUNK_SIZE = 500      # 目标块长（字符，CJK 场景近似 token）
 CHUNK_MAX = 700       # 硬上限
 CHUNK_OVERLAP = 60    # 相邻块重叠
 CHUNKER_VER = "2"     # 分块逻辑版本：升级时 +1，让 manifest 失效触发全量重嵌
+DOMAIN_DEFAULT = "通用"  # domain 缺省值（受控枚举全表见 kb-distill references/collection-entry-contract.md）
 TIME_RE = re.compile(r"[\[【](\d{1,2}:\d{2}(?::\d{2})?)[\]】]")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 FRONTMATTER_RE = re.compile(r"\A---\s*\n[\s\S]*?\n---\s*\n?")
@@ -183,3 +185,13 @@ def plan_manifest(tree: dict[str, str], manifest: dict, model: str, chunker: str
         if relpath not in tree:
             plan.deletes.append(relpath)
     return plan
+
+
+def parse_domains(raw: str | None) -> list[str]:
+    """--domain 参数 → 领域值列表：支持单值与逗号分隔多值（半角/全角逗号都算分隔符）。
+
+    空/None → []（不过滤，与改动前行为一致）。
+    """
+    if not raw:
+        return []
+    return [d.strip() for d in re.split(r"[,，]", raw) if d.strip()]

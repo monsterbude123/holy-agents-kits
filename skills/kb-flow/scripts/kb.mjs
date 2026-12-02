@@ -95,8 +95,8 @@ const COMMANDS = {
     },
   },
   search: {
-    usage: 'search <query> [search.py 附加参数...]',
-    summary: '混合检索（向量 + docmap 关键词腿合并），结果带 provenance',
+    usage: 'search <query> [search.py 附加参数...]（如 --domain 编码,调研）',
+    summary: '混合检索（向量 + docmap 关键词腿合并），结果带 provenance；--domain 按内容领域过滤',
     build: (rest) => {
       const kb = kbRootOrDie();
       if (!rest[0]) { console.error('✗ 缺 query'); process.exit(1); }

@@ -21,7 +21,7 @@ requires-optional: [kb-mcp, baidu-netdisk-mcp, media-study, study-plan, skill-cr
 | `<CLI> harvest "<url>"` | 采集网页/微信文章（web-harvest） | 给了新链接 |
 | `<CLI> distill [采集根]` | 采集条目 → KB 语料（kb-distill，缺省扫 `WEB_HARVEST_DIR`） | 采集后 / 语料未入库 |
 | `<CLI> index [--rebuild]` | 双索引重建：kb-rag 向量 + docmap 导航（**语料指纹未变时自动跳过**，实测 23s→0.3s） | **语料有任何更新后必跑** |
-| `<CLI> search "<问题>" [附加参数...]` | 混合检索：向量 + docmap 关键词腿合并（kb-rag `--with-docmap`），结果带 provenance | 要答案时 |
+| `<CLI> search "<问题>" [附加参数...]` | 混合检索：向量 + docmap 关键词腿合并（kb-rag `--with-docmap`），结果带 provenance；可加 `--domain 编码,调研` 按内容领域过滤 | 要答案时 |
 | `<CLI> nav "<标题词>"` | 文档级导航（docmap grab，带新鲜度） | 找某篇/某节 |
 | `<CLI> status`（`--json`） | 运营全景：语料/索引/模型/新鲜度/docmap（更新未索引会标 ⚠） | 每次开工先看一眼 |
 | `<CLI> list [--source] [--type] [--limit]`（`--json`） | 浏览语料清单，带索引状态标注 | 「库里有什么」 |

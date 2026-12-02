@@ -6,6 +6,7 @@
 
 扫描 KB 树 *.md（跳过 .kb/.docmap/.git 隐藏目录，上限 --limit），按 doc_type 分块嵌入：
 article 按标题层级+递归 ~500 字；transcript/study-note 按时间窗/段落（chunk 带时间戳）。
+chunk 与标题的 metadata 都带 domain（frontmatter 抽取，缺失记「通用」）。
 manifest（<KB根>/.kb/manifest.json）幂等：sha+模型未变跳过，树里消失的自动删除。
 I/O 契约：stdout 一行 JSON；进度走 stderr；退出 0/1。
 
@@ -25,12 +26,21 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from kbchunk import CHUNKER_VER, chunk_for, chunk_ids, plan_manifest, sha256_text, strip_frontmatter  # noqa: E402
+from kbchunk import (  # noqa: E402
+    CHUNKER_VER,
+    DOMAIN_DEFAULT,
+    chunk_for,
+    chunk_ids,
+    plan_manifest,
+    sha256_text,
+    strip_frontmatter,
+)
 
 VERSION = "0.1.0"
 COLLECTION = "kb_chunks"
 SKIP_DIRS = {".kb", ".docmap", ".git", "node_modules", "images"}
 DOC_TYPE_RE = re.compile(r"^doc_type:\s*\"?([\w-]+)\"?\s*$", flags=re.M)
+DOMAIN_RE = re.compile(r"^domain:\s*\"?([^\"\n]*)\"?\s*$", flags=re.M)
 ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 
 
@@ -61,6 +71,19 @@ load_env_file(SCRIPT_DIR.parent / ".env")
 def reply(payload: dict, exit_code: int = 0) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.exit(exit_code)
+
+
+def close_client(client) -> None:
+    """退出前显式关闭持久化 client——否则 WAL 不落盘。
+
+    chromadb 1.5.x 的持久化 client 在进程退出时若没 close，HNSW 段没写完；
+    下次打开同一个库会报 `Error loading hnsw index` / `Error sending backfill request to compactor`，
+    索引直接读不出来（实测踩过：ingest 报成功、随后 search 全空）。
+    """
+    try:
+        client.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"[kb-rag] 关闭 client 失败（不影响索引已写入）：{e}", file=sys.stderr)
 
 
 def fail(code: str, msg: str) -> None:
@@ -104,6 +127,15 @@ def front_title(text: str) -> str:
 def front_source(text: str) -> str:
     m = re.search(r"^source_url:\s*\"?([^\"]*)\"?\s*$", text[:800], flags=re.M)
     return (m.group(1) if m else "")
+
+
+def domain_of(text: str) -> str:
+    """frontmatter 的 domain（内容领域；受控枚举全表见 kb-distill 的 collection-entry-contract.md）。
+
+    缺失/空值 → 通用：domain 是可选字段，缺省不是错误。
+    """
+    m = DOMAIN_RE.search(text[:800])
+    return (m.group(1).strip() if m else "") or DOMAIN_DEFAULT
 
 
 def collect_tree(kb_root: Path, limit: int) -> dict[str, Path]:
@@ -161,6 +193,14 @@ def main() -> None:
     plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
                          manifest, model_name)
 
+    # 存量迁移：manifest 条目里没有 domain = 该文件的 chunk 是旧版写入的（无 domain 元数据）。
+    # 不补嵌的话，--domain 过滤会把这些文件全滤掉（chroma 的 where 不命中缺字段的记录）——一次性重嵌。
+    legacy = [rel for rel in plan.skips if "domain" not in manifest.get(rel, {})]
+    if legacy:
+        log(f"存量索引缺 domain 元数据：{len(legacy)} 个文件本轮重嵌一次（domain 取 frontmatter，缺失记通用）")
+        plan.skips = [rel for rel in plan.skips if rel not in legacy]
+        plan.upserts = plan.upserts + legacy
+
     import chromadb
 
     client = chromadb.PersistentClient(path=str(kb_dir / "chroma"), settings=chromadb.config.Settings(anonymized_telemetry=False))
@@ -176,6 +216,7 @@ def main() -> None:
             titles_need_fix = len(manifest) > 0  # collection 不存在：库里有货才需要补
     if not plan.upserts and not plan.deletes and not titles_need_fix:
         log(f"无需更新：{len(plan.skips)} 个文件未变（跳过，未加载模型）")
+        close_client(client)
         reply({"ok": True, "data": {"kb_root": str(kb_root), "model": model_name,
                                     "collection": COLLECTION,
                                     "counts": {"files": len(tree), "upserts": 0, "skips": len(plan.skips),
@@ -273,6 +314,7 @@ def main() -> None:
                     else model.encode([title or rel], normalize_embeddings=True)[0].tolist())
             titles_col.upsert(ids=[f"{rel}::title"], embeddings=[tvec], documents=[title or rel],
                               metadatas=[{"relpath": rel, "doc_type": m.get("doc_type") or doc_type_of(rel, text),
+                                          "domain": domain_of(text),
                                           "title": title, "sha": m.get("sha", ""), "model": model_name}])
         log("kb_titles 重建/补齐:", len(manifest), "个文件的标题向量")
     if not truncated:
@@ -287,11 +329,12 @@ def main() -> None:
         sha = sha256_text(text)
         doc_type = doc_type_of(rel, text)
         title = front_title(text)
+        domain = domain_of(text)
         chunks = chunk_for(doc_type, strip_frontmatter(text))  # frontmatter 不进语料（字段已在 metadata）
         ids = chunk_ids(rel, chunks)
         metas = [
             {
-                "relpath": rel, "doc_type": doc_type, "chunk_index": c.index,
+                "relpath": rel, "doc_type": doc_type, "domain": domain, "chunk_index": c.index,
                 "heading_path": c.heading_path[:200], "t_start": c.t_start, "t_end": c.t_end,
                 "title": front_title(text), "source_url": front_source(text), "sha": sha, "model": model_name,
             }
@@ -306,9 +349,10 @@ def main() -> None:
         # 标题级向量（nav 语义模式用）：唯一写点（正文 upsert 时顺带刷新，不做第二次遍历）
         tvec = list(model.embed([title or rel]))[0].tolist()
         titles_col.upsert(ids=[f"{rel}::title"], embeddings=[tvec], documents=[title or rel],
-                          metadatas=[{"relpath": rel, "doc_type": doc_type, "title": title,
+                          metadatas=[{"relpath": rel, "doc_type": doc_type, "domain": domain, "title": title,
                                       "sha": sha, "model": model_name}])
-        manifest[rel] = {"sha": sha, "model": model_name, "chunker": CHUNKER_VER, "doc_type": doc_type, "chunk_ids": ids}
+        manifest[rel] = {"sha": sha, "model": model_name, "chunker": CHUNKER_VER, "doc_type": doc_type,
+                         "domain": domain, "chunk_ids": ids}
         counts["upserts"] += 1
         counts["chunks"] += len(chunks)
         log(f"索引 {rel}: {len(chunks)} chunks ({doc_type})")
@@ -318,6 +362,7 @@ def main() -> None:
     # frontmatter title（若文章有）
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     log(f"完成: 入库 {counts['upserts']} / 跳过 {counts['skips']} / 删除 {counts['deletes']} / 共 {counts['chunks']} chunks")
+    close_client(client)  # 先落盘 WAL 再退出，否则索引下次打不开
     reply({"ok": True, "data": {"kb_root": str(kb_root), "model": model_name,
                                 "collection": COLLECTION, "counts": counts}})
 

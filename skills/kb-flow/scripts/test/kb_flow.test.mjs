@@ -29,6 +29,12 @@ describe('kb-flow 门面', () => {
     assert.deepEqual(sArgs.slice(-2), ['--top', '1'], '附加参数透传');
   });
 
+  it('search 透传 --domain（内容领域过滤）给 kb-rag', () => {
+    const [cmd, args] = COMMANDS.search.build(['白模', '--domain', '编码,调研'])[0];
+    assert.equal(cmd, process.env.KB_PYTHON || 'python');
+    assert.deepEqual(args.slice(-2), ['--domain', '编码,调研'], 'domain 参数原样透传给 search.py');
+  });
+
   it('collectionRoot：位置参数 > WEB_HARVEST_DIR > ~/Web采集', () => {
     const old = process.env.WEB_HARVEST_DIR;
     process.env.WEB_HARVEST_DIR = 'D:/x/采集';
