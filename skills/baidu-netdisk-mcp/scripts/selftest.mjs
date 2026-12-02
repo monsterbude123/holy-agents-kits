@@ -405,5 +405,40 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   }
 }
 
+// ---- 包必须字节确定：同一内容两次打包，字节必须一模一样 ----
+// 这是**断点续传的前提**：`transfer.mjs` 的续传条件是「本地文件 sha256 与上次一致」。
+// 真实翻车（技能文档 transfer-protocol.md 早记着 2026-11-28 那次）：
+// manifest 里写 `created_at: new Date()` + 暂存副本 mtime 是「现在」
+// → 每次重打包字节都不同 → 续传永远作废 → 已传的片全部白传。
+// 这条是机器可判定的，所以做成断言，不靠人记得。
+{
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createHash } = await import('node:crypto');
+  const { pack } = await import('./model-backup.mjs');
+  const { sha256File } = await import('./hashes.mjs');
+
+  const dir = mkdtempSync(join(tmpdir(), 'bnm-det-'));
+  const model = join(dir, 'm.bin');
+  const att = join(dir, 'm.json');
+  writeFileSync(model, Buffer.alloc(64 * 1024, 7));
+  writeFileSync(att, JSON.stringify({ a: 1 }));
+  const group = { model, attaches: [att], dir };
+
+  const p1 = pack(group, join(dir, 'a.zip'), 'testpw');
+  if (!p1.ok) {
+    // 没有 zip 可执行文件（Windows 缺 GnuWin32）→ 这条测不了，跳过而不是假绿
+    console.error('SKIP 包确定性检查：本机没有可用的 zip，跳过');
+  } else {
+    const p2 = pack(group, join(dir, 'b.zip'), 'testpw');
+    eq('同一内容两次打包字节一致（否则断点续传作废）', sha256File(join(dir, 'a.zip')), sha256File(join(dir, 'b.zip')));
+    const p3 = pack(group, join(dir, 'a.zip'), 'testpw');
+    eq('已有包且内容未变 → 复用不重打', p3.reused, true);
+    eq('复用的包字节没变', sha256File(join(dir, 'a.zip')), p1.sha256);
+  }
+  rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(`${failed ? 'FAIL' : 'OK'}：${passed} 通过，${failed} 失败`);
 process.exit(failed ? 1 : 0);
