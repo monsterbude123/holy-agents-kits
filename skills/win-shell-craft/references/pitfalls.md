@@ -77,3 +77,17 @@
   `node_modules/@ffmpeg-installer` 是空壳——只剩 `lib/` 与 manifest，没有二进制。
 - **教训**：找不到二进制按 宿主 `which` → 容器 `command -v` → node_modules 安装包 三段判定；
   安装包必须验真身（有没有真二进制），别看到包名就以为有。
+
+## 11 进程内 mock HTTP 与同步 spawn 双向死锁（2026-12-01 实测）
+
+- **当时以为**：npm test 整批挂死是测试死循环或环境坏了。
+- **实际是**：测试进程内起 mock HTTP 服务、又用同步 spawn（`execFileSync`/`spawnSync`）起子进程去访问它——
+  同步 API 阻塞父进程事件循环，mock 无法应答；子进程等响应、父进程等子进程，双向死锁且零输出。
+  对抗复核：进程内 mock + spawnSync 最小复现 8s 零输出被杀；改 `execFile`+await 170ms 通过。
+  注：嫌疑文件单跑全过、整链真凶未定位（挂死间歇性）——本条沉淀的是机制，不是该次个案的定罪。
+- **教训**：进程内 mock + 子进程访问 = 异步 `execFile`/`spawn` + await；收尾 kill 子进程并 close mock server
+  （async 收尾写错会换成 listen handle 悬挂式「跑完不结束」）。「单文件能过、合批挂死」先查同类 API 组合，
+  再查并发资源冲突。
+- **存疑待证（旧环境实测、当前未复现）**：CLI fetch 完不 exit 进程不退出、归因 undici keep-alive——
+  node v24.20.0 复核读/不读 body 都立即退出，归因不成立；遇到「跑完不结束」先查未关闭句柄/keep-alive，
+  版本差异待测。
