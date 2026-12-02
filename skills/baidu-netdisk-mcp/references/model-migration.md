@@ -135,8 +135,11 @@ node "$SK/scripts/model-backup.mjs" migrate --root=<模型库> --work-dir=$WORK
 # ② 判定「真的同步完了」—— 走独立路径（另一个 API 把远端整棵树走一遍）与台账逐条比对
 node "$SK/scripts/verify-remote.mjs" --dir=$WORK      # exit 0 = 缺失 0 且大小全对
 
-# ③ 删本地原件（破坏性）：先逐个核对「本地文件 sha256 == 包内 manifest 记的 sha256」，全对才删
-#    —— 删的只是模型文件，目录结构保留；删完靠同步表找回
+# ③ 删本地原件（破坏性）：先过三道关，全过才删
+node "$SK/scripts/prune-local.mjs" --dir=$WORK           # 默认 dry-run，只列清单
+node "$SK/scripts/prune-local.mjs" --dir=$WORK --yes     # 真删
+#    三道关：① 远端与台账逐条对得上（独立路径）② 本地文件 sha256 == 包内 manifest 记的
+#    ③ 台账里有「真传过字节」的记录。只删**模型文件**（含同名附件），目录结构保留。
 
 # ④ 抽查恢复：取回几个模型，独立校验还原出来的 sha256
 node "$SK/scripts/restore-check.mjs" --model=<台账里记的本地路径> --dir=$WORK
