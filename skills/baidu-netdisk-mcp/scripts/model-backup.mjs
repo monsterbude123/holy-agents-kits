@@ -297,13 +297,23 @@ function rmrf(p) {
   try { rmSync(p, { recursive: true, force: true }); } catch {}
 }
 
+// 台账行解析：**BOM 会让第一行 JSON.parse 直接抛**（PowerShell 的 Set-Content -Encoding utf8
+// 就带 BOM；合并多本台账时最容易中招）。第一行被静默丢掉的后果是：
+// 同步表会选错那一条记录（拿「跳过的重打包」当「真传过」）→ 台账里的哈希对不上网盘内容。
+// 所以：**剥 BOM** + **解析失败的行要报数，不能静默丢**。
+function parseLedgerLine(line, onBad) {
+  const s = line.replace(/^﻿/, '').trim();
+  if (!s) return null;
+  try { return JSON.parse(s); } catch { if (onBad) onBad(); return null; }
+}
+const stripPartSuffix = (p) => String(p || '').replace(/\.\d{3}$/, '');
+
 // 台账里查这条远端是否已经迁过（**只读尾部** —— 台账只增不减，全读会撑爆内存）。
 // 有了它，migrate 才是幂等的：中途挂了重跑不会重复传，
 // 两条并行的迁移任务也不会抢同一个模型。
 //
 // **分卷的键要对齐**：分卷包的台账记的是 `foo.zip.001`，而查的键是 `foo.zip` ——
 // 不归一化的话分卷包永远匹配不上，幂等形同虚设（实测：已迁的 17GB 大模型被重传了一次）。
-const stripPartSuffix = (p) => String(p || '').replace(/\.\d{3}$/, '');
 function ledgerHasRemote(work, remote) {
   const f = join(work, 'ledger.jsonl');
   if (!existsSync(f)) return null;
@@ -318,7 +328,7 @@ function ledgerHasRemote(work, remote) {
     const lines = text.split('\n').filter(Boolean);
     const key = stripPartSuffix(remote);
     for (let i = lines.length - 1; i >= 0; i--) {
-      let e; try { e = JSON.parse(lines[i]); } catch { continue; }
+      const e = parseLedgerLine(lines[i]);
       if (!e) continue;
       const hit = stripPartSuffix(e.remote) === key
         || (Array.isArray(e.remotes) && e.remotes.some((r) => stripPartSuffix(r) === key));
@@ -752,15 +762,18 @@ function cmdSyncTable() {
   // 所以优先选「真传过」的记录，而不是单纯取最后一条。
   const base = (p) => String(p || '').replace(/\.\d{3}$/, '');
   const best = new Map();
+  let bad = 0;
   for (const line of readFileSync(f, 'utf8').split('\n')) {
     if (!line.trim()) continue;
-    let e; try { e = JSON.parse(line); } catch { continue; }
+    const e = parseLedgerLine(line, () => bad++);
     if (!e || !e.remote) continue;
     const key = base(e.remote);
     const real = (e.upload_speed_bps || 0) > 0 && !e.upload_skipped;
     const cur = best.get(key);
     if (!cur || (real && !(cur.upload_speed_bps > 0 && !cur.upload_skipped))) best.set(key, e);
   }
+  // 解析失败的行 = 台账里那一条记录没被看见 → 必须报出来，不能静默
+  if (bad) say(`[warn] 台账有 ${bad} 行解析失败（已跳过）—— 这几条记录没进表，检查一下台账文件`);
   const rows = [...best.values()].map((e) => ({
     local: e.model || '', role: e.role || '', remote: base(e.remote),
     parts: (e.remotes || []).length || 1,

@@ -52,6 +52,17 @@ license: MIT
 - **Step 5 的移动粒度** —— 超大目录整棵 move 会被同步模式拒（-8），用 `--async=1` 提交后轮询；小批量 + 逐项解析 `info[]` 才能定位失败项
 - **破坏性操作** —— 删除、覆盖、批量移动/改名执行前必须让用户确认，别自行决定
 
+### 传输/迁移层的不变式（改动这块代码前逐条核对）
+
+| 不变式 | 破了会怎样 |
+|---|---|
+| **断点续传的前提是本地文件 sha256 不变** | 重新打包 → 字节变 → 续传作废 → 已传的片全部白传。**ZipCrypto 的加密头是随机的 → 加密包永远不可能字节确定** → 唯一解法是「内容没变就复用已有的包」 |
+| **百度单文件上限 普通 4G / 会员 8G / 超级会员 16G** | 超限**存不下**；`precreate` **不校验**这个上限，要到 `create` 才被拒 → 只能提前分卷 |
+| **幂等查重用「基名」（去 `.001` 分卷后缀）** | 键不等 → 已迁的大模型被重传（分卷模型恰好都是最大的那几个） |
+| **台账是唯一事实源，同步表只是它的投影** | 改表不改账 → 表与网盘内容对不上 |
+| **读台账时剥 BOM；解析失败的行要报数** | 第一行被静默跳过 → 汇总表选错记录 → **零报错但哈希对不上** |
+| **压缩对模型权重省不了空间** | onnx 84%、gguf/safetensors ≈100%（已熵编码）；压缩的价值是「一个模型一个包 + manifest + 可还原」 |
+
 ## 循环与退出
 
 ```
@@ -87,6 +98,10 @@ node "$SK/scripts/model-backup.mjs" verify --pack=<包.zip> --password=<密码>
 node "$SK/scripts/model-backup.mjs" restore --pack=<包.zip> --to=<还原目录> --password=<密码>
 node "$SK/scripts/model-backup.mjs" upload --pack=<包.zip> --remote=/apps/bdpan/model-backup/x.zip
 node "$SK/scripts/model-backup.mjs" sync-table --dir=<台账目录> --out=<同步表.md>   # 本地留着时的「网盘在哪」对照表
+
+# 迁移闭环的判定与抽查（删本地原件前 / 验证备份可用）
+node "$SK/scripts/verify-remote.mjs" --dir=<台账目录>          # 远端与台账逐条比对（独立路径，exit 0=对得上）
+node "$SK/scripts/restore-check.mjs" --model=<本地模型路径> --dir=<台账目录>   # 取回并独立校验 sha256
 
 # 模型库迁移到网盘（分类 → 加密打包 → 分卷 → 上传 → 记账）
 node "$SK/scripts/model-backup.mjs" migrate --root=<模型库根> --work-dir=<暂存目录>   # 先 pick 看分类与落点

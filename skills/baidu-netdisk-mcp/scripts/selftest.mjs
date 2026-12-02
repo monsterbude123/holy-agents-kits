@@ -378,6 +378,24 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   eq('分卷包按 .001 也能查到',
     !!ledgerHasRemote(sdir, '/apps/bdpan/model-backup/diffusion/big.zip.001'), true);
   eq('别的模型查不到', ledgerHasRemote(sdir, '/apps/bdpan/model-backup/diffusion/other.zip'), null);
+
+  // ---- BOM：台账第一行带 BOM 就该照样读出来 ----
+  // 真实翻车：合并多本台账时用 PowerShell 的 Set-Content -Encoding utf8 → 带 BOM
+  // → 第一行 JSON.parse 抛 → 被静默跳过 → 同步表选错了那条记录（哈希对不上网盘内容）。
+  const bdir = mkdtempSync(join(tmpdir(), 'bnm-bom-'));
+  const bf = join(bdir, 'ledger.jsonl');
+  writeFileSync(bf, '﻿' + JSON.stringify({
+    ts: 't0', op: 'migrate', model: 'D:\\m\\first.safetensors', role: 'diffusion',
+    remote: '/apps/bdpan/model-backup/diffusion/first.zip',
+    upload_bytes: 100, upload_speed_bps: 10, sha256: 'firstsha',
+  }) + '\n' + JSON.stringify({
+    ts: 't1', op: 'migrate', model: 'D:\\m\\second.safetensors', role: 'vae',
+    remote: '/apps/bdpan/model-backup/vae/second.zip',
+    upload_bytes: 100, upload_speed_bps: 10, sha256: 'secondsha',
+  }) + '\n');
+  eq('带 BOM 的台账第一行照样能查到', (ledgerHasRemote(bdir, '/apps/bdpan/model-backup/diffusion/first.zip') || {}).sha256, 'firstsha');
+  rmSync(bdir, { recursive: true, force: true });
+
   rmSync(sdir, { recursive: true, force: true });
 
   rmSync(ldir, { recursive: true, force: true });
