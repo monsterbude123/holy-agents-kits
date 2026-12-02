@@ -121,8 +121,42 @@ node "$SK/scripts/model-backup.mjs" restore --pack=<本地.zip> --to=<还原目�
 > **压缩对模型权重几乎不省空间** —— 压缩的价值是「一个模型一个文件 + manifest + sha256 + 可还原」，
 > 不是省字节。别拿压缩率当迁移的收益依据。
 
-## 还原
+## 完整闭环：迁移 → 判定完成 → 删本地 → 抽查恢复
 
+四步，**每一步都有机器判据**，别靠「日志说传完了」：
+
+```bash
+SK="${BAIDU_SKILL_DIR:-$HOME/.agents/skills/baidu-netdisk-mcp}"
+WORK=<暂存目录>          # 台账在这里
+
+# ① 迁移（可重入：台账里已迁的直接跳过）
+node "$SK/scripts/model-backup.mjs" migrate --root=<模型库> --work-dir=$WORK
+
+# ② 判定「真的同步完了」—— 走独立路径（另一个 API 把远端整棵树走一遍）与台账逐条比对
+node "$SK/scripts/verify-remote.mjs" --dir=$WORK      # exit 0 = 缺失 0 且大小全对
+
+# ③ 删本地原件（破坏性）：先逐个核对「本地文件 sha256 == 包内 manifest 记的 sha256」，全对才删
+#    —— 删的只是模型文件，目录结构保留；删完靠同步表找回
+
+# ④ 抽查恢复：取回几个模型，独立校验还原出来的 sha256
+node "$SK/scripts/restore-check.mjs" --model=<台账里记的本地路径> --dir=$WORK
+#    判据：还原文件 sha256 == 台账期望；不一致 exit 1
+```
+
+**② 为什么必须独立路径**：迁移自己的日志是「自己说自己」。
+`verify-remote` 用 openapi `list` 另走一遍远端（字段用 `isdir` 判定目录 ——
+用 `dir` 字段就不会下钻，实测踩过），按路径分组求和再与台账比对。
+**只核了大小**：网盘的 md5 是闭源变种、本地对不上，内容完整性要靠 ④ 的还原校验兜底。
+
+**④ 的三种形态都要试**（分卷路径各不相同）：
+
+| 形态 | 验什么 |
+|---|---|
+| 单卷小包（几百 MB） | 下载 → 解包 → 逐文件 sha256 |
+| 多卷包（>4 GiB） | **下载全部卷 → 合并 → 解包 → 逐文件 sha256** |
+| 最大的包（十几 GB / 5 卷） | 全流程跑通，确认分卷合并没有错位 |
+
+## 还原
 ```bash
 # 分卷包直接给 .zip 基名即可，restore 会先合并分卷
 node "$SK/scripts/model-backup.mjs" restore --pack=<本地.zip> --to=<还原目录> --password=<密码>
