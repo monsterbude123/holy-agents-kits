@@ -30,6 +30,18 @@ requires-optional: [git-selective-branch-sync]
 
 1. **看清现状** —— 当前是 merge 还是 rebase？先对规模心里有数再动手。`git status` 的 UU 列表
    按定义**只含真冲突文件**，自动合并成功的文件一个都不在里面——而那里恰是风险区。
+   - **动手前盘点工作区归属（多会话/多 agent 并行同仓时）**：`git status` 里的未提交改动/未跟踪目录
+     未必是你的——别的会话的 WIP 混在同一个工作树里，**非本次任务路径的改动一律视为他人所有**。`git add` 是**整文件级**的：文件里别人的
+     未提交内容会一起吞进你的提交（add 前先 `git diff <file>` 确认整文件归属；混有他人 WIP 时
+     人工场景可用 `git add -p` 只挑自己的 hunk，自动化场景不动它、等主人落库）。而 `git commit`
+     提交的是**整个暂存区**——别人此前 stage 过的内容会搭你的车：动手前 `git diff --cached --stat`
+     查暂存区，非己方的 staged 内容用 `git restore --staged <file>` 退出暂存（只动索引，不碰工作区）。
+     `rebase
+     --autostash` 会把别人的 WIP 卷进你的 rebase，pop 冲突会留下 UU 坏文件态（如 JSON 带冲突
+     标记，能卡死后续所有门禁）；此时 WIP 已完整在 stash（git 明示 changes safe in stash），
+     **只有这种场景**才可 `git checkout HEAD -- <涉及文件>` 还原工作区交还主人；**别的场景**
+     他人 WIP 躺在工作区时 NEVER checkout——那会真丢。（实测 →
+     [real-cases.md](references/real-cases.md) 案例五）
    - 合并前预演：`git merge-tree --write-tree --name-only HEAD <other>` 一次拿到
      冲突文件 + 自动合并成功文件两份清单。
    - 已在合并中：两侧都改过的文件 = `comm -12 <(git diff --name-only <base>...HEAD | sort) <(git diff --name-only <base>...MERGE_HEAD | sort)`，

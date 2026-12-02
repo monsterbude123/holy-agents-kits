@@ -51,6 +51,15 @@ requires-optional: [win-shell-craft]
 自己的说明文档触发 → 内联脚本被参数折叠。**用最小样本复现检查器本身，再修目标**——
 先修目标，可能把检查器的假阴性当成功。
 
+还有一类红既不是检查器错也不是目标错：**工作树噪声**。工作树 ≠ 提交态：未跟踪的旁支
+目录、别人的未提交 WIP、被 ignore 的本地产物都只存在于前者——扫描型门禁的计数/清单会把
+它们算进去。**红先分家再归因**（前提：门禁须能在纯提交树独立复跑——依赖/工具链先装齐，
+裸 worktree 缺依赖的红是环境不是提交；子模块不在对照树，worktree 不自动 init，缺子模块的
+红不算）：`git worktree add <tmp> HEAD` 在纯提交树复跑同款门禁，
+两边红 = 提交内容问题；只工作树红 = 噪声，照字面去改权威文档/删目录会把别人进行中的
+工作改坏（实测：技能计数门禁报「实际比权威表多 1、缺 <外来技能>」，纯提交树复跑全绿；
+用完 `git worktree remove <tmp> --force` 清场，不留副本）。
+
 案例全集（每条：当时以为 / 实际是 / 教训）→ [references/casebook.md](references/casebook.md)。
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new
