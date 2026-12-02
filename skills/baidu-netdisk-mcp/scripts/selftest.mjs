@@ -349,6 +349,20 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   writeFileSync(lf, JSON.stringify({ ts: 't3', remote: '/apps/bdpan/y.zip' }) + '\n');
   eq('缺 upload_bytes 不算已迁', ledgerHasRemote(ldir, '/apps/bdpan/y.zip'), null);
 
+  // 大台账回归（审核 Must fix：旧实现只回查尾部 256KB ≈ 150–250 条，几百个模型的库重跑时
+  // 早期条目全部漏判、整包重传）：目标条目放在台账**最前面**，尾部填 >256KB 的填充条目，
+  // 只有整读才能命中。
+  const fillerBody = (i) => JSON.stringify({ ts: `f${i}`, remote: `/apps/bdpan/filler/f${i}.zip`, upload_bytes: 1,
+    files: [{ stored: 'model.safetensors', original: `f${i}.safetensors`, size: 1, sha256: 'a'.repeat(64) }] });
+  const fillBytes = Buffer.byteLength(fillerBody(0)) + 1;
+  const nFill = Math.ceil((320 * 1024) / fillBytes);   // 填充 ≥ 320KB，目标条目必落在任何尾部窗口之外
+  const bigLines = [JSON.stringify({ ts: 'early', remote: '/apps/bdpan/early.zip', upload_bytes: 1 })];
+  for (let i = 0; i < nFill; i++) bigLines.push(fillerBody(i));
+  writeFileSync(lf, bigLines.join('\n') + '\n');
+  const bigHit = ledgerHasRemote(ldir, '/apps/bdpan/early.zip');
+  eq('大台账（>256KB）早期条目仍命中（不漏判不重传）', bigHit && bigHit.ts, 'early');
+  eq('大台账未迁条目仍返回 null', ledgerHasRemote(ldir, '/apps/bdpan/nope2.zip'), null);
+
   // ---- 同步表：本地留着，靠表找回网盘那份 ----
   const { renderSyncTable } = await import('./model-backup.mjs');
   const md = renderSyncTable([

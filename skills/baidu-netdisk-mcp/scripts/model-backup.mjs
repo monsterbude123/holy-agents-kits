@@ -300,7 +300,8 @@ function rmrf(p) {
 // 台账行解析：**BOM 会让第一行 JSON.parse 直接抛**（PowerShell 的 Set-Content -Encoding utf8
 // 就带 BOM；合并多本台账时最容易中招）。第一行被静默丢掉的后果是：
 // 同步表会选错那一条记录（拿「跳过的重打包」当「真传过」）→ 台账里的哈希对不上网盘内容。
-// 所以：**剥 BOM** + **解析失败的行要报数，不能静默丢**。
+// 所以：**剥 BOM** + **解析失败的行不能静默丢**
+// （汇总表里会计数报出来；查重处跳过 = 当作「没这条」→ 最坏是重传一次，不会传错）。
 function parseLedgerLine(line, onBad) {
   const s = line.replace(/^﻿/, '').trim();
   if (!s) return null;
@@ -308,9 +309,11 @@ function parseLedgerLine(line, onBad) {
 }
 const stripPartSuffix = (p) => String(p || '').replace(/\.\d{3}$/, '');
 
-// 台账里查这条远端是否已经迁过（**只读尾部** —— 台账只增不减，全读会撑爆内存）。
-// 有了它，migrate 才是幂等的：中途挂了重跑不会重复传，
-// 两条并行的迁移任务也不会抢同一个模型。
+// 台账里查这条远端是否已经迁过（**整读**：它是幂等回查的唯一事实源，只读尾部窗口会在大台账
+// （几百个模型、每条 1–2KB）下漏判早期条目——重跑整包重传，恰在最需要幂等的大库场景失效；
+// 现实台账 MB 级，整读无内存风险）。
+// 有了它，migrate 在串行重跑下幂等：中途挂了重跑不会重复传
+// （上传窗口内台账无记录，回查不提供并行任务的互斥）。
 //
 // **分卷的键要对齐**：分卷包的台账记的是 `foo.zip.001`，而查的键是 `foo.zip` ——
 // 不归一化的话分卷包永远匹配不上，幂等形同虚设（实测：已迁的 17GB 大模型被重传了一次）。
@@ -318,14 +321,7 @@ function ledgerHasRemote(work, remote) {
   const f = join(work, 'ledger.jsonl');
   if (!existsSync(f)) return null;
   try {
-    const size = statSync(f).size;
-    const want = Math.min(size, 256 * 1024);
-    const buf = Buffer.allocUnsafe(want);
-    const fd = openSync(f, 'r');
-    try { readSync(fd, buf, 0, want, size - want); } finally { closeSync(fd); }
-    let text = buf.toString('utf8');
-    if (want < size) { const nl = text.indexOf('\n'); text = nl >= 0 ? text.slice(nl + 1) : ''; }
-    const lines = text.split('\n').filter(Boolean);
+    const lines = readFileSync(f, 'utf8').split('\n').filter(Boolean);
     const key = stripPartSuffix(remote);
     for (let i = lines.length - 1; i >= 0; i--) {
       const e = parseLedgerLine(lines[i]);
