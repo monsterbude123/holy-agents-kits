@@ -1,6 +1,6 @@
 ---
 name: win-shell-craft
-description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync。
+description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住。
 owns: [win-shell-craft]
 requires-skills: []
 requires-optional: []
@@ -35,6 +35,7 @@ requires-optional: []
 | 容器编排调试（docker exec 断言） | **MUST** 先探测再分工：默认**业务容器里没有 docker/psql 等运维 CLI**，docker 断言/SQL 查询在宿主侧执行，业务 curl 在容器内执行——先 `docker exec <容器> which docker psql` 实测再写脚本 |
 | 容器/镜像里找不到二进制 | **MUST** 三段判定：宿主 `which` → 容器 `command -v` → `node_modules/@*-installer` 安装包——安装包**可能是只剩 `lib/` 与 manifest 的空壳**，看到包名 ≠ 有二进制 |
 | 测试进程内起 mock HTTP 服务、再 spawn 子进程访问它 | **NEVER** 用 `execFileSync`/`spawnSync` 起访问 mock 的子进程——同步等待阻塞父进程事件循环，mock 无法应答：子进程等响应、父进程等子进程，双向死锁且零输出（对抗复核最小复现坐实）；**MUST** 用异步 `execFile`/`spawn` + `await`，收尾 kill 子进程并 close mock server——否则换成 listen handle 悬挂式「跑完不结束」 |
+| 门禁/测试链整批卡住（单跑能过） | **NEVER** 把「整批卡住」直接当成测试失败去改代码——先分三类：**真挂死**（`node --test --test-timeout` 让 node 点名卡住的用例与文件，Node ≥ 20.11）／**环境饱和**（CPU 不涨 = 等 I/O，别的任务占满了盘，**别改代码**）／**管道缓冲假象**（`cmd \| grep` 攥着缓冲到 EOF 才吐）；**MUST** 用真状态源判定（采样 CPU 涨不涨 + 隔离单跑），长链输出重定向到文件再轮询读尾部 |
 
 ## 反例对照（当时以为 X，实际是 Y）
 
@@ -62,6 +63,7 @@ requires-optional: []
 10. 后台长任务：输出直接落文件（没接管道）了吗？汇报给文件绝对路径了吗？
 11. 找不到二进制：宿主→容器→node_modules 三段查完了吗？安装包验过真身吗？
 12. 进程内 mock 服务被子进程访问：spawn 用异步+await 了吗？收尾 close mock/kill 子进程了吗？
+13. 门禁/长链卡住：分清「真挂死 / 环境饱和 / 管道缓冲假象」了吗？单用例超时看门狗与隔离单跑做了没有？
 
 细节案例与定位手法 → [references/pitfalls.md](references/pitfalls.md)。
 
