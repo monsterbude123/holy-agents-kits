@@ -405,17 +405,16 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   }
 }
 
-// ---- 包必须字节确定：同一内容两次打包，字节必须一模一样 ----
-// 这是**断点续传的前提**：`transfer.mjs` 的续传条件是「本地文件 sha256 与上次一致」。
-// 真实翻车（技能文档 transfer-protocol.md 早记着 2026-11-28 那次）：
-// manifest 里写 `created_at: new Date()` + 暂存副本 mtime 是「现在」
-// → 每次重打包字节都不同 → 续传永远作废 → 已传的片全部白传。
-// 这条是机器可判定的，所以做成断言，不靠人记得。
+// ---- 打包层不能破坏断点续传 ----
+// `transfer.mjs` 的续传条件是「本地文件 sha256 与上次一致」。
+// 而 **ZipCrypto 的加密头是随机的**（每个成员 12 字节随机头存在包里）→
+// **加密包永远不可能字节确定**，所以「重新打包」必然改 sha256 → 续传作废 → 已传的片白传。
+// 唯一可行的做法：**内容没变就复用已有的包**（字节不变 → sha256 不变 → 续传可用）。
+// 真实翻车：技能文档 transfer-protocol.md 早记着 2026-11-28 那次「重新打包后 zip 字节变了又传了一遍」。
 {
   const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const { createHash } = await import('node:crypto');
   const { pack } = await import('./model-backup.mjs');
   const { sha256File } = await import('./hashes.mjs');
 
@@ -428,14 +427,24 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
 
   const p1 = pack(group, join(dir, 'a.zip'), 'testpw');
   if (!p1.ok) {
-    // 没有 zip 可执行文件（Windows 缺 GnuWin32）→ 这条测不了，跳过而不是假绿
-    console.error('SKIP 包确定性检查：本机没有可用的 zip，跳过');
+    console.error('SKIP 打包层检查：本机没有可用的 zip，跳过');
   } else {
+    // 1. 内容层必须确定：两次打包出来的 manifest 一模一样
+    //    （created_at 取源文件 mtime、暂存文件 mtime 同步源文件 → 不再随时间变化）
     const p2 = pack(group, join(dir, 'b.zip'), 'testpw');
-    eq('同一内容两次打包字节一致（否则断点续传作废）', sha256File(join(dir, 'a.zip')), sha256File(join(dir, 'b.zip')));
+    eq('两次打包的 manifest 内容一致', JSON.stringify(p1.manifest.files), JSON.stringify(p2.manifest.files));
+    eq('两次打包的 manifest 时间戳一致（不随时间变）', p1.manifest.created_at, p2.manifest.created_at);
+
+    // 2. 复用路径：同一路径再打包 → 不重打，字节不变（续传的前提）
+    const before = sha256File(join(dir, 'a.zip'));
     const p3 = pack(group, join(dir, 'a.zip'), 'testpw');
     eq('已有包且内容未变 → 复用不重打', p3.reused, true);
-    eq('复用的包字节没变', sha256File(join(dir, 'a.zip')), p1.sha256);
+    eq('复用后包的字节没变（→ sha256 不变 → 续传可用）', sha256File(join(dir, 'a.zip')), before);
+
+    // 3. 内容变了 → 必须重打（不能拿旧包糊弄）
+    writeFileSync(model, Buffer.alloc(64 * 1024, 8));
+    const p4 = pack(group, join(dir, 'a.zip'), 'testpw');
+    eq('内容变了 → 重新打包（不复用旧包）', p4.reused, false);
   }
   rmSync(dir, { recursive: true, force: true });
 }
