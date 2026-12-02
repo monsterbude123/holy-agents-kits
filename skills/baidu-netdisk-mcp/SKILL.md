@@ -102,6 +102,7 @@ node "$SK/scripts/model-backup.mjs" sync-table --dir=<台账目录> --out=<同�
 # 迁移闭环的判定与抽查（删本地原件前 / 验证备份可用）
 node "$SK/scripts/verify-remote.mjs" --dir=<台账目录>          # 远端与台账逐条比对（独立路径，exit 0=对得上）
 node "$SK/scripts/restore-check.mjs" --model=<本地模型路径> --dir=<台账目录>   # 取回并独立校验 sha256
+node "$SK/scripts/prune-local.mjs" --dir=<台账目录>            # 清本地原件（默认 dry-run，加 --yes 才删）
 
 # 模型库迁移到网盘（分类 → 加密打包 → 分卷 → 上传 → 记账）
 node "$SK/scripts/model-backup.mjs" migrate --root=<模型库根> --work-dir=<暂存目录>   # 先 pick 看分类与落点
