@@ -57,3 +57,29 @@ main `redeem_batch_limits_and_capability_pools`）。git 层面完全无感。
 迁移从 111 挪到 120 后，`docs/content/docs/backend/backend-database.mdx`、`code-map.mdx`、
 `admin-assistant.mdx` 里写的「Schema 111」全部失真——这三个文件**只有一侧改过**，
 不在冲突文件列表里，git 不会提醒。靠 `git grep -n "Schema 111"` 全仓回扫找到。
+
+## 案例五：共享工作区里别人的 WIP——add 整文件吞入 + autostash 卷入（→ 第 1 步盘点）
+
+2026-12-01，两个 agent 会话并行开发同一仓库（一方做 issue 闭环，另一方在写新技能）：
+
+- **add 吞 WIP**：闭环会话 `git add skills/x/SKILL.md` 提交时，把另一方留在该文件里的
+  3 行未提交 frontmatter 修复一并带进了提交——add 是整文件级操作，文件里任何人的未提交
+  内容都会入库；结果侥幸正确（那 3 行本是该修的），但提交信息没披露附带改动，审计
+  要靠 diff 对账才发现。
+- **autostash 卷入**：闭环会话 `git rebase origin/main --autostash` 把另一方未提交的
+  README/package.json/SKILL.md 三处 WIP 自动卷入，pop 冲突后工作区留下 UU 态的
+  package.json（文件里是冲突标记，JSON 已损坏，能卡死后续所有 npm 门禁）。
+- **处置**：确认 git 明示「changes safe in stash」后，`git checkout HEAD -- <涉及文件>`
+  把三处还原给 HEAD，完整 WIP 留在 stash@{0}（autostash 冲突时不会丢）交还主人——交接以
+  `git stash show --stat` 清单为准并**显式告知主人**（净树后主人无从知晓 WIP 被动了家）；
+  未跟踪目录动不了，留在原地。
+- **staged 搭车**：数小时后另一方把 WIP 重新应用到工作区并 stage（README 等三文件出现在
+  暂存区第一列）；闭环会话 add 自己的 4 个文件后 commit，`git show --stat` 发现提交里多出
+  README（+16）与另一技能的 SKILL.md（+3 行登记修复）——**commit 提交的是整个暂存区**，不是
+  「你 add 的那些文件」；README 还注册了未跟踪的新技能目录，门禁立刻报「权威表 31、实际
+  30」，提交内部不一致。
+  处置：`git reset --mixed HEAD~1`（提交未推送，重置不损任何人内容），
+  `git diff --cached --stat` 确认暂存区归零后只 add 自己的文件重提。
+- **教训**：多会话并行时动手前 `git status` 先分归属；别人的 WIP 不 add、不改、不删、
+  非 autostash 场景不 checkout；autostash 不是无害开关——它替你替别人做了暂存决定；
+  commit 前必须看暂存区——add 什么不重要，暂存区里有什么才决定提交里有什么。
