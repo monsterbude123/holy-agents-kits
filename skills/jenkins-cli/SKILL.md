@@ -24,6 +24,7 @@ description: Jenkins 流水线编写与日常运维：写/生成/校验 Jenkinsf
 | "这条 lint 警告该不该修" | `references/lint-rules.md` §2 | — |
 | "pipeline 卡住 / 插件装不上 / 时间差 8 小时" | `references/troubleshooting.md` §1 | — |
 | "构建卡住但没报错 / 触发后不知有没有入队" | `references/troubleshooting.md` §2、§3 | 介入判据 = 超基线 |
+| "部署到环境 / 触发已有 job" | 先读部署配置管理权威源（应用包 compose 注释的端口矩阵与环境属性）确认该 job 部署端口对应的环境，再按 `references/troubleshooting.md` §4 触发 | 环境属性经用户确认；job 文案不作数 |
 | "REST 操作 Jenkins 报 403 / 跑 Script Console" | `references/troubleshooting.md` §4 | — |
 | "部署完还是旧版本 / Deploy 段怎么写" | `references/pipeline-authoring.md` §2 要点 | 部署后冒烟通过 |
 | "控制器容器起不来 / 匿名可读 / nginx 502" | **换 `jenkins-controller` 技能** | — |
