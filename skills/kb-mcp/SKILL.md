@@ -38,7 +38,7 @@ requires-optional: [kb-flow, kb-distill, doc-map-manager, skill-creator-v2]
 
 | 工具 | 入参 | 返回 |
 |---|---|---|
-| `kb_search` | `query, top(≤20), with_docmap` | 带 provenance 的命中：路径/doc_type/标题/来源 URL/时间戳/引句/score |
+| `kb_search` | `query, top(≤20), with_docmap, domain（可选，单值或逗号分隔多值）` | 带 provenance 的命中：路径/doc_type/domain/标题/来源 URL/时间戳/引句/score |
 | `kb_fetch` | `path`（相对 KB 根） | 条目全文（防路径逃逸，上限 1MB） |
 | `kb_stats` | — | KB 根/模型/文件与 chunk 统计/doc_type 分布 |
 | `kb_list` | `source, doc_type, limit(≤200)` | 语料清单，带索引状态标注（✓ 已索引 / ⚠ 未索引） |
@@ -51,6 +51,8 @@ requires-optional: [kb-flow, kb-distill, doc-map-manager, skill-creator-v2]
   就是让 agent 跑 kb-rag 的索引命令（用法见 kb-rag 技能 SKILL.md 第一屏）
 - **读的是 KB 派生层** —— 引用事实时一手（article/transcript）优先，study-note 标「据学习笔记」
   （权威级表见 kb-distill `references/collection-entry-contract.md`）
+- **domain 只做透传** —— 过滤与同条去重都在 kb-rag 做，本层不复制检索逻辑；
+  domain 取值来自 KB 条目 frontmatter 的 `domain` 字段（受控枚举，缺失按「通用」）
 - **报错可自释** —— 配置缺失/路径逃逸/依赖缺失都会在 error 文本里给出要加的键或命令
 
 ## §5 参考文件

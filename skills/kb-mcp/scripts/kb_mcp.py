@@ -7,7 +7,7 @@
 # ///
 """kb-mcp — 知识库 MCP 服务器（stdio 薄壳）：把 kb-rag 的检索面暴露成 3 个工具。
 
-  kb_search(query, top?, with_docmap?)  语义检索（带 provenance）
+  kb_search(query, top?, with_docmap?, domain?)  语义检索（带 provenance；domain 单值或逗号分隔多值）
   kb_fetch(path)                        取 KB 条目全文
   kb_stats()                            语料概览（文件/chunk/来源统计）
 
@@ -127,9 +127,12 @@ class RagResident:
                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
         return self.proc
 
-    def query(self, kb_root: Path, query: str, top: int) -> list:
+    def query(self, kb_root: Path, query: str, top: int, domains: list[str] | None = None) -> list:
         proc = self._ensure(kb_root)
-        proc.stdin.write(json.dumps({"query": query, "top": top}, ensure_ascii=False) + "\n")
+        payload = {"query": query, "top": top}
+        if domains:  # 只在真要过滤时才带字段（默认线格式与加 domain 前一致）
+            payload["domain"] = ",".join(domains)
+        proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
         proc.stdin.flush()
         timer = threading.Timer(180, proc.kill)
         timer.start()
@@ -151,11 +154,19 @@ mcp = FastMCP("kb-mcp")
 
 
 @mcp.tool()
-def kb_search(query: str, top: int = 5, with_docmap: bool = False) -> str:
-    """知识库语义检索。返回带 provenance 的命中列表（路径/doc_type/标题/来源URL/时间戳/引句/score）。"""
-    data = {"hits": _RESIDENT.query(kb_root(), query, max(1, min(top, 20)))}
+def kb_search(query: str, top: int = 5, with_docmap: bool = False, domain: str = "") -> str:
+    """知识库语义检索。返回带 provenance 的命中列表（路径/doc_type/标题/来源URL/时间戳/引句/score）。
+
+    domain 可选：内容领域过滤，单值或逗号分隔多值（如 "编码" / "编码,调研"）；
+    取值来自 KB 条目 frontmatter 的 domain 字段（受控枚举，见 kb-distill 契约文档）。
+    """
+    domains = [d.strip() for d in domain.split(",") if d.strip()]
+    data = {"hits": _RESIDENT.query(kb_root(), query, max(1, min(top, 20)), domains)}
     if with_docmap:  # 关键词腿走 CLI 慢路径（无模型加载，通常够快）
-        data["docmap"] = run_rag("search.py", ["-q", query, "--kb", str(kb_root()), "--top", "5", "--with-docmap"]).get("docmap")
+        args = ["-q", query, "--kb", str(kb_root()), "--top", "5", "--with-docmap"]
+        if domains:
+            args += ["--domain", ",".join(domains)]
+        data["docmap"] = run_rag("search.py", args).get("docmap")
     return json.dumps({"ok": True, "data": data}, ensure_ascii=False)
 
 
