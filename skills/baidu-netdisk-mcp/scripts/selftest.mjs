@@ -362,7 +362,47 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   eq('同步表 sha256 不出现完整 16 位', md.includes('abcdef0123456789'), false);
   eq('同步表表头齐全', md.includes('| 角色 | 本地路径 | 网盘路径 | 大小 | sha256 | 上传时间 |'), true);
   eq('同步表有汇总行', md.includes('共 2 个模型'), true);
+
+  // ---- 分卷包的幂等键（真实翻车：已迁的 17GB 大模型被重传了一次） ----
+  // 台账里分卷包记的是 `foo.zip.001`，查的键是 `foo.zip` —— 不归一化就永远匹配不上。
+  const sdir = mkdtempSync(join(tmpdir(), 'bnm-split-led-'));
+  const sf = join(sdir, 'ledger.jsonl');
+  writeFileSync(sf, JSON.stringify({
+    ts: 't1', op: 'migrate', model: 'D:\\m\\big.safetensors', role: 'diffusion',
+    remote: '/apps/bdpan/model-backup/diffusion/big.zip.001',
+    remotes: ['/apps/bdpan/model-backup/diffusion/big.zip.001', '/apps/bdpan/model-backup/diffusion/big.zip.002'],
+    upload_bytes: 1024, upload_speed_bps: 100, sha256: 'aaaa',
+  }) + '\n');
+  eq('分卷包按基名能查到（否则幂等失效）',
+    !!ledgerHasRemote(sdir, '/apps/bdpan/model-backup/diffusion/big.zip'), true);
+  eq('分卷包按 .001 也能查到',
+    !!ledgerHasRemote(sdir, '/apps/bdpan/model-backup/diffusion/big.zip.001'), true);
+  eq('别的模型查不到', ledgerHasRemote(sdir, '/apps/bdpan/model-backup/diffusion/other.zip'), null);
+  rmSync(sdir, { recursive: true, force: true });
+
   rmSync(ldir, { recursive: true, force: true });
+}
+
+// ---- 反例清单的条数不许漂 ----
+// 这条是机器可判定的，所以做成断言而不是靠人记得改文档
+// （真实翻车：文档写「19 + 14 = 33」，实际已经是 20 + 14 = 34，没人发现）。
+{
+  const { readFileSync } = await import('node:fs');
+  const { join: j } = await import('node:path');
+  const { fileURLToPath: fu } = await import('node:url');
+  const refDir = j(fu(new URL('../references/', import.meta.url)));
+  const count = (f) => (readFileSync(j(refDir, f), 'utf8').match(/^### ❌/gm) || []).length;
+  const api = count('counter-examples.md');
+  const rt = count('counter-examples-runtime.md');
+  eq('反例条数（网盘与用法）= 20', api, 20);
+  eq('反例条数（脚本与运行时）= 16', rt, 16);
+  const skill = readFileSync(j(refDir, '..', 'SKILL.md'), 'utf8');
+  const index = readFileSync(j(refDir, 'INDEX.md'), 'utf8');
+  for (const [name, txt] of [['SKILL.md', skill], ['references/INDEX.md', index]]) {
+    eq(`${name} 写了网盘反例条数 ${api}`, txt.includes(`${api} 条`), true);
+    eq(`${name} 写了脚本反例条数 ${rt}`, txt.includes(`${rt} 条`), true);
+    eq(`${name} 写了合计 ${api + rt}`, txt.includes(`${api + rt}`), true);
+  }
 }
 
 console.log(`${failed ? 'FAIL' : 'OK'}：${passed} 通过，${failed} 失败`);

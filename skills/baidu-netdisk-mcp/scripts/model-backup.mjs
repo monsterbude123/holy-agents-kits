@@ -278,6 +278,10 @@ function rmrf(p) {
 // 台账里查这条远端是否已经迁过（**只读尾部** —— 台账只增不减，全读会撑爆内存）。
 // 有了它，migrate 才是幂等的：中途挂了重跑不会重复传，
 // 两条并行的迁移任务也不会抢同一个模型。
+//
+// **分卷的键要对齐**：分卷包的台账记的是 `foo.zip.001`，而查的键是 `foo.zip` ——
+// 不归一化的话分卷包永远匹配不上，幂等形同虚设（实测：已迁的 17GB 大模型被重传了一次）。
+const stripPartSuffix = (p) => String(p || '').replace(/\.\d{3}$/, '');
 function ledgerHasRemote(work, remote) {
   const f = join(work, 'ledger.jsonl');
   if (!existsSync(f)) return null;
@@ -290,9 +294,13 @@ function ledgerHasRemote(work, remote) {
     let text = buf.toString('utf8');
     if (want < size) { const nl = text.indexOf('\n'); text = nl >= 0 ? text.slice(nl + 1) : ''; }
     const lines = text.split('\n').filter(Boolean);
+    const key = stripPartSuffix(remote);
     for (let i = lines.length - 1; i >= 0; i--) {
       let e; try { e = JSON.parse(lines[i]); } catch { continue; }
-      if (e && e.remote === remote && e.upload_bytes) return e;
+      if (!e) continue;
+      const hit = stripPartSuffix(e.remote) === key
+        || (Array.isArray(e.remotes) && e.remotes.some((r) => stripPartSuffix(r) === key));
+      if (hit && e.upload_bytes) return e;
     }
   } catch { /* 台账坏了不该挡住迁移 */ }
   return null;
@@ -603,7 +611,7 @@ function cmdMigrate() {
     const parts = splitPack(packPath, PART_MAX);
     const files = parts || [packPath];
     const remotes = [];
-    let uploadBytes = 0, uploadSecs = 0, upSha = null;
+    let uploadBytes = 0, uploadSecs = 0, upSha = null, anySkipped = false;
     try {
       for (let i = 0; i < files.length; i++) {
         const rp = parts ? `${remote}.${String(i + 1).padStart(3, '0')}` : remote;
@@ -612,7 +620,11 @@ function cmdMigrate() {
         uploadBytes += up.bytes || 0;
         uploadSecs += up.seconds || 0;
         upSha = upSha || up.sha256;
-        say(`  ↑ ${basename(files[i])} → ${rp} · ${human(up.bytes)} · ${up.seconds}s · ${(up.speed_bps / 1024 / 1024).toFixed(1)}MB/s`);
+        // 远端已有同名同尺寸文件 → 传输层跳过了这次上传：**远端的字节是上次传的那份**，
+        // 与这次重新打包出来的字节（manifest 带 created_at，sha256 不同）不是同一份。
+        // 所以必须标记出来，同步表据此选「真传过」的那条记录。
+        if (up.skipped) anySkipped = true;
+        say(`  ↑ ${basename(files[i])} → ${rp} · ${human(up.bytes)} · ${up.seconds}s · ${(up.speed_bps / 1024 / 1024).toFixed(1)}MB/s${up.skipped ? '（远端已存在同尺寸文件，本次未传）' : ''}`);
       }
     } catch (e) {
       say(`[FAIL] 上传中断：${e.message}`);
@@ -623,9 +635,10 @@ function cmdMigrate() {
     const entry = {
       ts: new Date().toISOString(), op: 'migrate', model: g.model,
       role: classify(root, g.model, roleOverride).role,
-      remote: remotes[0], remotes, pack: packPath,
+      remote, remotes, pack: packPath,     // remote 记**基名**（分卷的 .001/.002 在 remotes 里）
       bytes: packBytes, upload_bytes: uploadBytes,
       sha256: packSha, parts: parts || null,
+      upload_skipped: anySkipped || undefined,
       files: p.manifest.files, seconds: +((Date.now() - t0) / 1000).toFixed(1),
       upload_seconds: +uploadSecs.toFixed(1),
       upload_speed_bps: uploadSecs ? Math.round(uploadBytes / uploadSecs) : null,
@@ -681,16 +694,24 @@ function cmdSyncTable() {
   const dir = resolve(opt.dir || DEFAULT_WORK);
   const f = join(dir, 'ledger.jsonl');
   if (!existsSync(f)) { say('台账不存在: ' + f); return { table: f, rows: [], md: '' }; }
-  // 台账只增不减：同一 remote 可能有多条，取**最后**一条。
-  const seen = new Map();
+  // 台账只增不减：同一个模型可能有多条（重跑/重打包）。
+  // 选哪条要看**远端现在到底是什么字节**：
+  //   真传过的（upload_speed_bps > 0）才是远端那份；
+  //   速度为 0 = 传输层发现远端已有同尺寸文件、**根本没传** → 远端还是上次那份字节。
+  // 所以优先选「真传过」的记录，而不是单纯取最后一条。
+  const base = (p) => String(p || '').replace(/\.\d{3}$/, '');
+  const best = new Map();
   for (const line of readFileSync(f, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     let e; try { e = JSON.parse(line); } catch { continue; }
     if (!e || !e.remote) continue;
-    seen.set(e.remote, e);
+    const key = base(e.remote);
+    const real = (e.upload_speed_bps || 0) > 0 && !e.upload_skipped;
+    const cur = best.get(key);
+    if (!cur || (real && !(cur.upload_speed_bps > 0 && !cur.upload_skipped))) best.set(key, e);
   }
-  const rows = [...seen.values()].map((e) => ({
-    local: e.model || '', role: e.role || '', remote: e.remote,
+  const rows = [...best.values()].map((e) => ({
+    local: e.model || '', role: e.role || '', remote: base(e.remote),
     parts: (e.remotes || []).length || 1,
     bytes: e.bytes || 0, sha256: e.sha256 || '', ts: e.ts || '',
   })).sort((a, b) => (a.role || '').localeCompare(b.role || '') || a.local.localeCompare(b.local));
