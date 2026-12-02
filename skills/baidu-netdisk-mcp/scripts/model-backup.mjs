@@ -297,9 +297,11 @@ function rmrf(p) {
   try { rmSync(p, { recursive: true, force: true }); } catch {}
 }
 
-// 台账里查这条远端是否已经迁过（**只读尾部** —— 台账只增不减，全读会撑爆内存）。
-// 有了它，migrate 才是幂等的：中途挂了重跑不会重复传，
-// 两条并行的迁移任务也不会抢同一个模型。
+// 台账里查这条远端是否已经迁过（**整读**：它是幂等回查的唯一事实源，只读尾部窗口会在大台账
+// （几百个模型、每条 1–2KB）下漏判早期条目——重跑整包重传，恰在最需要幂等的大库场景失效；
+// 现实台账 MB 级，整读无内存风险）。
+// 有了它，migrate 在串行重跑下幂等：中途挂了重跑不会重复传
+// （上传窗口内台账无记录，回查不提供并行任务的互斥）。
 //
 // **分卷的键要对齐**：分卷包的台账记的是 `foo.zip.001`，而查的键是 `foo.zip` ——
 // 不归一化的话分卷包永远匹配不上，幂等形同虚设（实测：已迁的 17GB 大模型被重传了一次）。
@@ -308,14 +310,7 @@ function ledgerHasRemote(work, remote) {
   const f = join(work, 'ledger.jsonl');
   if (!existsSync(f)) return null;
   try {
-    const size = statSync(f).size;
-    const want = Math.min(size, 256 * 1024);
-    const buf = Buffer.allocUnsafe(want);
-    const fd = openSync(f, 'r');
-    try { readSync(fd, buf, 0, want, size - want); } finally { closeSync(fd); }
-    let text = buf.toString('utf8');
-    if (want < size) { const nl = text.indexOf('\n'); text = nl >= 0 ? text.slice(nl + 1) : ''; }
-    const lines = text.split('\n').filter(Boolean);
+    const lines = readFileSync(f, 'utf8').split('\n').filter(Boolean);
     const key = stripPartSuffix(remote);
     for (let i = lines.length - 1; i >= 0; i--) {
       let e; try { e = JSON.parse(lines[i]); } catch { continue; }

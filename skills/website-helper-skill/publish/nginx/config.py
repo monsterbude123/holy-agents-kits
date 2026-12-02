@@ -50,8 +50,12 @@ server {{
 
     ssl_certificate     /etc/letsencrypt/live/{server_name}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/{server_name}/privkey.pem;
-    include /etc/letsencrypt/options-ssl-nginx.conf;
-    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+    # 内联 TLS 参数（等效 certbot options-ssl-nginx.conf）：certonly 不生成
+    # /etc/letsencrypt/options-ssl-nginx.conf 与 ssl-dhparams.pem（只有 nginx 安装器插件才写它们），
+    # 模板引用它们在全新机器上必 nginx -t emerg；内联后 certonly 即可独立走到 443 块启用。
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305";
+    ssl_prefer_server_ciphers off;
 
     root {webroot};
     index index.html index.htm;
@@ -131,8 +135,10 @@ server {{
 
     ssl_certificate     /etc/letsencrypt/live/{server_name}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/{server_name}/privkey.pem;
-    include /etc/letsencrypt/options-ssl-nginx.conf;
-    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+    # 内联 TLS 参数，理由同上：certonly 不生成被引用的两个 letsencrypt 配置文件
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305";
+    ssl_prefer_server_ciphers off;
 
 {location}
     access_log /var/log/nginx/{server_name}-access.log;

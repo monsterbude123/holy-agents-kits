@@ -20,8 +20,10 @@ requires-optional: [git-selective-branch-sync]
 ## 粒度模型
 
 - **理解的单位 = 双方变更集**：提交信息/PR/issue 回答「为什么改」。
-- **读的单位 = 文件级双方 diff，一次读全**：`git diff <merge-base>...HEAD -- <file>` 与
-  `git diff <merge-base>...MERGE_HEAD -- <file>` 回答「怎么改的」。双方全文（`git show`）是兜底：
+- **读的单位 = 文件级双方 diff，一次读全**：merge 态 `git diff <merge-base>...HEAD -- <file>` 与
+  `git diff <merge-base>...MERGE_HEAD -- <file>`；rebase 态没有 MERGE_HEAD（报
+  `fatal: bad revision`），对侧换成正在重放的那个提交：`git show REBASE_HEAD -- <file>`
+  （单提交变更集），我方一侧仍是 `git diff <merge-base>...HEAD -- <file>`。双方全文（`git show`）是兜底：
   变更 diff 读不出结构关系（整段重排/函数搬家）时才拉。
 - **改的单位 = 文件**：一个文件的全部冲突 hunk 一次解完；hunk 间有耦合（此处定义、彼处使用）整文件一起定。
 - **hunk 只是核对项**：解算时当清单用，收尾自检每个 marker 都必须有着落。
@@ -42,10 +44,12 @@ requires-optional: [git-selective-branch-sync]
      **只有这种场景**才可 `git checkout HEAD -- <涉及文件>` 还原工作区交还主人；**别的场景**
      他人 WIP 躺在工作区时 NEVER checkout——那会真丢。（实测 →
      [real-cases.md](references/real-cases.md) 案例五）
-   - 合并前预演：`git merge-tree --write-tree --name-only HEAD <other>` 一次拿到
-     冲突文件 + 自动合并成功文件两份清单。
-   - 已在合并中：两侧都改过的文件 = `comm -12 <(git diff --name-only <base>...HEAD | sort) <(git diff --name-only <base>...MERGE_HEAD | sort)`，
-     这份清单 = 真冲突 + 自动合并成功的风险区，后续第 3 步逐文件核对就按它走。
+   - 合并前预演（需 git ≥ 2.38）：`git merge-tree --write-tree --name-only HEAD <other>`
+     **只给冲突清单**——干净自动合并的文件在输出里零痕迹（git 2.48.1 实测：两侧改同文件相邻不同行时
+     带/不带 `--name-only` 都只输出树 OID），别指望它拿「自动合并成功」面。
+   - 风险区（真冲突 + 自动合并成功的两侧都改过的文件）一律用 **comm -12 交集法**求：
+     预演态 `comm -12 <(git diff --name-only <base>...HEAD | sort) <(git diff --name-only <base>...<other> | sort)`；
+     已在合并中把 `<other>` 换成 `MERGE_HEAD`。后续第 3 步逐文件核对就按这份清单走。
 
 2. **溯源双方，一次读全** —— 先读提交信息/PR/issue 弄清双方各自的变更集意图；
    再逐文件一次读全双方变更 diff。到这一步，双方「为什么改」与「怎么改的」都已到手，
@@ -64,7 +68,7 @@ requires-optional: [git-selective-branch-sync]
    逻辑单元，该函数的合并结果必须完整读一遍——
    ```bash
    git diff <base>...HEAD       -- <file> | grep -E '^@@'   # 两侧 hunk 头（git 自带所在函数）
-   git diff <base>...MERGE_HEAD -- <file> | grep -E '^@@'
+   git diff <base>...MERGE_HEAD -- <file> | grep -E '^@@'   # rebase 态：本行对侧换 git show REBASE_HEAD -- <file>
    ```
    读的时候重点核对**注释、文档字符串、常量名、日志文案是否还在描述它旁边的取值**：
    两侧改的是相邻不同行时 git 逐行互不重叠就自动合并，「A 侧的注释 + B 侧的取值」会静默共存
