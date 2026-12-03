@@ -20,7 +20,7 @@
 自建一个**零依赖 Node ESM 脚本**（Node ≥ 20.12 原生 fetch），理由：
 
 1. 核心需求只是「单页 HTML + 页内图片 + 元数据 + zip」，fetch + 字符串处理就够，
-   自建部分很小，且产物契约（来源文件夹/sidecar/zip/.sha256）与 social-media-download 一致，
+   自建部分很小，且产物契约（来源文件夹/sidecar/zip/.sha256）与 social-media-video-download 一致，
    两类采集在「Web 采集/视频采集」根目录下体验统一
 2. 微信特有知识（data-src、防盗链 Referer、验证页识别）来自 GitHub 调查结论，
    写死在 references，不靠运行时盲试

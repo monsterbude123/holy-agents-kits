@@ -11,8 +11,10 @@ const FEEDBACK_URL = "https://github.com/monsterbude123/holy-agents-kits/issues/
 const DEFAULT_TARGET = path.join(os.homedir(), ".agents", "skills");
 // 机器相关的产物不进包：node_modules / .venv 的路径是绝对路径，拷到别的机器就是坏的
 // （装完跑 `scripts/setup-env.sh install-deps --lang <lang>` 在本机重建）
-const SKIP_NAMES = new Set(["node_modules", "__pycache__", ".git", ".venv", ".mypy_cache", ".ruff_cache", ".pytest_cache"]);
+const SKIP_NAMES = new Set(["node_modules", "__pycache__", ".git", ".venv", ".mypy_cache", ".ruff_cache", ".pytest_cache", ".env"]);
 // config.json 是机器本地的运行时事实（端口/路径/插件构建），覆盖它会把目标机器的配置改成别人的
+// .env 同理：它是技能的第三级配置位（系统环境变量 > 项目 .agents/.env > 技能目录 .env），
+// 不保护它，每次 install --force 都会静默清掉用户在该技能目录里的配置。
 const SKIP_FILES = new Set(["config.json"]);
 
 function usage() {

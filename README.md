@@ -147,6 +147,10 @@ mindmap
       微信文章一等公民
       sidecar 契约与 zip 校验
       采集与学习解耦
+    social-media-video-download
+      链接直下免装插件
+      抖音无头 Chrome / B站 yt-dlp
+      作者文件夹 + sidecar 元数据
     kb-distill
       采集条目蒸馏成语料
       trafilatura 抽正文
@@ -202,6 +206,7 @@ mindmap
 | `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show 六工具薄壳，驻留会话热查询，路径逃逸防护；检索逻辑在 kb-rag、运营逻辑在 kb-flow | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
 | `kb-flow` | 知识库流水线编排：kb.mjs 一条命令串 采集→蒸馏→双索引→混合检索，流程纪律与全局配置契约的可见面；纯转发零业务逻辑 | 「知识库流水线」「入库知识库」「知识库检索」「重建索引」「跑一遍知识库」 |
 | `web-harvest` | 网页采集存档：原站内容原样爬回本机（原始 HTML + 图片资产 + metadata sidecar + zip 包），微信公众号一等公民；只管采集，与学习解耦 | 「爬微信文章」「采集这个网页」「存档这个链接」「离线保存文章」 |
+| `social-media-video-download` | 社媒视频下载采集：抖音/B站/百度链接直下（按作者分文件夹 + Civitai 式同名 .json 元数据 sidecar + 封面），抖音走独立无头 Chrome、B站复用 yt-dlp；只管下载与元数据采集，不做内容分析 | 「下载抖音」「下载B站」「下载百度视频」「b23.tv」「BV号」「无水印」「图集下载」「发链接给 Agent」 |
 
 KB 四件套互相边界：`web-harvest`/`media-study` 只管采集与学习笔记，`kb-distill` 只管网页条目→markdown 的格式归一，`kb-rag` 只管段落级向量检索（导航级归 doc-map-manager），`kb-mcp` 只是接口面不含逻辑；统一契约见 kb-distill 的 collection-entry-contract。
 
@@ -242,7 +247,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 三十一个技能分别做什么
+## 三十二个技能分别做什么
 
 ### analysis-codegraph —— 按符号查代码
 
@@ -432,6 +437,12 @@ npx holy-agents-kits install jenkins-cli --force
 
 **边界**：只管采集，学习/摘要/markdown 转换归学习技能，两边不耦合；JS 渲染页需先经浏览器拿到渲染后完整 HTML。
 
+### social-media-video-download —— 社媒视频下载采集
+
+**做什么**：给一个抖音/B站/百度视频链接（短链、完整链接、BV/av 号、含 emoji 的分享文本、百度 vsearch 聚合页均可）直接下载到配置目录：按作者分文件夹 + Civitai 式同名 `.json` 元数据 sidecar（作者/标题/标签/原链/时长/大小/SHA-256）+ 同名封面；不装浏览器扩展、不碰用户日常浏览器会话。stdout 一行 JSON 契约。
+
+**边界**：只管下载与元数据采集，内容分析与学习加工归学习技能；B站高画质需用户手动导出 cookies（永不自动读浏览器登录态）；抖音风控兜底靠人工过验证与外部 CDP 接缝，不做批量。
+
 ## 仓库结构
 
 ```
@@ -467,7 +478,8 @@ holy-agents-kits/
 │   ├── kb-distill/                 SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-rag/                     SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-mcp/                     SKILL.md + references/ + scripts/kb_mcp.py + .env.example
-│   └── kb-flow/                    SKILL.md + references/（流水线全景）+ scripts/kb.mjs + test/
+│   ├── social-media-video-download/ SKILL.md + references/（平台排错与风控兜底）+ scripts/（路由 + 三平台 + 端口自测）
+│   ├── kb-flow/                    SKILL.md + references/（流水线全景）+ scripts/kb.mjs + test/
 ├── bin/cli.js                      安装器（零依赖）
 ├── FEEDBACK.md                     issue 上报入口与必填信息
 └── package.json
@@ -511,6 +523,7 @@ npx holy-agents-kits feedback
 | `generic-storage-sync` | Node ≥ 18 与可写的缓冲盘；介质端点、保留策略、TTL 全部走项目根 `.agents/.env`；第三方网盘驱动须跑通技能自带合规套件 |
 | `website-helper-skill` | 一台可部署的服务器与可控 DNS 的域名（HTTPS 证书自动申请）；凭据只从仓库根 `.agents/.env` 读取，绝不回显 |
 | `web-harvest` | 本机 Node（采集脚本零 npm 依赖，自带单元测试）；JS 渲染页需先经浏览器拿到渲染后完整 HTML |
+| `social-media-video-download` | Node ≥ 22（脚本用全局 WebSocket）；抖音路线需本机 Chrome/Chromium（自动探测 Windows/macOS/Linux）；B站路线需 yt-dlp 与 ffmpeg（DASH 音视频合流） |
 | `media-study` | 宿主已有的媒体工具（video-agent-kit / video2code / 多模态 ASR / OCR / ffmpeg 降级）；既无 ASR 又无字幕文件时才停下报告 |
 | `kb-distill` · `kb-rag` · `kb-mcp` | Python 环境（`uv run`）；`kb-rag` 与 `kb-mcp` 的检索子进程需装 chromadb 与 sentence-transformers |
 | `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` · `study-plan` · `win-shell-craft` · `gate-craft` · `adversarial-design-review` | 纯方法论/自带脚本技能；死引用/文档底线门禁的脚本模板随 `vibe-coding-standards` 分发，落到项目里再按项目路径改；`codebase-slimming` 的语义判定委托 `vscode-backend` |
