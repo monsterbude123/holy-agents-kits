@@ -1,6 +1,6 @@
 ---
 name: win-shell-craft
-description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23。
+description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符。
 owns: [win-shell-craft]
 requires-skills: []
 requires-optional: []
@@ -31,6 +31,7 @@ requires-optional: []
 | 复跑/重建长驻服务（演练/冒烟/批跑） | **MUST** 起新代前 `ps -eo pid,cmd` 清点并清掉旧代进程——残留旧进程占端口、继续消费/写库，与新代互扰，表现为「改了行为不变」；清理按 pkill 行防自匹配 |
 | 宿主侧 SQL 断言用 psql 变量（`-v` + `:var`） | **NEVER** 依赖 psql 变量插值配合 `-c`——`-c` 参数不做变量替换，`:var` 原样进服务端报 `syntax error at ":"`；宿主侧先算好值拼入，或 SQL 落文件走 `-f` |
 | SQL/断言文本经多层引号传 `bash -lc` | **NEVER** 把含引号 SQL 塞进外层单引号串——内层引号被剥，SQL 语义静默改变（双写 `''` 经 eval 同被剥）；**MUST** 宿主侧先算数值、脚本只比数字，复杂 SQL 落文件 `-f` |
+| PowerShell 拿 `-replace` 往命令串里填占位符 | **NEVER** 用短占位符（如 `TS`）——`-replace` 默认**大小写不敏感**且替换整条命令串里的全部命中，会把参数名一起改坏（实测把 ffmpeg `fontsize=22` 改成 `fon56ize=22` → `Error applying option 'fon56ize'`）；**MUST** 用 `-creplace`、`.Replace()`（.NET 方法，区分大小写），或占位符用 `__TS__`/`%%TS%%` 这种不会与参数名撞车的形式 |
 | 长任务输出走 `cmd | tail -N` 管道 | **NEVER** 把 tail 的中间沉默当「挂死」——管道攥着输出到 EOF 才吐，任务在正常跑也表现为 0 字节（实测假死 111 分钟）；**MUST** 后台长任务输出**直接重定向到文件**、不接管道（汇报给该文件绝对路径、逐轮读尾部；真要过滤先落盘再筛），并巡查**真状态源**（容器内进程/DB 计数/端口），不是被缓冲的日志 |
 | 前台 `sleep ≥25s` 的等待 | **NEVER** 用一串短 sleep 拼出长等待绕拦截——执行环境/工具层会拦（不是 OS 行为）；**MUST** 轮询循环（`until <check>; do sleep 2; done`）放后台任务，或把等待写进被验证脚本内部 |
 | 容器编排调试（docker exec 断言） | **MUST** 先探测再分工：默认**业务容器里没有 docker/psql 等运维 CLI**，docker 断言/SQL 查询在宿主侧执行，业务 curl 在容器内执行——先 `docker exec <容器> which docker psql` 实测再写脚本 |

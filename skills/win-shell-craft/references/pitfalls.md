@@ -126,3 +126,18 @@
 
 - **教训**：探活断言看响应码（`-w '%{http_code}'`），不看 curl rc；rc=23 在 mingw64 curl + `/dev/null`
   组合是写侧噪声。要丢弃响应体就 `-o NUL`（Windows 空设备）或 `>/dev/null`（bash 层重定向）。
+
+## 14 PowerShell `-replace` 大小写不敏感，把命令串参数名一起改坏（2026-12-02 实战）
+
+- **当时以为**：ffmpeg 报 `Error applying option 'fon56ize' to filter 'drawtext': Option not found`
+  是滤镜语法写错了，往 ffmpeg 侧排查。
+- **实际是**：PowerShell 的 `-replace` **默认不区分大小写**（等价 `-ireplace`）。占位符 `TS`
+  连带命中命令串里的参数名：`-replace 'TS','56'` 把 `fontsize=22` 改成 `fon56ize=22`；
+  `fontfile` 路径里含 `ts` 也会被改。
+- **复现**：`'x=6:y=3:fontsize=22' -replace 'TS','56'` → `x=6:y=3:fonsze...`（`fon56ize`）。
+- **对策**（三种，实测都有效）：
+  ① `-creplace`（区分大小写）；② 占位符用 `__TS__` / `%%TS%%` 这类不会与参数名撞车的形式；
+  ③ `.Replace('__TS__', "$t")`（.NET 方法，恒区分大小写）。
+- **教训**：所有「PowerShell 里拼好命令串再替换占位符」的场景都会中招，不限于 ffmpeg
+  （curl 请求头、docker run 参数、commit message 模板）；报错指向「工具不认识的选项」时，
+  先怀疑占位符替换把参数名改了，别往工具自身 bug 方向排查。
