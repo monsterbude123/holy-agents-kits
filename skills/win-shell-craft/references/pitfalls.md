@@ -108,3 +108,21 @@
   ③ **看错了**：管道缓冲造成「没输出」的假象 → 长链输出直接重定向到文件，再轮询读文件尾部。
   仓库侧已把①②做成机器判定（仓根 `run-tests.mjs`：两级看门狗 + 隔离复跑 + 退出码三态
   0 全过 / 1 用例失败 / 2 环境错误）。
+
+## 13 mingw64 curl `-o /dev/null` 假失败 rc=23（2026-12-02 实战）
+
+- **当时以为**：`curl -o /dev/null` 健康探活 rc=23 = 服务挂了，去排查服务。
+- **实际是**：mingw64 构建 curl（8.12.1 x86_64-w64-mingw32）把 `/dev/null` 当**当前盘根下的字面路径**
+  `\dev\null` 去打开，写失败 → CURLE_WRITE_ERROR(rc=23)；请求本身已成功（`-w '%{http_code}'` 打 200）。
+- **根因**：MSYS 假路径改写只发生在 **bash → 程序的参数层**；`/dev/null` 不是 MSYS 挂载点形态，
+  bash 原样传给 curl，curl 内部按 Windows 语义解析 → 打不开 → 写回调失败。
+- **复现三连**（Git Bash）：
+
+  ```bash
+  curl -s -m 8 -o /dev/null http://localhost:9090/-/healthy; echo $?   # → rc=23（HTTP 实际成功）
+  curl -s -m 8 -o NUL      http://localhost:9090/-/healthy; echo $?   # → rc=0 正确
+  curl -s -m 8 http://localhost:9090/-/healthy >/dev/null; echo $?     # → rc=0 正确（重定向由 bash 完成，不经 curl）
+  ```
+
+- **教训**：探活断言看响应码（`-w '%{http_code}'`），不看 curl rc；rc=23 在 mingw64 curl + `/dev/null`
+  组合是写侧噪声。要丢弃响应体就 `-o NUL`（Windows 空设备）或 `>/dev/null`（bash 层重定向）。
