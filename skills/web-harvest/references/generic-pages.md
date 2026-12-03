@@ -24,5 +24,5 @@
 
 某个站采集屡屡失败时：先看 `troubleshooting.md` 的「查 GitHub」路径找现成结论，
 再判断是「通用路线小修」（如补一个图片域名的 Referer 规则，改 harvest.mjs 的 refererFor）
-还是「该站值得独立路线」（结构特殊、反爬强）。后者按 social-media-download 的
+还是「该站值得独立路线」（结构特殊、反爬强）。后者按 social-media-video-download 的
 「抖音独立脚本」模式拆新脚本，别把特例塞进通用路线。

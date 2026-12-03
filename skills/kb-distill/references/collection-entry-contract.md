@@ -34,7 +34,7 @@ KB 层 frontmatter（kb-entry/1）：article.md / transcript.md / note.md 头部
 | 模态 | 附加字段 | 已有载体 |
 |---|---|---|
 | 网页（weixin） | `publish_time`、`description`、`site`、`http_status`、`zip` | web-harvest metadata.json ✓ |
-| 视频 | `duration`、`platform`、`stats`（点赞/播放等） | social-media-download sidecar（字段名对齐核心集即可接入） |
+| 视频 | `duration`、`platform`、`stats`（点赞/播放等） | social-media-video-download sidecar（字段名对齐核心集即可接入） |
 | 音频 | `duration`、`transcript_file` | 待 audio-capture 落地时定 |
 | 图片 | `ocr_text_file`、`image_count` | 待 image-capture 落地时定 |
 | 蒸馏/笔记（KB 层独有） | `doc_type`、`domain`（内容领域，受控枚举）、`provenance`（回指一手条目 id+sha）、`quality` | kb-entry/1 ✓ |
@@ -80,6 +80,6 @@ KB 层 frontmatter（kb-entry/1）：article.md / transcript.md / note.md 头部
 ## 现有载体对照
 
 - web-harvest：`metadata.json`（schema `web-harvest/1`）——核心集已全齐，是契约的参考实现
-- social-media-download：Civitai 式同名 sidecar——字段名与核心集略有出入（如 原链↔url），
+- social-media-video-download：Civitai 式同名 sidecar——字段名与核心集略有出入（如 原链↔url），
   接入 KB 时在媒体侧 distill 转写一层即可，**不改它的既有格式**（两套产物同路径互相去重的机制别碰）
 - 未来 audio-capture / image-capture：落地时按本契约设计 sidecar，从源头对齐

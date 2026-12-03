@@ -4,7 +4,7 @@ description: 采集条目蒸馏技能——把 web-harvest 采集条目（raw.ht
 license: MIT
 owns: [kb-corpus-distill]
 requires-skills: []
-requires-optional: [web-harvest, kb-rag, media-study, skill-creator-v2, doc-map-manager, generic-storage-sync, knowledge-surface]
+requires-optional: [web-harvest, kb-rag, media-study, skill-creator-v2, doc-map-manager, generic-storage-sync, knowledge-surface, social-media-video-download]
 ---
 
 # kb-distill

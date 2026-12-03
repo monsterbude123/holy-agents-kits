@@ -4,7 +4,7 @@ description: 网页采集存档技能——给一个 URL（微信公众号文章
 license: MIT
 owns: [web-collection-archive]
 requires-skills: []
-requires-optional: [kb-distill, skill-creator-v2]
+requires-optional: [kb-distill, skill-creator-v2, social-media-video-download]
 ---
 
 # web-harvest
@@ -28,7 +28,7 @@ requires-optional: [kb-distill, skill-creator-v2]
 stdout 一行 JSON：`{"ok": true, "data": {...}}` / `{"ok": false, "error": "..."}`；进度与警告走 stderr。
 改解析逻辑后必跑单元测试（路径按技能实际安装位置代入）：`node --test .agents/skills/web-harvest/scripts/test/harvest.test.mjs`（仓库门禁 check-skill 也会自动跑）。
 
-## 产物结构（与 social-media-download 同一套 sidecar 契约）
+## 产物结构（与 social-media-video-download 同一套 sidecar 契约）
 
 ```
 <采集根>\                          # WEB_HARVEST_DIR，缺省 ~\Web采集；--out 优先级最高
