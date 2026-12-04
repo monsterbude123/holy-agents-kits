@@ -36,15 +36,17 @@ lint 发现用了未声明的字族。两种正解：
 - 字体文件随工程走：`@font-face` + `src: url('assets/fonts/x.woff2')`（云端渲染也能用）
 - 只有 `local('微软雅黑')` 只能在本机渲染，lint 会额外报 `font_face_local_only`
 
-## 配音偶发 `fetch failed`
+## 配音偶发 `fetch failed` / 连接被重置
 
-VoiceStudio 是本地 GPU 服务，连发合成请求时偶发连接抖动（不是后端挂了——`doctor` 能通就说明服务在）。
+VoiceStudio 是本地 GPU 服务（Docker 容器 `ghcr.io/debpalash/voicestudio`），**连发合成请求会把它压崩** —— 实测连续 50 次请求后出现过 `[WinError 10054] 远程主机强迫关闭了一个现有的连接` 与 `10061 目标计算机积极拒绝`，容器随后被 `restart: unless-stopped` 拉回。
 
-脚本已内置 3 次重试（退避 2s / 4s），多数抖动自愈。持续失败时依次查：
+脚本已内置 3 次重试（退避 2s / 4s）。持续失败时依次查：
 
 1. `voicestudio --json connection test` —— 后端是否还活着
 2. `docker ps --filter name=voicestudio` —— 容器是否 healthy（Docker Desktop 停了容器就停）
 3. 仍不通就是后端确实挂了：起 Docker Desktop 让 `restart: unless-stopped` 拉回容器
+
+⚠️ **容器重启会改变合成结果**：同一请求（同样的文本、同样的 profile、同样的参考音频）在重启前后产出**不同字节**（实测 sha256 不同）。原因是 design profile 的 `ref_text` 为空，服务端会用 ASR 自动转写参考音频并缓存，那份转写跨重启不稳定。所以**不要跨会话比较音色指标**，要比就在同一场内比。
 
 ## check 报 `first_frame_empty`
 
@@ -52,7 +54,7 @@ VoiceStudio 是本地 GPU 服务，连发合成请求时偶发连接抖动（不
 
 ## check 报 `timeline_track_too_dense`
 
-单个 HTML 里定时元素超过 6 个。拆成多个子合成文件（`compositions/*.html`），由 `index.html` 用 `data-composition-src` 挂载。
+单个 HTML 里定时元素超过 6 个。**教学片的字幕子合成每句一个定时元素，10 句就会触发这条 warning**（实测 `warningCount: 1`，其余段落 0 error / 0 warning）——这是 lint 的风格建议，不是缺陷，可以放着。要消掉就拆成多个子合成文件（`compositions/*.html`），由 `index.html` 用 `data-composition-src` 挂载。
 
 ## check 报 `nested_structure_needs_subcomposition`
 
@@ -86,43 +88,76 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 
 ## 音色每句话都在变（听着像换了个人）
 
-**原因**：不是音色 profile 失效，也不是随机抽说话人 —— profile 自带 seed，同一句重复合成逐字节相同（实测 sha256 一致）。真正的原因是**逐句独立合成**：每次调用都**重新抽一次表达**，十句话就是十种说法，耳朵判成换了个人。事后归一化只能拉齐基频与响度，压不掉表达差异；而且基频差里很大一部分是文本的自然语调（实测一条连续录音里逐句基频极差 93 Hz，比逐句合成的 52 Hz 还大），硬压等于压掉正常语调。
+**原因**：逐句独立合成时**每次调用重抽一次说话人**，十句话就是十种说法。事后 DSP 归一化只能拉齐基频与响度，压不掉表达差异；而且基频差里很大一部分是文本的自然语调，硬压等于压掉正常语调。
 
-**处置**：`narrate` 默认走**整段一次合成**（一条录音）—— 整段文本交给引擎一次渲染，同一个人连续说，表达天然连续。这也是上游自己的长旁白做法（`/generate` 的 one take；OpenAI 兼容口 `/v1/audio/speech` 同样把整段文本交给一次引擎调用）。
+**处置**：`narrate` 默认走**参考音色法**（`mode: ref-anchor`）—— 先合成一段锚点音频，之后**每一句都把这段锚点连同它的精确转写一起传回去**（`POST /generate` 的 `ref_audio` + `ref_text`）。说话人由锚点钉死，句界天然精确（一句一次调用），**不需要 ASR 对齐、不需要切句**。
 
-⚠️ **别用 `[pause]` 标记来切句**：上游会把带 `[pause]` 的文本拆成 span，**每个 span 一次引擎调用**（上游 `generation.py` 的 `_render_with_pauses`）—— 那还是逐句，只是换了个端点。
+为什么锚点自己合成、不用 profile 自带的样本：design profile 存的样本 `ref_text` 是空的，服务端会调 ASR 自动转写并缓存，而那份转写**跨容器重启不稳定**（见上文「连接被重置」）。自己合成锚点时文本已知，转写精确，条件可复现。
 
-一条录音里没有可依赖的句边界，句界这样定：
+**两条上游硬约束**（VoiceStudio 0.5.8 / OmniVoice）：
 
-1. ASR 取词级时间戳（`/v1/audio/transcriptions` + `verbose_json` + `timestamp_granularities=word`），中文是**字级**
-2. 脚本字符流与 ASR 字符流做**字符级强制对齐**（Needleman-Wunsch，容忍 ASR 错字：「递归地排」被听成「递归递排」不影响对齐）
-3. 切点吸附到真实静音（包络法找间隙），切完按包络裁掉每句首尾静音 —— 精确边界由音频自己给，不依赖 ASR 的时间精度
-4. 句间停顿由脚本的 `pause_after` 精确填上 —— 对外契约与逐句版完全一致（时间轴、narration.wav 长度都不变）
+1. OmniVoice 的 `max_ref_seconds = 20`、`ref_strategy = "best_window"`：参考音频**超过 20s** 时引擎自己挑 15s 片段，此时**传 `ref_text` 会直接 400**（`clone_ref_transcript_too_long_message`）。所以锚点要么 ≤20s 且带转写，要么 >20s 且不带 —— 代码里按锚点实测时长自动判断（`shouldSendRefText`）
+2. 锚点长度有最优点，**不是越长越好**（实测见下表）：默认 60 字（约 8~10s）
+
+**instruct 只用 profile 自己存的那份**（design 音色靠它描述说话人），绝不自己编 —— 对克隆来的真人音色凭空加描述会改掉那个人的声音。实测丢掉 instruct 会让组内一致性从 0.929 掉到 0.903。
+
+实测（10 句同场对照，WavLM x-vector 说话人相似度 + numpy YIN 基频 + ffmpeg 响度）：
+
+| 路径 | 两两余弦均值 | **最差一句** | 基频 std | 响度极差 |
+|---|---|---|---|---|
+| 现状基线（兼容口 + profile） | 0.931 | 0.843 | 14.9 | 3.25 LU |
+| **参考音色 + 保留 instruct（默认）** | 0.929 | **0.884** | **12.2** | 2.75 LU |
+| 参考音色（丢掉 instruct） | 0.903 | 0.808 | 19.8 | 2.08 LU |
+
+均值与基线持平，但**最差一句最好**、基频最稳、可复现、且免掉 ASR 切句这一整类失败。「每句话都在变」本来就是被最差那句暴露的，所以看最低值比看均值更贴题。
+
+锚点长度扫描（同场、同 instruct）：
+
+| 锚点 | 两两余弦均值 | 最差一句 | 基频 std | 响度极差 |
+|---|---|---|---|---|
+| 2.6s（1 句） | 0.911 | 0.759 | 13.5 | 2.19 LU |
+| **7.8s（3 句，默认 60 字）** | 0.907 | **0.802** | **11.3** | 2.34 LU |
+| 16.4s（5 句） | 0.871 | 0.717 | 18.5 | 2.64 LU |
 
 查 `captions.json` 的 `voice_synthesis`：
 
 | 字段 | 说明 |
 |---|---|
-| `mode` | `one-take` = 整段一次合成；`per-sentence` = 已降级到逐句合成（此时 `fallback_reason` 写明原因） |
-| `takes[]` | 每条 take 的句数 / 字符数 / 时长 / 切句方式 |
+| `mode` | `ref-anchor` = 参考音色法（默认）；`one-take` = 整段一条录音；`per-sentence` = 逐句独立合成（最后兜底） |
+| `anchor.source` | `bootstrap` = 自己用 profile 合成脚本开头若干句；`file` = 调用方给了 `--ref-audio` |
+| `anchor.ref_text_sent` | 是否真的带了转写（锚点 >20s 时为 false） |
+| `anchor.ref_text_source` | `script` = 转写就是那段脚本文本（精确）；`given` = `--ref-text`；`asr` = ASR 转写；`none` = 没有 |
+| `anchor.instruct_used` | 是否带了 profile 的 instruct |
+| `takes[]` | 只在 `one-take` 出现：每条 take 的句数 / 字符数 / 时长 / 切句方式 |
 | `takes[].split` | `asr-align` = ASR 对齐切句；`gap-fallback` = ASR 不可用或不可信，退回静音间隙切句 |
 | `takes[].align_ratio` | 脚本与 ASR 字符的对齐一致率。低于 0.6 判为「ASR 念的不是这段文本」，**不信任它**，改走间隙切分 |
-
-若确实走了降级路径（`mode: per-sentence`）：逐句合成会重抽表达，音色漂移会回来，这时靠事后归一化压一部分（基频对齐批次中位数 + 响度对齐 −16 LUFS，**不改时长**）；参数在 `voice_normalization` 里（`clamped` 列出撞限幅没收敛的句）。`--no-normalize` 连这个也关掉。
+| `fallback_reason` | 只在降级后出现：为什么降级 |
 
 | 选项 | 作用 |
 |---|---|
-| `--no-take` | 强制逐句合成路径（默认不启用） |
-| `--take-chars <N>` | 一次合成的字符上限（默认 500；上游 800 字分片、1000+ 字会退化） |
-| `--no-asr` | 不用 ASR，直接用静音间隙切句（句数多、句内长停顿时容易切偏） |
+| `--voice-mode ref\|take\|sentence` | 显式选路径（默认 `ref`） |
+| `--anchor-chars <N>` | 锚点目标字数（默认 60，约 8~10s） |
+| `--anchor-text <T>` | 直接指定锚点文本（用它合成锚点，转写就是它） |
+| `--ref-audio <file>` / `--ref-text <T>` | 直接指定参考音频与转写，不自己合成锚点 |
+| `--no-take` | 老开关，等价 `--voice-mode sentence` |
+| `--take-chars <N>` | 一条录音路径一次合成的字符上限（默认 500；上游 800 字分片、1000+ 字会退化） |
+| `--no-asr` | 不用 ASR（一条录音路径改用静音间隙切句；`--ref-audio` 不带 `--ref-text` 时也不转写） |
 | `--target-lufs <N>` | 目标积分响度（默认 −16），只作用于整条音轨 |
-| `--speed <N>` / `--num-step <N>` / `--guidance-scale <N>` | 引擎旋钮：语速 / 迭代步数（32 = 文档质量档）/ 对 profile 的贴合度 |
+| `--speed <N>` / `--num-step <N>` / `--guidance-scale <N>` | 引擎旋钮：语速 / 迭代步数（32 = 文档质量档）/ 对音色 profile 的贴合度 |
+
+**兜底链**：参考音色法 → 整段一条录音（one take，ASR 对齐切句）→ 逐句合成 + DSP 归一化。每降一级都在 `voice_synthesis.fallback_reason` 里写明原因，不静默换路径。
+
+⚠️ **别用 `[pause]` 标记来切句**：上游会把带 `[pause]` 的文本拆成 span，**每个 span 一次引擎调用**（上游 `generation.py` 的 `_render_with_pauses`）—— 那还是逐句，只是换了个端点；兼容口还会把标签当文字念出来（实测整段多 14.1s）。
+
+⚠️ **两个参数在 0.5.8 镜像里是空操作**，别指望它们：
+- `seed`：profile 自带 seed 会自动生效，显式传 `seed=42` 与不传**产出字节完全相同**（实测 sha256 一致）
+- `preprocess_prompt`：API 文档里有、请求也接受，但 0.5.8 镜像**静默忽略**（`false` 与 `true` 产出字节相同）。上游仓库的 `tts_backend.py` 已修（注释写明「used to be dropped on the floor」），但发布镜像还没带上
 
 ⚠️ 归一化**不改时长**（实测前后 duration 完全相同），所以字幕时间轴不受影响。
 
 ⚠️ `lufs_before` 指的是**原始文件**的积分响度（归一化前）；移调本身会改变 K 计权响度，所以移调后的值会与它差零点几分贝，这是正常的。
 
-⚠️ **别拿基频极差当验收指标**：这条录音的谐波分布会让自相关估计器把二次谐波当基频（实测报成 320 Hz，长时平均频谱显示真实基频约 170 Hz）。判断「像不像同一个人」用耳朵和连续性，别用 F0 极差。
+⚠️ **别拿基频极差当验收指标**：这条录音的谐波分布会让自相关估计器把二次谐波当基频（实测报成 320 Hz，长时平均频谱显示真实基频约 170 Hz）。判断「像不像同一个人」用耳朵和连续性；要看数字就用**说话人嵌入的余弦相似度**（WavLM x-vector），别用 F0 极差。
 
 ## 字幕条压住画面内容
 

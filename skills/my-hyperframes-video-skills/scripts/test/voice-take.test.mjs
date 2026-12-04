@@ -174,6 +174,46 @@ test('splitTake 用 ASR 对齐切句，并把边界吸附到真实静音', () =>
     `句界应落在句间静音附近，实际 ${out[0].end}`);
 });
 
+test('snapToGap 只向前吸，绝不往回吸', () => {
+  const gaps = [{ start: 1.0, end: 1.4 }, { start: 3.0, end: 3.2 }];
+  // 落在间隙里 → 用间隙正中
+  assert.equal(snapToGap(1.2, gaps), 1.2);
+  assert.equal(snapToGap(3.05, gaps), 3.1);
+  // 紧跟在后的间隙（0.12s 内）→ 吸进去（ASR 收尾偏早）
+  assert.equal(snapToGap(2.88, gaps), 3.1);
+  // 后面的间隙太远 → 不吸
+  assert.equal(snapToGap(2.0, gaps), 2.0);
+  // 已经在间隙之后（往回吸会把上一句的词划走）→ 不动
+  assert.equal(snapToGap(1.5, gaps), 1.5);
+});
+
+test('splitTake 不会把切点吸到句内的短停顿上', () => {
+  // 句界处**没有**停顿（第一句的语音直接接第二句的首字）；
+  // 句中有个 0.3s 的逗号停顿 —— 比吸附容差（0.25s）近，但比句间门槛（0.4s）短
+  const pcm = concat([
+    synthVoice(1.0, 150),                   // 0.00 → 1.00 第一句
+    synthVoice(0.2, 150),                   // 1.00 → 1.20 第二句首字（紧接句界，无停顿）
+    new Int16Array(Math.round(RATE * 0.3)), // 1.20 → 1.50 句内逗号停顿
+    synthVoice(1.0, 150),                   // 1.50 → 2.50 第二句其余
+  ]);
+  const sentences = [{ id: 's1', text: '第一句' }, { id: 's2', text: '第二句' }];
+  const words = [
+    { word: '第', start: 0.0, end: 0.4 },
+    { word: '一', start: 0.4, end: 0.7 },
+    { word: '句', start: 0.7, end: 1.0 },
+    { word: '第', start: 1.0, end: 1.2 },
+    { word: '二', start: 1.5, end: 2.0 },
+    { word: '句', start: 2.0, end: 2.5 },
+  ];
+  const out = splitTake({ takePcm: pcm, sampleRate: RATE, sentences, words });
+  assert.ok(out);
+  assert.equal(out[0].method, 'asr-align');
+  // 切点必须留在 ASR 给的句界（1.0s），不能被句内逗号停顿（1.35s）吸走
+  assert.ok(out[0].end <= 1.05, `切点应停在句界，实际 ${out[0].end}`);
+  // 第二句不能被砍掉开头（它的首字在 1.00→1.20）
+  assert.ok(out[1].pcm.length / RATE > 1.3, `第二句应完整，实际 ${(out[1].pcm.length / RATE).toFixed(3)}s`);
+});
+
 test('splitTake 没有 ASR 时降级到静音间隙切分', () => {
   const { pcm } = makeTake();
   const sentences = [

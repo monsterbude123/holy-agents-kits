@@ -24,8 +24,10 @@ import { alignSentences } from './align.mjs';
 // 一次投喂会退化」；这里取 500 字留出余量，同时尽量少切几次 —— 切得越多，
 // take 的接缝越多（每个 take 是一次独立的表达抽取）。
 export const DEFAULT_TAKE_CHARS = 500;
-// 边界吸附到静音的最大容差（秒）：超过就不吸，直接用 ASR 给的位置
-const SNAP_TOLERANCE = 0.25;
+// 边界吸附：切点允许**向前**挪进紧邻的停顿（ASR 收尾偏早时用），不许往回挪。
+// 向前窗口取 0.15s —— 实测 ASR 句界比真实停顿起点早 ≤ 0.12s，
+// 而句内最近的逗号停顿离句界 ≥ 0.5s，窗口卡在两者之间。
+const SNAP_FORWARD = 0.15;
 // 每句的最短时长（秒）：太短的切分说明对齐出了问题
 const MIN_SEGMENT_S = 0.08;
 
@@ -59,20 +61,30 @@ export function planTakes(segments, maxChars = DEFAULT_TAKE_CHARS) {
   return groups;
 }
 
-/** 边界吸附到附近的静音间隙（优先落在间隙正中）。t 落在某个间隙里时直接用该间隙。 */
-export function snapToGap(t, gaps, tolerance = SNAP_TOLERANCE) {
+/**
+ * 边界吸附到静音。
+ *
+ * 两条方向性规则（都是被真实数据逼出来的）：
+ *   ① **只允许向前吸**（切点挪进紧跟在它后面的停顿）。ASR 的收尾时间常常比真实停顿
+ *      起点早几十毫秒（实测 ≤ 0.12s），这时切在 ASR 位置会削掉上一个字的头。
+ *      往回吸则会把**上一句里逗号后的词**划给下一句 —— 那是把句子劈开，绝不能做。
+ *   ② **不用间隙长度当判别**：实测同一段录音里，句间停顿最短 280ms、句内逗号停顿
+ *      最长 340ms，两者重叠，长度分不开。只有「间隙起点是否紧跟在句界之后」能分。
+ *
+ * t 落在某个间隙里时直接用该间隙的正中（切在静音里，两头都不削）。
+ */
+export function snapToGap(t, gaps, opts = {}) {
+  const forward = opts.forward ?? SNAP_FORWARD;
+  for (const g of gaps) {
+    if (t >= g.start && t <= g.end) return (g.start + g.end) / 2;
+  }
   let best = null;
   for (const g of gaps) {
-    const mid = (g.start + g.end) / 2;
-    const inside = t >= g.start && t <= g.end;
-    const d = inside ? 0 : Math.min(Math.abs(mid - t), Math.abs(t - g.start), Math.abs(t - g.end));
-    if (!best || (inside && !best.inside) || (inside === best.inside && d < best.d)) {
-      best = { mid, d, inside };
-    }
+    const d = g.start - t;
+    if (d > 0 && d <= forward && (!best || d < best.d)) best = { g, d };
   }
-  if (!best) return t;
-  if (best.inside) return best.mid;
-  return best.d <= tolerance ? best.mid : t;
+  if (best) return (best.g.start + best.g.end) / 2;
+  return t;
 }
 
 /**

@@ -43,11 +43,18 @@
     { "id": "s1", "text": "…", "start": 0.0, "end": 2.3, "duration": 2.3, "audio": "s1.wav" }
   ],
   "voice_synthesis": {
-    "mode": "one-take",
-    "takes": [
-      { "index": 1, "sentences": 10, "chars": 169, "duration": 28.82, "split": "asr-align", "align_ratio": 0.985 }
-    ],
-    "note": "整段一次合成：表达连续，音色不随句子重抽"
+    "mode": "ref-anchor",
+    "anchor": {
+      "source": "bootstrap",
+      "path": "…/assets/audio/_anchor.wav",
+      "chars": 48,
+      "duration": 7.763,
+      "ref_text_sent": true,
+      "ref_text_source": "script",
+      "instruct_used": true
+    },
+    "takes": [],
+    "note": "参考音色法：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死；句界天然精确，不需要 ASR 对齐"
   },
   "voice_normalization": {
     "enabled": true,
@@ -67,19 +74,21 @@
 
 `start`/`end` 直接写进 `compositions/captions.html` 的 `data-start`/`data-duration`，以及 `compositions/points.html` 的要点出场时间。**任何地方都不该出现手写时间戳。**
 
-`voice_synthesis` 记录**走了哪条合成路径**（默认 `one-take`；失败会降级，降级原因如实写在里面）：
+`voice_synthesis` 记录**走了哪条合成路径**（默认 `ref-anchor`；失败会依次降级，降级原因如实写在里面）：
 
 | 字段 | 说明 |
 |---|---|
-| `mode` | `one-take` = 整段一次合成（一条录音）；`per-sentence` = 逐句独立合成（降级路径） |
-| `takes[]` | 每条 take：句数、字符数、时长、切句方式 |
+| `mode` | `ref-anchor` = 参考音色法（默认，每句带同一段锚点音频 + 精确转写）；`one-take` = 整段一条录音；`per-sentence` = 逐句独立合成（最后兜底） |
+| `anchor` | 只在 `ref-anchor` 出现：`source`（`bootstrap` 自己合成 / `file` 调用方给 `--ref-audio`）、`chars`、`duration`、`ref_text_sent`、`ref_text_source`（`script` / `given` / `asr` / `none`）、`instruct_used` |
+| `anchor.ref_text_sent` | 是否真的带了转写。锚点超过上游 `max_ref_seconds`（20s）时为 `false` —— 那种情况传转写会被 400 拒 |
+| `takes[]` | 只在 `one-take` 出现：每条 take 的句数、字符数、时长、切句方式 |
 | `takes[].split` | `asr-align` = ASR 词级时间戳对齐切句；`gap-fallback` = ASR 不可用/不可信，退回静音间隙切句 |
 | `takes[].align_ratio` | 脚本与 ASR 字符的对齐一致率（低于 0.6 判为不可信，不采用） |
-| `fallback_reason` | 只在 `mode: per-sentence` 时出现：为什么降级 |
+| `fallback_reason` | 只在降级后出现：为什么降级 |
 
 `voice_normalization` 是响度/基频归一化的记录。两种 `scope`：
 
-- `scope: "track"`（一条录音路径）：只把**整条音轨**的响度对齐到目标，**不移动基频**（一条录音本来就是一个连续表达，逐句对齐基频反而会压掉自然语调）。字段：`enabled` / `target_lufs` / `lufs_before` / `lufs_after` / `applied`
+- `scope: "track"`（参考音色法与一条录音路径）：只把**整条音轨**的响度对齐到目标，**不移动基频**（这两条路径的音色一致性由合成方式保证，逐句对齐基频反而会压掉自然语调）。字段：`enabled` / `target_lufs` / `lufs_before` / `lufs_after` / `applied`
 - `scope` 缺省（逐句路径）：每句各自做基频 + 响度归一化，字段如下
 
 | 字段 | 说明 |

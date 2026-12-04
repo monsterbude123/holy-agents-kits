@@ -1,15 +1,24 @@
-// 配音：一条录音（one take）为主路径，逐句合成 + 归一化为兜底。
+// 配音：参考音色法（ref-anchor）为主路径，整段一条录音与逐句合成为兜底。
 //
-// 主路径为什么是「整段一条录音」：
-//   「音色每句话都在变」的根因是**逐句独立合成** —— 每次调用重新抽一次表达，
-//   耳朵就判成换了个人。整段一次合成 = 同一个人在连续说，表达天然连续。
-//   上游自己的长旁白模式也是这么做的（/generate 的 one take；兼容口整段一次引擎调用）。
-//   逐句路径保留为兜底（后端不在线 / 脚本过长 / 对齐失败），并继续做 DSP 归一化。
+// 「音色每句话都在变」怎么修 —— 主路径为什么是**参考音色法**：
+//   根因是逐句独立合成时**每次调用重抽一次说话人**。参考音色法把同一段锚点音频
+//   连同它的精确转写（ref_audio + ref_text）喂给每一句，说话人由锚点钉死，
+//   句界天然精确（一句一次调用）—— 不需要 ASR 对齐、不需要切句、不会削字尾。
+//   锚点自己合成（取脚本开头若干句，文本已知 → 转写精确），不依赖 profile 自带样本：
+//   design profile 的样本 ref_text 是空的，服务端会调 ASR 自动转写并缓存，
+//   而那份转写**跨容器重启不稳定**（实测同一请求重启前后产出不同字节）。
 //
-// 句边界怎么来：一条连续录音里没有可依赖的静音标记 → ASR 词级时间戳做字符级
-// 强制对齐（lib/align.mjs）定位粗边界 → 吸附到真实静音 → 按包络裁掉每句首尾静音。
-// 句间停顿最终由脚本的 pause_after 精确填上，所以对外契约与逐句版完全一致
-// （时间轴逐毫秒对齐、narration.wav 长度 = 时间轴总长）。
+//   实测（10 句同场对照，WavLM x-vector 说话人相似度 + YIN 基频 + 响度）：
+//     现状基线（兼容口 + profile）      两两均值 0.931 / 最低 0.843 / 基频 std 14.9 / 响度极差 3.25 LU
+//     参考音色 + 保留 profile instruct  两两均值 0.929 / 最低 0.884 / 基频 std 12.2 / 响度极差 2.75 LU
+//     参考音色（丢掉 instruct）         两两均值 0.903 / 最低 0.808 / 基频 std 19.8 / 响度极差 2.08 LU
+//   → 均值与基线持平，但**最差一句最好**、基频最稳、可复现、且免掉 ASR 切句这一整类失败。
+//   「每句话都在变」本来就是被最差那句暴露的，所以看最低值比看均值更贴题。
+//   instruct 只用 profile 自己存的那份（design 音色靠它描述说话人），绝不自己编 ——
+//   对克隆来的真人音色凭空加描述会改掉那个人的声音。
+//
+// 兜底顺序：参考音色法 → 整段一条录音（one take，ASR 对齐切句）→ 逐句合成 + DSP 归一化。
+// 每降一级都在 captions.json 的 voice_synthesis 里写明 fallback_reason，不静默换路径。
 //
 // 关键坑：pause_after 是「句间停顿」，必须真的写进音频。
 // 只把各句音频首尾相接（无静音）会让总音轨比时间轴短，
@@ -19,6 +28,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { encodeWav, ffmpegHasFilter, measureLoudness, normalizeBatch, normalizeSegment, readWav } from './audio.mjs';
+import { MAX_REF_TEXT_SECONDS, estimateSeconds, planAnchorText, shouldSendRefText } from './anchor.mjs';
 import { planTakes, splitTake } from './take.mjs';
 
 export function resolveBin(name, envKey) {
@@ -87,6 +97,74 @@ async function postSpeech(baseUrl, key, payload, attempts = 3) {
     }
   }
   throw lastErr;
+}
+
+/**
+ * 参考音色合成：POST /generate（multipart）。
+ *
+ * 兼容口 /v1/audio/speech **没有** ref_audio 字段，所以参考音色法只能走 /generate。
+ * 这里**故意不传 profile_id**：传了服务端会自己把 profile 的参考音频、instruct、seed
+ * 重新解析一遍（实测 /generate + profile_id 的产物与兼容口不同，组内一致性也更差），
+ * 我们要的是「锚点音频 + 精确转写 + profile 自己的 instruct」这三样都由调用方钉死。
+ */
+async function postGenerate(baseUrl, key, req, attempts = 3) {
+  const form = new FormData();
+  form.append('text', req.text);
+  form.append('wav_bits', '16');
+  if (req.refAudio) form.append('ref_audio', new Blob([req.refAudio], { type: 'audio/wav' }), 'anchor.wav');
+  if (req.refText) form.append('ref_text', req.refText);
+  if (req.instruct) form.append('instruct', req.instruct);
+  for (const [k, v] of Object.entries(req.engineOpts || {})) form.append(k, String(v));
+
+  let lastErr = null;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/generate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}` },
+        body: form,
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        throw new Error(`TTS HTTP ${res.status}: ${body.slice(0, 400)}`);
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 1000 || buf.subarray(0, 4).toString('latin1') !== 'RIFF') {
+        throw new Error(`TTS 返回的不是 WAV（${buf.length} bytes）：${buf.subarray(0, 200).toString('utf8')}`);
+      }
+      return buf;
+    } catch (err) {
+      lastErr = err;
+      const msg = String((err && err.message) || err);
+      // 参考音频超长又带了转写会被上游 400（clone_ref_transcript_too_long）—— 重试没意义
+      if (/HTTP 4\d\d/.test(msg)) throw err;
+      if (i < attempts) {
+        console.error(`[narrate] 第 ${i} 次参考音色合成失败（${msg}），${i * 2}s 后重试`);
+        await new Promise((r) => setTimeout(r, i * 2000));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * 取 profile 自己存的 instruct（design 音色靠它描述说话人）。
+ *
+ * 只读不改：拿不到就返回 null，**绝不自己编一个** —— 对克隆来的真人音色
+ * 凭空加描述会改掉那个人的声音。实测丢掉 instruct 会让组内一致性从 0.929 掉到 0.903。
+ */
+async function fetchProfileInstruct(baseUrl, key, voice) {
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/profiles/${encodeURIComponent(voice)}`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const instruct = typeof data.instruct === 'string' ? data.instruct.trim() : '';
+    return instruct || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -175,9 +253,156 @@ function assemble(ctx, parts, meta) {
   return { timeline, narration, captionsJson, captionsSrt, narrationInfo, cursor };
 }
 
+/**
+ * 整条音轨的响度对齐（只调响度，不碰基频与时长），并把结果写回 captions.json。
+ *
+ * 参考音色法与一条录音路径共用：这两条路径的音色一致性由**合成方式**保证，
+ * 不需要逐句移调（逐句移调会把文本的自然语调一起压掉）；整轨对齐只让成品音量落目标。
+ */
+function alignTrackLoudness(ctx, res, disabledReason) {
+  const { opts, ffmpeg, ffprobe } = ctx;
+  const targetLufs = Number.isFinite(Number(opts.targetLufs)) ? Number(opts.targetLufs) : -16;
+  let normalization = { enabled: false, reason: disabledReason };
+  if (ffmpegHasFilter(ffmpeg, 'loudnorm') && opts.normalize !== false) {
+    try {
+      // 报告用的「归一化前响度」必须是**原文件**上的测量值（移调会改变 K 计权响度）
+      const before = measureLoudness(ffmpeg, res.narration);
+      const seg = normalizeSegment(ffmpeg, res.narration, res.narration, {
+        targetF0: 0,
+        targetLufs,
+        rubberband: false,
+        loudnorm: true,
+        lufsBefore: before ? before.input_i : null,
+      });
+      normalization = {
+        enabled: seg.applied.length > 0,
+        scope: 'track',
+        target_lufs: targetLufs,
+        lufs_before: seg.lufs_before,
+        lufs_after: seg.lufs_after,
+        applied: seg.applied,
+        note: '只对齐整条音轨的响度（不移动基频、不改时长）',
+      };
+    } catch (err) {
+      normalization = { enabled: false, reason: `音轨响度归一化失败：${(err && err.message) || err}` };
+    }
+  }
+
+  const narrationInfo = probeAudio(ffprobe, res.narration);
+  const captions = JSON.parse(readFileSync(res.captionsJson, 'utf8'));
+  captions.narration_duration = Number(narrationInfo.duration.toFixed(3));
+  captions.voice_normalization = normalization;
+  writeFileSync(res.captionsJson, JSON.stringify(captions, null, 2), 'utf8');
+  return { normalization, narrationInfo };
+}
+
+/**
+ * 备锚点：优先用调用方给的参考音频，否则自己合成一段。
+ *
+ * 返回 { buf, text, source, path }：
+ *   source = 'file'      调用方给了 --ref-audio（转写来自 --ref-text 或 ASR）
+ *   source = 'bootstrap' 自己用 profile 合成脚本开头若干句（转写就是那段文本，精确）
+ */
+async function resolveAnchor(ctx) {
+  const { opts, segments, voice, outDir, baseUrl, key, engineOpts } = ctx;
+
+  if (opts.refAudio) {
+    const buf = readFileSync(opts.refAudio);
+    let text = typeof opts.refText === 'string' ? opts.refText.trim() : '';
+    let textSource = text ? 'given' : 'none';
+    if (!text && opts.asr !== false) {
+      try {
+        const words = await postTranscription(baseUrl, key, buf, 'anchor.wav');
+        text = words.map((w) => String((w && w.word) || '')).join('').trim();
+        textSource = text ? 'asr' : 'none';
+      } catch (err) {
+        console.error(`[narrate] 参考音频转写失败（${(err && err.message) || err}）→ 不带 ref_text，交给服务端处理`);
+      }
+    }
+    return { buf, text, textSource, source: 'file', path: opts.refAudio };
+  }
+
+  const given = typeof opts.anchorText === 'string' ? opts.anchorText.trim() : '';
+  const plan = given ? { text: given, chars: given.length, sentences: 0 } : planAnchorText(segments, { chars: opts.anchorChars });
+  if (!plan || !plan.text) throw new Error('没有可用的锚点文本（脚本里没有句子）');
+  if (estimateSeconds(plan.chars) > MAX_REF_TEXT_SECONDS) {
+    console.error(`[narrate] 锚点文本约 ${plan.chars} 字（估 ${estimateSeconds(plan.chars).toFixed(1)}s），超过上游 ${MAX_REF_TEXT_SECONDS}s 上限` +
+      ' → 合成后不带 ref_text，引擎自挑片段；想要精确转写请用 --anchor-text 给一段更短的文本');
+  }
+
+  const buf = await postSpeech(baseUrl, key, {
+    model: 'tts-1', voice, input: plan.text, response_format: 'wav', ...engineOpts,
+  });
+  const path = join(outDir, '_anchor.wav');
+  writeFileSync(path, buf);
+  return { buf, text: plan.text, textSource: 'script', source: 'bootstrap', path };
+}
+
+/** 参考音色法：先备锚点，再逐句带 ref_audio + ref_text 合成。 */
+async function runRefAnchor(ctx) {
+  const { opts, segments, outDir, baseUrl, key, engineOpts, ffprobe } = ctx;
+
+  const anchor = await resolveAnchor(ctx);
+  const anchorInfo = probeAudio(ffprobe, anchor.path);
+  // 上游硬约束：参考音频 > max_ref_seconds 时引擎自己挑窗口，此时传 ref_text 会被 400 拒
+  const sendRefText = Boolean(anchor.text) && shouldSendRefText(anchorInfo.duration, MAX_REF_TEXT_SECONDS);
+  if (anchor.text && !sendRefText) {
+    console.error(`[narrate] 锚点 ${anchorInfo.duration.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限 → 不传 ref_text，由引擎自挑片段`);
+  }
+  const instruct = await fetchProfileInstruct(baseUrl, key, ctx.voice);
+
+  const parts = [];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const id = seg.id || `s${String(i + 1).padStart(3, '0')}`;
+    const buf = await postGenerate(baseUrl, key, {
+      text: seg.text,
+      refAudio: anchor.buf,
+      refText: sendRefText ? anchor.text : '',
+      instruct,
+      engineOpts,
+    });
+    const wavPath = join(outDir, `${id}.wav`);
+    writeFileSync(wavPath, buf);
+    parts.push({ id, text: seg.text, wavPath, pause: Number(seg.pause_after || 0) });
+  }
+
+  const anchorMeta = {
+    source: anchor.source,
+    path: anchor.path,
+    chars: anchor.text.length,
+    duration: Number(anchorInfo.duration.toFixed(3)),
+    ref_text_sent: sendRefText,
+    ref_text_source: anchor.textSource,
+    instruct_used: Boolean(instruct),
+  };
+
+  const res = assemble(ctx, parts, {
+    voice_synthesis: {
+      mode: 'ref-anchor',
+      anchor: anchorMeta,
+      takes: [],
+      note: '参考音色法：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死；句界天然精确，不需要 ASR 对齐',
+    },
+  });
+  const { normalization, narrationInfo } = alignTrackLoudness(ctx, res, '参考音色路径不做逐句归一化');
+
+  return {
+    segments: res.timeline.length,
+    total_duration: res.cursor,
+    narration_duration: Number(narrationInfo.duration.toFixed(3)),
+    narration: res.narration,
+    captions_json: res.captionsJson,
+    captions_srt: res.captionsSrt,
+    out_dir: outDir,
+    voice_synthesis: { mode: 'ref-anchor', anchor: anchorMeta, takes: [] },
+    voice_normalization: normalization,
+  };
+}
+
 /** 一条录音路径：整段一次合成 → ASR 对齐 → 切句 → 拼停顿。 */
 async function runOneTake(ctx) {
-  const { opts, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg } = ctx;
+  const { opts, segments, voice, outDir, engineOpts, baseUrl, key } = ctx;
   const groups = planTakes(segments, opts.takeChars);
   if (!groups.length) throw new Error('没有可合成的句子');
 
@@ -234,48 +459,14 @@ async function runOneTake(ctx) {
       note: '整段一次合成：表达连续，音色不随句子重抽',
     },
   });
-
-  // 整条音轨的响度对齐到与逐句版同一个目标（只调响度，不碰基频与时长）
-  const targetLufs = Number.isFinite(Number(opts.targetLufs)) ? Number(opts.targetLufs) : -16;
-  let normalization = { enabled: false, reason: 'one-take 路径不做逐句归一化' };
-  if (ffmpegHasFilter(ffmpeg, 'loudnorm') && opts.normalize !== false) {
-    try {
-      // 报告用的「归一化前响度」必须是**原文件**上的测量值（移调会改变 K 计权响度）
-      const before = measureLoudness(ffmpeg, res.narration);
-      const seg = normalizeSegment(ffmpeg, res.narration, res.narration, {
-        targetF0: 0,
-        targetLufs,
-        rubberband: false,
-        loudnorm: true,
-        lufsBefore: before ? before.input_i : null,
-      });
-      normalization = {
-        enabled: seg.applied.length > 0,
-        scope: 'track',
-        target_lufs: targetLufs,
-        lufs_before: seg.lufs_before,
-        lufs_after: seg.lufs_after,
-        applied: seg.applied,
-        note: '只对齐整条音轨的响度（不移动基频、不改时长）',
-      };
-    } catch (err) {
-      normalization = { enabled: false, reason: `音轨响度归一化失败：${(err && err.message) || err}` };
-    }
-  }
-
-  const narrationInfo = probeAudio(ctx.ffprobe, res.narration);
-  const captionsJson = join(outDir, 'captions.json');
-  const captions = JSON.parse(readFileSync(captionsJson, 'utf8'));
-  captions.narration_duration = Number(narrationInfo.duration.toFixed(3));
-  captions.voice_normalization = normalization;
-  writeFileSync(captionsJson, JSON.stringify(captions, null, 2), 'utf8');
+  const { normalization, narrationInfo } = alignTrackLoudness(ctx, res, 'one-take 路径不做逐句归一化');
 
   return {
     segments: res.timeline.length,
     total_duration: res.cursor,
     narration_duration: Number(narrationInfo.duration.toFixed(3)),
     narration: res.narration,
-    captions_json: captionsJson,
+    captions_json: res.captionsJson,
     captions_srt: res.captionsSrt,
     out_dir: outDir,
     voice_synthesis: { mode: 'one-take', takes },
@@ -283,7 +474,7 @@ async function runOneTake(ctx) {
   };
 }
 
-/** 逐句路径（兜底）：逐句独立合成 → 音色一致性归一化 → 拼停顿。 */
+/** 逐句路径（最后兜底）：逐句独立合成 → 音色一致性归一化 → 拼停顿。 */
 async function runPerSentence(ctx, fallbackReason) {
   const { opts, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg } = ctx;
 
@@ -363,9 +554,12 @@ async function runPerSentence(ctx, fallbackReason) {
   };
 }
 
+const MODE_LABEL = { ref: '参考音色法', take: '整段一条录音', sentence: '逐句合成' };
+
 /**
  * 配音主入口。
- * 默认走「整段一条录音」（音色不随句子重抽）；失败时降级到逐句 + 归一化。
+ * 默认走「参考音色法」（每句带同一段锚点音频 + 精确转写）；
+ * 失败时依次降级到「整段一条录音」与「逐句合成 + 归一化」，并如实记录降级原因。
  */
 export async function narrate(opts) {
   const baseUrl = opts.baseUrl || 'http://127.0.0.1:3900';
@@ -402,19 +596,43 @@ export async function narrate(opts) {
 
   const ctx = { opts, script, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg, ffprobe };
 
-  if (opts.take !== false) {
+  // 显式 --voice-mode 优先；没给时沿用老开关：--no-take 退回逐句
+  const mode = opts.voiceMode || (opts.take === false ? 'sentence' : 'ref');
+  const chain = mode === 'sentence' ? ['sentence']
+    : mode === 'take' ? ['take', 'sentence']
+      : ['ref', 'take', 'sentence'];
+
+  let lastErr = null;
+  for (let i = 0; i < chain.length; i++) {
+    const m = chain[i];
+    const next = chain[i + 1];
+    const reason = lastErr ? String((lastErr && lastErr.message) || lastErr) : null;
     try {
-      const res = await runOneTake(ctx);
-      const takes = res.voice_synthesis.takes || [];
-      console.error('[narrate] 一条录音：',
-        `${takes.length} 条 take / ${res.segments} 句`,
-        takes.map((t) => `#${t.index} ${t.chars}字 ${t.duration}s 切句=${t.split}`).join(' | '));
-      return res;
+      if (m === 'ref') {
+        const res = await runRefAnchor(ctx);
+        const a = res.voice_synthesis.anchor;
+        console.error('[narrate] 参考音色法：',
+          `锚点 ${a.source} ${a.chars}字/${a.duration}s`,
+          a.ref_text_sent ? '带精确转写' : '未带转写',
+          a.instruct_used ? '保留 profile instruct' : '无 instruct',
+          `→ ${res.segments} 句`);
+        return res;
+      }
+      if (m === 'take') {
+        const res = await runOneTake(ctx);
+        const takes = res.voice_synthesis.takes || [];
+        console.error('[narrate] 整段一条录音：',
+          `${takes.length} 条 take / ${res.segments} 句`,
+          takes.map((t) => `#${t.index} ${t.chars}字 ${t.duration}s 切句=${t.split}`).join(' | '));
+        return res;
+      }
+      return await runPerSentence(ctx, reason);
     } catch (err) {
+      lastErr = err;
       const msg = String((err && err.message) || err);
-      console.error(`[narrate] 一条录音路径失败（${msg}）→ 回退到逐句合成 + 归一化`);
-      return await runPerSentence(ctx, msg);
+      if (!next) throw err;
+      console.error(`[narrate] ${MODE_LABEL[m]}失败（${msg}）→ 回退到${MODE_LABEL[next]}`);
     }
   }
-  return await runPerSentence(ctx, null);
+  throw lastErr;
 }

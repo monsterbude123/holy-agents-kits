@@ -16,12 +16,12 @@ requires-optional: [skill-creator-v2, media-study, study-plan]
 - **出一支通用视频**（片头 / 竖屏 / 图表动画 / 复刻现有视频） = 读 `vendor/hyperframes/SKILL.md` 的渲染契约，再按需求读 `vendor/hyperframes-registry/`（现成 block）或 `vendor/media-use/`（素材）；自己写 `index.html` + `compositions/`，再用 `check` / `render` 收尾
 - **改一句话重渲** = 只改 `script.json` 的 `text`/`point` → 重跑 `narrate` + `points` → `check` → `render`；**保留工程目录**，别重新 `new`
 - **三个岔路**：画面中文变方块 → `fonts` 没跑，或工程里新增了字没同步；音画错位 → 字幕时间轴与音轨不同源，重跑 `narrate`；渲染报 Node 版本 → 跑 `doctor` 看 hyperframes 解析
-- **音色听着每句都变** → `narrate` 默认**整段一次合成**（一条录音），表达连续、音色不随句子重抽；查 `captions.json` 的 `voice_synthesis.mode`（`one-take` 还是已降级到 `per-sentence`）与 `takes[].split`（句界来自 `asr-align` 还是降级到了 `gap-fallback`）
+- **音色听着每句都变** → `narrate` 默认走**参考音色法**：先合成一段锚点音频，之后每句都把这段锚点连同精确转写一起传回去（`ref_audio` + `ref_text`），说话人由锚点钉死，句界天然精确、不需要 ASR 切句；查 `captions.json` 的 `voice_synthesis.mode`（`ref-anchor` / 已降级到 `one-take` / `per-sentence`）与 `fallback_reason`
 
 ## 步骤
 
 1. **写教学脚本** —— 知识点拆成一句一句，每句同时给「念白」和「画面要点」；完成判据：每句一个知识点、念白脱离画面也能听懂
-2. **配音** —— 整段一次合成（一条录音），再把句界切出来写进时间轴；完成判据：`captions.json` 里 `total_duration` 与 `narration_duration` 相等（不等就是停顿没写进音轨），且 `voice_synthesis.mode` 是 `one-take`（降级到 `per-sentence` 时字段里会写明 `fallback_reason`）
+2. **配音** —— 参考音色法：先合成一段锚点，再逐句带锚点合成；完成判据：`captions.json` 里 `total_duration` 与 `narration_duration` 相等（不等就是停顿没写进音轨），且 `voice_synthesis.mode` 是 `ref-anchor`（降级时字段里会写明 `fallback_reason`）
 3. **生成工程** —— 标题层 / 要点层 / 字幕层三个子合成 + 一条音轨；完成判据：工程目录下有 `compositions/` 与 `assets/audio/narration.wav`
 4. **落中文字体** —— 按工程实际用到的字符拉字体分片；完成判据：`assets/fonts/cjk-font-faces.css` 存在且 `faces > 0`
 5. **过闸门** —— lint + 运行时 + 布局 + 对比度一次跑完；完成判据：0 error
@@ -33,7 +33,7 @@ requires-optional: [skill-creator-v2, media-study, study-plan]
 
 - **Step 1 每句一个知识点** —— 时间轴由每句的合成时长推导，句子越长字幕停留越久；需要长论证就拆成两句，用 `pause_after` 留气口
 - **Step 2 时间轴单一来源** —— 字幕的 `data-start`、要点的出场时间、音频时长全部来自 `captions.json`；手写时间戳必然和音轨漂移
-- **Step 2 音色靠「一条录音」** —— 逐句独立合成时**每次调用重抽一次表达**，耳朵就判成「每句话换一个人」；事后归一化只能拉齐基频与响度，压不掉表达差异（而且基频差里很大一部分是文本的自然语调，硬压等于压掉正常语调）。所以默认路径是**整段一次合成**：同一个人连续说，表达天然连续。句界用 ASR 词级时间戳做字符级强制对齐定位（能容忍 ASR 错字），再吸附到真实静音、裁掉每句首尾静音，句间停顿由 `pause_after` 精确填上 —— 对外契约与逐句版完全一致。失败时自动降级到逐句合成 + 基频/响度归一化，`captions.json` 里写明 `fallback_reason`
+- **Step 2 音色靠「参考音色」** —— 逐句独立合成时**每次调用重抽一次说话人**，耳朵就判成「每句话换一个人」；事后归一化只能拉齐基频与响度，压不掉表达差异（而且基频差里很大一部分是文本的自然语调，硬压等于压掉正常语调）。所以默认路径是**参考音色法**：先合成一段锚点音频（取脚本开头若干句，文本已知 → 转写精确），之后**每一句都把这段锚点连同转写一起传回去**（`POST /generate` 的 `ref_audio` + `ref_text`），说话人由锚点钉死，句界天然精确 —— 不需要 ASR 对齐、不需要切句。`instruct` 只用 profile 自己存的那份（design 音色靠它描述说话人），绝不自己编。锚点长度有最优点（默认 60 字 ≈ 8~10s，**不是越长越好**），且超过上游 20s 上限时不能带转写（会被 400 拒），代码按实测时长自动判断。失败时依次降级到「整段一条录音」与「逐句合成 + 归一化」，`captions.json` 里写明 `fallback_reason`
 - **Step 3 字幕是独立一层** —— 字幕宿主挂 `data-track-kind="captions"`，画面要点是 `graphics`；别把字幕塞进要点层，字幕区与安全区检查会失效
 - **Step 3 要点累积到片尾** —— 第 n 条要点在第 n 句念白开始时出现，之后一直留到片尾（学生要看得到逐条垒起来的全貌）；缩短它的 `data-duration` 会撞上 `check` 的 `line_unread`（停留须 ≥ 0.5s + 0.3s×字数）
 - **Step 4 字体是硬门槛** —— Noto Sans SC 不在 hyperframes 内置白名单（只有 Noto Sans JP），不带 `@font-face` 会渲染成方块；工程里新增了字就重跑 `fonts`
@@ -75,10 +75,11 @@ node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" 
 # 环境体检：node / hyperframes / ffmpeg / VoiceStudio / 音色清单
 node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/run.mjs" doctor
 
-# 配音（默认整段一次合成 → 切句 → 字幕时间轴）
+# 配音（默认参考音色法：先合成锚点，再逐句带锚点合成 → 字幕时间轴）
 node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/run.mjs" narrate --script script.json --out-dir out/assets/audio
-# 默认整段一次合成（一条录音），句界由 ASR 对齐切出；--no-take 退回逐句合成 + 音色归一化
-#   --take-chars <N> 一次合成的字符上限（默认 500）/ --no-asr 不用 ASR（改用静音间隙切句）
+# 默认参考音色法（ref_audio + ref_text 钉死说话人，句界天然精确，不需要 ASR 切句）
+#   --voice-mode take|sentence 显式换路径 / --anchor-chars <N> 锚点目标字数（默认 60）
+#   --ref-audio <file> --ref-text <T> 直接指定参考音频与它的转写
 
 # 生成工程骨架（标题层 / 要点层 / 字幕层 + 音轨）
 node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/run.mjs" new out --script script.json --captions out/assets/audio/captions.json
@@ -94,10 +95,11 @@ node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/run.mjs" check --
 node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/run.mjs" render --project out -o out/renders/lesson.mp4 --fps 30 --quality delivery
 ```
 
-实现分模块放在 `scripts/lib/`：`scripts/lib/env.mjs`（配置溯源）、`scripts/lib/hf.mjs`（定位 Node ≥ 22.19 与 hyperframes）、`scripts/lib/fonts.mjs`（中文字体分片）、`scripts/lib/narrate.mjs`（配音主流程：一条录音优先、逐句兜底）、`scripts/lib/take.mjs`（一条录音的分组与切句）、`scripts/lib/align.mjs`（ASR 词级时间戳与脚本的字符级强制对齐）、`scripts/lib/audio.mjs`（音频原语：WAV 读写、静音间隙、首尾裁剪、基频与响度归一化）、`scripts/lib/project.mjs`（工程与子合成生成）。要改行为时先读对应模块。
+实现分模块放在 `scripts/lib/`：`scripts/lib/env.mjs`（配置溯源）、`scripts/lib/hf.mjs`（定位 Node ≥ 22.19 与 hyperframes）、`scripts/lib/fonts.mjs`（中文字体分片）、`scripts/lib/narrate.mjs`（配音主流程：参考音色法优先、一条录音与逐句兜底）、`scripts/lib/anchor.mjs`（参考音色法的锚点规划与上游 20s 阈值判定）、`scripts/lib/take.mjs`（一条录音的分组与切句）、`scripts/lib/align.mjs`（ASR 词级时间戳与脚本的字符级强制对齐）、`scripts/lib/audio.mjs`（音频原语：WAV 读写、静音间隙、首尾裁剪、基频与响度归一化）、`scripts/lib/project.mjs`（工程与子合成生成）。要改行为时先读对应模块。
 
 - 用例：`node --test <skill-dir>/scripts/test/audio.test.mjs`（音色归一化的三条不变量：基频估计准、归一化不改时长、离散度收敛；ffmpeg 缺失时显式 skip）
 - 用例：`node --test <skill-dir>/scripts/test/voice-take.test.mjs`（一条录音路径：ASR 对齐抗错字、文本对不上就不信任、边界吸附到静音、无 ASR 时降级切句）
+- 用例：`node --test <skill-dir>/scripts/test/voice-anchor.test.mjs`（参考音色法：锚点至少一句、累加到目标字数就停、超 20s 不带转写）
 
 运行时：Node ESM ≥ 20.12，零依赖；stdout 只出一行 JSON，日志在 stderr，退出码 0/1。
 缺 `OMNIVOICE_API_KEY` 时：在系统环境变量、`<项目根>/.agents/.env` 或本技能目录 `.env`（对照 `.env.example`）配置。
