@@ -24,7 +24,7 @@
     参考音频**超过 20s** 时引擎自己挑 15s 片段，此时**传 `ref_text` 会直接 400**
     （`clone_ref_transcript_too_long_message`）。代码按锚点实测时长自动判断，超了就不带转写
   - **踩坑入册②**：锚点**不是越长越好**。同场扫描：2.6s / 7.8s / 16.4s 三档，
-    16.4s 那档两两余弦均值 0.871（7.8s 是 0.907）、基频 std 18.5（7.8s 是 11.3）—— 默认取 60 字 ≈ 8~10s
+    16.4s 那档两两余弦均值 0.871（7.8s 是 0.907）、基频 std 18.5（7.8s 是 11.3）—— 默认取 50 字 ≈ 8.9s
   - **踩坑入册③**：兼容口 `/v1/audio/speech` **没有** `ref_audio` 字段，参考音色法只能走 `/generate`；
     而且**故意不传 `profile_id`** —— 传了服务端会把 profile 的参考音频 / `instruct` / `seed`
     重新解析一遍（实测 `/generate` + `profile_id` 的产物与兼容口不同，组内一致性也更差）
@@ -49,13 +49,41 @@
     按实测语速 60 字 ≈ 10.7s，还顶到上游建议的 3–10 秒窗口上沿之外）
     → 默认降到 **50 字 ≈ 8.9s**，文档一律按实测时长标注
   - **中危**：产物里留下本机绝对路径与中间件（`captions.json` 的 `anchor.path` 是绝对路径，
-    `_concat.txt` / `_silence-*.wav` / 降级残留的 `_anchor.wav` 留在用户工程目录里）
+    `_concat.txt` / `_silence-*.wav` / 降级残留的锚点音频留在用户工程目录里）
     → `anchor.path` 只写文件名，中间件拼完即删，降级时清掉残留锚点
   - **低危**：上游 400 的真实错误码是 `clone_ref_too_long`（源码里的函数名是
     `clone_ref_transcript_too_long_message`）→ 文档两个都写；`--ref-audio` 配长转写时先警告；
     stdout 的 `total_duration` 取整到毫秒（原来与 `captions.json` 精度不同）
   - **顺带抓到一个我自己引入的真 bug**：写 `assemble` 清理逻辑时把 ffmpeg 的 `anullsrc`
     打成了 `annullsrc` —— 所有带句间停顿的路径都会在生成静音时炸掉。新加的门禁第一次跑就抓住了
+- **修后复审判 FAIL → 第二轮加固**（独立审查在修完后复审，判 FAIL「收窄」：上一轮两个高危
+  确已修掉，但**这一轮自身**又留下 1 个相对 main 的回归 + 3 个中低危，且恰好落在新门禁的
+  盲区里 —— 所以这一轮补的重点是**门禁本身的盲区**）
+  - **中危**：兜底路径（`per-sentence`）的 stdout 时长**没取整**，相对 main 是回归：
+    `stdout.total_duration` 报 `4.86275`，`captions.json` 写 `4.863`，两者不等
+    （stdout 是机器可读契约，差在精度上也是不等）。取整只改了 ref-anchor / one-take 两档，
+    漏了第三档 → 三档统一取整到毫秒，并把取整断言**挪进兜底用例**（原来只在默认路径断言）
+  - **中危**：`_take-*.wav` 留在产物目录 —— 正是本轮承诺「产物目录保持干净」的那类中间件
+    → take 登记进中间件清单，拼完即删；门禁断言也从「逐项排除」改成**精确集合**（多一个文件就算红）
+  - **中危**：`note` 的理由子句被硬编码成「超过 20s 上限」，而没带转写有**两种**成因 ——
+    转写超上限 / **压根没有转写可用**（`--ref-text` 没给且 ASR 不可用）。
+    后者说成「超上限」是假话，而且此时服务端会调自己的 ASR（正是跨重启不稳定的那条路）
+    → `note` 分三态按真实成因写；成因写进新增的 `anchor.ref_text_omitted_reason`
+    （`over_limit` / `no_text` / `null`）
+  - **低危**：降级清理会删掉**用户自己的** `--ref-audio`（文件恰好叫 `_anchor.wav`
+    且放在输出目录里时命中）→ 只清本次运行自己写的那个锚点，用户输入一个字节都不动
+  - **低危**：段 id `_anchor` / `_ref-anchor` 与锚点文件名撞车 → 句音频覆盖锚点，
+    `anchor.path` / `duration` 从此指向一个不是锚点的文件 → 锚点改名 `_ref-anchor.wav`，
+    与段 id 撞名时自动加序号
+  - **低危**：文档口径残留（`CHANGELOG` 还写「默认 60 字」、`script-format.md` 的示例 JSON
+    还写绝对路径）→ 全部按实际常量与实际输出对齐
+  - **门禁**：新增 3 条用例（note 三态 / 用户参考音频不被删 / 锚点不撞名），
+    并做**独立变异测试**验证门禁有牙：把每个修复点逐一改回坏行为，确认对应断言都会失败
+  - **踩坑入册⑪（门禁自身的坑）**：断言「stdout 时长取整到毫秒」**只在数值带小数尾巴时才咬得住** ——
+    stub 里用整数时长（3s / 1.2s）时，浮点误差恰好为 0，取整与否输出完全一样，
+    断言成了**空断言**：变异测试把 `per-sentence` 路径的取整删掉，stub 下竟然全绿。
+    → stub 时长改用 `1.234567` 这类带小数的值，变异立刻被抓住
+    （**通用教训**：验证「精度/取整」类断言前，先确认样本本身带小数，否则门禁是假的）
 - **降级链：参考音色法 → 整段一条录音（`one-take`）→ 逐句合成 + 归一化**
   - 一条录音 = 整段文本交给引擎一次渲染，同一个人连续说。上游自己的长旁白模式也是这么做的
     （`/generate` 的 one take；兼容口 `/v1/audio/speech` 同样把整段文本交给一次引擎调用）
@@ -91,12 +119,12 @@
     之间本来就过零（实测 150 Hz 正弦会因此被判成 75 Hz，基频腰斩）。改用**波形差**判定：
     比较 x[k] 与 x[k+L]、x[k+2L] 的平均绝对差
 - **`narrate` 新选项**：`--voice-mode ref|take|sentence`（显式选路径，默认 `ref`）、
-  `--anchor-chars <N>`（锚点目标字数，默认 60）、`--anchor-text <T>`（直接指定锚点文本）、
+  `--anchor-chars <N>`（锚点目标字数，默认 50）、`--anchor-text <T>`（直接指定锚点文本）、
   `--ref-audio <file>` / `--ref-text <T>`（直接指定参考音频与转写）；`--no-take`（老开关，等价
   `--voice-mode sentence`）、`--take-chars <N>`、`--no-asr` 沿用；`--no-normalize` / `--target-f0` /
   `--target-lufs` / `--max-pitch-ratio` / `--speed` / `--num-step` / `--guidance-scale` 沿用
 - **`captions.json` 新增 `voice_synthesis` 段**：走哪条路径（`mode`）、锚点记录（`anchor.source` /
-  `chars` / `duration` / `ref_text_sent` / `ref_text_source` / `instruct_used`）、每条 take 的
+  `chars` / `duration` / `ref_text_sent` / `ref_text_source` / `ref_text_omitted_reason` / `instruct_used`）、每条 take 的
   句数 / 字符数 / 时长 / 切句方式（`split`）、对齐一致率（`align_ratio`）、降级原因（`fallback_reason`）
 - **`doctor` 增加 ffmpeg 滤镜可用性检查**：缺 `rubberband` 只能修基频、缺 `loudnorm` 只能修响度，
   缺了就降级并在 stderr 点名，不静默放过

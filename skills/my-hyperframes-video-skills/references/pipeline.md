@@ -11,9 +11,12 @@
 - 念白要能脱离画面听懂（画面是补充，不是全部）
 - 一句话最长 25 字左右：字幕条一行的容量，超了会换行挤压
 
-## 步骤 2：逐句配音
+## 步骤 2：配音
 
 `run.mjs narrate --script script.json --out-dir <工程>/assets/audio`
+
+默认走**参考音色法**：先合成一段锚点，再让每句都带这段锚点 + 精确转写，说话人由锚点钉死
+（`--voice-mode take` 整段一条录音 / `--voice-mode sentence` 逐句合成 + 归一化，见 `SKILL.md`）。
 
 产出：
 - `assets/audio/s1.wav …` 每句独立音轨（留档，便于单独重配某句）

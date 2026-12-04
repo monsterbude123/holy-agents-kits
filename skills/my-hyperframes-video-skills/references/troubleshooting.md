@@ -129,8 +129,9 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 | `anchor.source` | `bootstrap` = 自己用 profile 合成脚本开头若干句；`file` = 调用方给了 `--ref-audio` |
 | `anchor.ref_text_sent` | 是否真的带了转写（锚点 >20s 时为 false） |
 | `anchor.ref_text_source` | `script` = 转写就是那段脚本文本（精确）；`given` = `--ref-text`；`asr` = ASR 转写；`none` = **没把转写发出去** |
+| `anchor.ref_text_omitted_reason` | 没带转写的**真实成因**：`over_limit` = 超过上游 20s 上限；`no_text` = 压根没有转写可用（`--ref-text` 没给且 ASR 不可用）；带了转写时为 `null`。**这两个成因不同，别混说** —— `no_text` 意味着服务端会调自己的 ASR 转写锚点，那份转写跨容器重启不稳定 |
 | `anchor.instruct_used` | 是否带了 profile 的 instruct |
-| `anchor.path` | 锚点**文件名**（只写文件名，不写绝对路径 —— 这个 json 常被提交进仓） |
+| `anchor.path` | 锚点**文件名**（只写文件名，不写绝对路径 —— 这个 json 常被提交进仓）。默认 `_ref-anchor.wav`，段 id 撞名时自动加序号 |
 | `takes[]` | 只在 `one-take` 出现：每条 take 的句数 / 字符数 / 时长 / 切句方式 |
 | `takes[].split` | `asr-align` = ASR 对齐切句；`gap-fallback` = ASR 不可用或不可信，退回静音间隙切句 |
 | `takes[].align_ratio` | 脚本与 ASR 字符的对齐一致率。低于 0.6 判为「ASR 念的不是这段文本」，**不信任它**，改走间隙切分 |

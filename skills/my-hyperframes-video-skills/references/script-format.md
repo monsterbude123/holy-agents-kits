@@ -46,11 +46,12 @@
     "mode": "ref-anchor",
     "anchor": {
       "source": "bootstrap",
-      "path": "…/assets/audio/_anchor.wav",
+      "path": "_ref-anchor.wav",
       "chars": 48,
       "duration": 7.763,
       "ref_text_sent": true,
       "ref_text_source": "script",
+      "ref_text_omitted_reason": null,
       "instruct_used": true
     },
     "takes": [],
@@ -80,9 +81,10 @@
 |---|---|
 | `mode` | `ref-anchor` = 参考音色法（默认，每句带同一段锚点音频 + 精确转写）；`one-take` = 整段一条录音；`per-sentence` = 逐句独立合成（最后兜底） |
 | `anchor` | 只在 `ref-anchor` 出现：`source`（`bootstrap` 自己合成 / `file` 调用方给 `--ref-audio`）、`chars`、`duration`、`ref_text_sent`、`ref_text_source`（`script` / `given` / `asr` / `none`）、`instruct_used` |
-| `anchor.path` | 锚点文件名（**只写文件名，不写绝对路径** —— 这个 json 躺在用户工程目录里，常被提交进仓） |
+| `anchor.path` | 锚点文件名（**只写文件名，不写绝对路径** —— 这个 json 躺在用户工程目录里，常被提交进仓）。默认 `_ref-anchor.wav`；段 id 恰好撞名时自动加序号 |
 | `anchor.ref_text_sent` | 是否真的带了转写。锚点超过上游 `max_ref_seconds`（20s）时为 `false` —— 那种情况传转写会被 400 拒 |
 | `anchor.ref_text_source` | `script` = 转写就是那段脚本文本（精确）；`given` = `--ref-text`；`asr` = ASR 转写；**`none` = 没把转写发出去**（不是「转写来自脚本」） |
+| `anchor.ref_text_omitted_reason` | 没带转写的**真实成因**：`over_limit` = 转写/音频超过上游 20s 上限；`no_text` = 压根没有转写可用（`--ref-text` 没给且 ASR 不可用）；带了转写时为 `null`。这两个成因不同，不能混说 |
 | `takes[]` | 只在 `one-take` 出现：每条 take 的句数、字符数、时长、切句方式 |
 | `takes[].split` | `asr-align` = ASR 词级时间戳对齐切句；`gap-fallback` = ASR 不可用/不可信，退回静音间隙切句 |
 | `takes[].align_ratio` | 脚本与 ASR 字符的对齐一致率（低于 0.6 判为不可信，不采用） |

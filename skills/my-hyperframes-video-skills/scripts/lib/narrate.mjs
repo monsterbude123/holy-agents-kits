@@ -31,6 +31,27 @@ import { encodeWav, ffmpegHasFilter, measureLoudness, normalizeBatch, normalizeS
 import { MAX_REF_TEXT_SECONDS, estimateSeconds, planAnchorText, shouldSendRefText } from './anchor.mjs';
 import { planTakes, splitTake } from './take.mjs';
 
+/**
+ * 锚点音频的文件名基名。
+ *
+ * 不用 `_anchor.wav` 是因为**段 id 可能就叫 `_anchor`**：句音频写 `${id}.wav`，
+ * 与锚点同名会把锚点覆盖掉（captions.json 的 anchor.path/duration 从此指向一个
+ * 不是锚点的文件）。带前缀且撞名时自动加序号。
+ */
+export const ANCHOR_BASENAME = '_ref-anchor';
+
+/** 挑一个不与任何段 id 撞名的锚点文件名。 */
+export function pickAnchorFileName(segments) {
+  const ids = new Set((segments || []).map((s) => String((s && s.id) || '')));
+  let base = ANCHOR_BASENAME;
+  let n = 1;
+  while (ids.has(base)) {
+    n += 1;
+    base = `${ANCHOR_BASENAME}-${n}`;
+  }
+  return `${base}.wav`;
+}
+
 export function resolveBin(name, envKey) {
   const env = process.env[envKey];
   if (env && existsSync(env)) return env;
@@ -241,7 +262,8 @@ function assemble(ctx, parts, meta) {
     throw err;
   }
   // 拼接用的中间件不进用户工程目录（工程目录常被提交，绝对路径会跟着进仓）
-  for (const p of [listPath, ...intermediates]) {
+  // ctx.scratch 是本次运行写下、但**不是最终产物**的文件（如 _take-*.wav）
+  for (const p of [listPath, ...intermediates, ...(ctx.scratch || [])]) {
     try { unlinkSync(p); } catch { /* 清不掉也不影响成品 */ }
   }
 
@@ -336,7 +358,7 @@ async function resolveAnchor(ctx) {
         console.error(`[narrate] 参考音频转写失败（${(err && err.message) || err}）→ 不带 ref_text，交给服务端处理`);
       }
     }
-    return { buf, text, textSource, source: 'file', path: opts.refAudio };
+    return { buf, text, textSource, source: 'file', path: opts.refAudio, ownFile: false };
   }
 
   const given = typeof opts.anchorText === 'string' ? opts.anchorText.trim() : '';
@@ -350,9 +372,12 @@ async function resolveAnchor(ctx) {
   const buf = await postSpeech(baseUrl, key, {
     model: 'tts-1', voice, input: plan.text, response_format: 'wav', ...engineOpts,
   });
-  const path = join(outDir, '_anchor.wav');
+  const path = join(outDir, pickAnchorFileName(segments));
   writeFileSync(path, buf);
-  return { buf, text: plan.text, textSource: 'script', source: 'bootstrap', path };
+  // 记下「本次运行自己写的」锚点文件：降级时只清它，
+  // 绝不动用户 --ref-audio（哪怕那个文件恰好就叫 _anchor.wav 且放在输出目录里）
+  ctx.anchorFile = path;
+  return { buf, text: plan.text, textSource: 'script', source: 'bootstrap', path, ownFile: true };
 }
 
 /** 参考音色法：先备锚点，再逐句带 ref_audio + ref_text 合成。 */
@@ -362,9 +387,15 @@ async function runRefAnchor(ctx) {
   const anchor = await resolveAnchor(ctx);
   const anchorInfo = probeAudio(ffprobe, anchor.path);
   // 上游硬约束：参考音频 > max_ref_seconds 时引擎自己挑窗口，此时传 ref_text 会被 400 拒
-  const sendRefText = Boolean(anchor.text) && shouldSendRefText(anchorInfo.duration, MAX_REF_TEXT_SECONDS);
-  if (anchor.text && !sendRefText) {
+  const hasText = Boolean(anchor.text);
+  const overLimit = hasText && !shouldSendRefText(anchorInfo.duration, MAX_REF_TEXT_SECONDS);
+  const sendRefText = hasText && !overLimit;
+  // 没带转写有**两种**成因，理由必须按真实成因写 —— 不能一律说「超过 20s 上限」
+  const omittedReason = sendRefText ? null : (hasText ? 'over_limit' : 'no_text');
+  if (overLimit) {
     console.error(`[narrate] 锚点 ${anchorInfo.duration.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限 → 不传 ref_text，由引擎自挑片段`);
+  } else if (!hasText) {
+    console.error('[narrate] 没有可用的转写（--ref-text 未给且 ASR 不可用）→ 只带锚点音频，服务端会自行转写锚点（结果可能不稳定）');
   }
   const instruct = await fetchProfileInstruct(baseUrl, key, ctx.voice);
 
@@ -381,6 +412,8 @@ async function runRefAnchor(ctx) {
     });
     const wavPath = join(outDir, `${id}.wav`);
     writeFileSync(wavPath, buf);
+    // 本档写的文件登记下来：这一档失败要降级时清掉（否则会混进最终产物）
+    if (ctx.discardOnFallback) ctx.discardOnFallback.push(wavPath);
     parts.push({ id, text: seg.text, wavPath, pause: Number(seg.pause_after || 0) });
   }
 
@@ -393,18 +426,25 @@ async function runRefAnchor(ctx) {
     ref_text_sent: sendRefText,
     // 没真的把转写发出去时不能说成 'script'（那会让人以为转写已生效）
     ref_text_source: sendRefText ? anchor.textSource : 'none',
+    // 没带转写的真实成因：'over_limit'（转写超上游 20s 上限）| 'no_text'（压根没有转写可用）| null
+    ref_text_omitted_reason: omittedReason,
     instruct_used: Boolean(instruct),
   };
+
+  // note 必须跟着实际做的事走：没带转写就不能宣称「精确转写」，
+  // 而且没带转写的**理由**要说对 —— 「压根没有转写」和「转写超 20s 上限」是两回事
+  const note = sendRefText
+    ? '参考音色法：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死；句界天然精确，不需要 ASR 对齐'
+    : overLimit
+      ? `参考音色法：每句都带同一段锚点音频（锚点 ${anchorInfo.duration.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限，未带转写，由引擎自挑片段）；句界天然精确，不需要 ASR 对齐`
+      : '参考音色法：每句都带同一段锚点音频（没有可用的转写：--ref-text 未给且 ASR 不可用，服务端会自行转写锚点，结果可能不稳定）；说话人由锚点钉死，句界天然精确，不需要 ASR 对齐';
 
   const res = assemble(ctx, parts, {
     voice_synthesis: {
       mode: 'ref-anchor',
       anchor: anchorMeta,
       takes: [],
-      // note 必须跟着实际做的事走：没带转写就不能宣称「精确转写」
-      note: sendRefText
-        ? '参考音色法：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死；句界天然精确，不需要 ASR 对齐'
-        : `参考音色法：每句都带同一段锚点音频（锚点超过上游 ${MAX_REF_TEXT_SECONDS}s 上限，未带转写，由引擎自挑片段）；句界天然精确，不需要 ASR 对齐`,
+      note,
     },
   });
   const { normalization, narrationInfo } = alignTrackLoudness(ctx, res, '参考音色路径不做逐句归一化');
@@ -437,6 +477,8 @@ async function runOneTake(ctx, reasons = []) {
     });
     const takePath = join(outDir, `_take-${gi + 1}.wav`);
     writeFileSync(takePath, buf);
+    // take 是纯中间件（切句后的句 wav 才是产物）→ 登记，拼完即删
+    if (ctx.scratch) ctx.scratch.push(takePath);
     const { pcm, sampleRate } = readWav(takePath);
 
     let words = [];
@@ -460,6 +502,7 @@ async function runOneTake(ctx, reasons = []) {
     for (const s of split) {
       const wavPath = join(outDir, `${s.id}.wav`);
       writeFileSync(wavPath, encodeWav(s.pcm, sampleRate));
+      if (ctx.discardOnFallback) ctx.discardOnFallback.push(wavPath);
       const seg = g.segments.find((x) => x.id === s.id) || {};
       parts.push({ id: s.id, text: s.text, wavPath, pause: Number(seg.pause_after || 0) });
     }
@@ -517,6 +560,7 @@ async function runPerSentence(ctx, reasons = []) {
       model: 'tts-1', voice, input: seg.text, response_format: 'wav', ...engineOpts,
     });
     writeFileSync(wavPath, buf);
+    if (ctx.discardOnFallback) ctx.discardOnFallback.push(wavPath);
     parts.push({ id, text: seg.text, wavPath, pause: Number(seg.pause_after || 0) });
   }
 
@@ -561,8 +605,8 @@ async function runPerSentence(ctx, reasons = []) {
 
   return {
     segments: res.timeline.length,
-    total_duration: res.cursor,
-    narration_duration: res.narrationInfo.duration,
+    total_duration: Number(res.cursor.toFixed(3)),
+    narration_duration: Number(res.narrationInfo.duration.toFixed(3)),
     narration: res.narration,
     captions_json: res.captionsJson,
     captions_srt: res.captionsSrt,
@@ -624,7 +668,14 @@ export async function narrate(opts) {
     }
   }
 
-  const ctx = { opts, script, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg, ffprobe };
+  const ctx = {
+    opts, script, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg, ffprobe,
+    // 本次运行写下的中间件（拼完即删）；本次运行自己写的锚点文件（降级时清）；
+    // 当前这一档写下的句音频（这一档失败降级时清）
+    scratch: [],
+    anchorFile: null,
+    discardOnFallback: [],
+  };
 
   // 显式 --voice-mode 优先；没给时沿用老开关：--no-take 退回逐句
   const mode = opts.voiceMode || (opts.take === false ? 'sentence' : 'ref');
@@ -643,6 +694,8 @@ export async function narrate(opts) {
   for (let i = 0; i < chain.length; i++) {
     const m = chain[i];
     const next = chain[i + 1];
+    // 每档开始时重置「本档产物登记」：只有这一档失败时才清它自己写的那些文件
+    ctx.discardOnFallback = [];
     try {
       if (m === 'ref') {
         const res = await runRefAnchor(ctx);
@@ -668,9 +721,15 @@ export async function narrate(opts) {
       lastErr = err;
       const msg = String((err && err.message) || err);
       reasons.push(`${MODE_LABEL[m]}失败：${msg}`);
-      // 降级时把这一档的残留清掉：失败尝试的锚点/中间件不该混在最终产物里
-      if (m === 'ref') {
-        try { unlinkSync(join(outDir, '_anchor.wav')); } catch { /* 没有就算了 */ }
+      // 降级时把这一档的残留清掉：失败尝试的锚点/半成品句音频不该混在最终产物里。
+      // 只清**本次运行自己写的** —— 用户 --ref-audio 一个字节都不动
+      for (const p of ctx.discardOnFallback || []) {
+        try { unlinkSync(p); } catch { /* 没有就算了 */ }
+      }
+      ctx.discardOnFallback = [];
+      if (m === 'ref' && ctx.anchorFile) {
+        try { unlinkSync(ctx.anchorFile); } catch { /* 没有就算了 */ }
+        ctx.anchorFile = null;
       }
       if (!next) {
         // 最后一档也挂了：把整条降级链写进错误里，别只留最后一环
