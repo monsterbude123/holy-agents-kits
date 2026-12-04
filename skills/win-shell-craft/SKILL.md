@@ -1,6 +1,6 @@
 ---
 name: win-shell-craft
-description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符。
+description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符、grep 壳函数、MSYS /tmp。
 owns: [win-shell-craft]
 requires-skills: []
 requires-optional: []
@@ -17,9 +17,11 @@ requires-optional: []
 |---|---|
 | 后台/子进程跑 npm、git-bash 测试链 | **MUST** 显式 `< /dev/null` 喂 EOF 并加 `timeout` 限时（如 480）；前台跑也要限时 |
 | 写正则扫描/检查脚本 | **NEVER** 假定 `grep` 是 GNU grep——机器可能装 ugrep，`-P` 等旗标行为不同且**静默假阴性**；**MUST** 用 node/python 原生正则并把引擎独立成脚本文件 |
+| 复杂模式/JSON 解析走 `grep` | **NEVER** 假定 `grep` 是盘上某个二进制——agent 宿主可能注入 `grep()` **壳函数**按参数路由自带引擎，`/usr/bin/grep` 实测也可能是 ugrep 链接（含引号模式仍报 `invalid argument`）；同一命令换调用形态结果不同。**MUST** 复杂模式/JSON 解析写独立脚本或管道喂 `node -e`，简单行过滤用 `/usr/bin/grep` 且模式避开引号类字符 |
 | 内联 `node -e '…正则…'` | **NEVER** 传含 `\` 的正则——MSYS 参数折叠会把 `\\` 吃成 `\` 直接语法错；引擎写 `.mjs` 文件，不经 bash 参数传递 |
 | printf 输出含 `\U` `\x` 等序列的文本 | **MUST** 用 `printf '%s\n' '数据'` 格式化形态；格式串里混数据会把 `\U` 当 unicode 转义吃掉 |
 | bash 里调原生 git / node 操作 `/tmp` 等虚拟路径 | **MUST** 先 `cygpath -m`（或 `-w`）换真实路径；环境可能设了 `MSYS_NO_PATHCONV=1`，原生程序不认 `/tmp/…` |
+| Windows 原生二进制消费 MSYS `/tmp` 落盘产物 | **NEVER** 假定 `curl -o /tmp/x.json` 落盘成功 node 就能读——MSYS `/tmp` 映射宿主 Temp，node 拿字面 `/tmp/…` 按当前盘根解析报 MODULE_NOT_FOUND；**MUST** 管道喂 stdin（零临时文件）或 `cygpath -w` 转形后再传 |
 | Windows 原生程序（ffmpeg/ffprobe 等）吃 `/d/…` 型路径 | **NEVER** 把 MSYS 前缀 `/d/…` 直接喂给 Windows 程序——报 `No such file or directory` 而文件明明在；**MUST** 过 `cygpath -w` 或改相对路径；「路径相对清单所在目录解析」的场景（如 ffmpeg `concat` 清单）最稳是**清单同目录的相对文件名** |
 | 健康探活用 `curl -o /dev/null` | **NEVER** 用 rc 判成败——mingw64 curl 把 `/dev/null` 当当前盘根下字面路径，写失败 rc=23 而 HTTP 已成功；**MUST** 用 `-o NUL` 或 `-w '%{http_code}'` 看响应码，rc 只反映写侧 |
 | 脚本里用 `$0` 定位自己 | **MUST** 先 `cd "$(dirname "$0")" && pwd` 绝对化——调用方传相对路径时，cd 进别的目录后 `$0` 即失效 |

@@ -141,3 +141,26 @@
 - **教训**：所有「PowerShell 里拼好命令串再替换占位符」的场景都会中招，不限于 ffmpeg
   （curl 请求头、docker run 参数、commit message 模板）；报错指向「工具不认识的选项」时，
   先怀疑占位符替换把参数名改了，别往工具自身 bug 方向排查。
+
+## 15 grep 可能是壳函数：三种引擎并存，别赌调用形态（2026-12-03 实战）
+
+- **当时以为**：`grep` 不行就用 `/usr/bin/grep` 绕开——后者总该是真 GNU grep。
+- **实际是**：ZCode 等 agent 宿主会向 bash 注入 `grep()` **shell 函数**（内部按参数路由到自带
+  ugrep.exe），而 `/usr/bin/grep` 实测**也是 ugrep 链接**——含引号的模式 `[^\"]` 两种形态都报
+  `invalid argument -d ACTION` 类错。同一命令带不带绝对路径，命中的是**第三种引擎**。
+- **正解**：复杂模式/JSON 解析**不经任何 grep**——独立脚本文件，或管道喂
+  `node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{...JSON.parse(s)...})'`；
+  简单行过滤用 `/usr/bin/grep` 且模式避开引号类字符。检查器脚本跨宿主迁移时，grep 语义会漂移。
+- **教训**：`which grep` 只能看到二进制/别名，看不到 shell 函数——`type grep`（bash 内建）才照得全。
+
+## 16 Windows 原生二进制读不了 MSYS /tmp 落盘产物（2026-12-03 实战）
+
+- **当时以为**：`curl -o /tmp/x.json` 落盘成功（MSYS /tmp 映射宿主 Temp），随后
+  `node -e "require('/tmp/x.json')"` 能读。
+- **实际是**：MODULE_NOT_FOUND——node 是 Windows 二进制，拿到字面 `/tmp/…` 按当前盘根解析；
+  MSYS 的路径改写只发生在 **bash → 程序的参数层**，curl 收到什么写什么，node 读到字面路径。
+- **正解**：①管道喂 stdin，零临时文件：
+  `curl -s URL | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{console.log(JSON.parse(s).field)})'`；
+  ②或 `cygpath -w /tmp/x.json` 转成 Windows 形态再传给 node。
+- **教训**：与案例 5 同根（MSYS 虚拟路径），本条是它的**数据流形态**——「写成功」不等于「读得到」，
+  生产者与消费者有一边是 Windows 原生二进制时，临时文件路径要么 cygpath 转形、要么不过文件。
