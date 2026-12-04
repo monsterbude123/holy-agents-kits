@@ -8,21 +8,24 @@
 // 适用边界（AGENTS.md 的三分法）：本门禁只管**我们维护之外**的第三方 skills。
 // 自产的技能目录不在扫描范围（它们的正确性由 validate_skill.py 管）。
 //
-// 八项检查（全部机器可判）：
+// 九项检查（全部机器可判）：
 //   V1 清单合规     —— schema 是 vendor-manifest@1；上游锚点、许可、每个包的双哈希字段齐全且格式合法
 //   V2 载荷只读     —— 每个文件重算 sha256 与清单一致（上游原件被手改 → 命中）
-//   V3 无未登记私货 —— 包目录里出现清单外的文件、或 vendor 根层多出未登记文件 → 命中
+//   V3 无未登记私货 —— 包目录里出现清单外的文件、或 vendor 根层多出未登记文件/目录 → 命中
 //   V4 漏记有据     —— not_vendored 的每一条都必须写明「为什么不 vendor」
 //   V5 不被忽略     —— 载荷文件命中 .gitignore 规则 → 命中（克隆后缺件，本机却正常）
 //   V6 路径不逃逸   —— local_path 必须落在 vendor 目录内（清单可被手改）
 //   V7 入库字节不变 —— 清单里的 blob_sha1 必须等于 git 实际入库的 blob sha
 //                       （入库时被行尾归一改过 → 克隆出来与上游不一致，载荷退化成「近似物」）
 //   V8 人类视图在场 —— vendor/PROVENANCE.md 必须存在（机器清单之外还得有给人读的追溯视图）
+//   V9 剥离文件已声明 —— npm 发包强制剥离的文件名（.gitignore/.npmrc/.npmignore/.DS_Store）
+//                       必须在清单 npm_stripped_files 里内联内容声明，且内容与载荷一致
+//                       （不声明 → 装完必然缺件 → verify 报假漂移，「逐字节一致」失真）
 //
 // 用法：node scripts/check-vendor.mjs [--selftest]
 // 契约：命中逐条 `FAIL <路径>:<行号> <信息>`（对齐 harness-check 的解析正则）；
 //       退出码三态 —— 0 干净 / 1 有命中 / 2 环境错误。只读：不写任何文件。
-// 自检：--selftest 用内置夹具断言八项检查（构造违规 → 断言被抓 → 干净样例 → 断言放行），
+// 自检：--selftest 用内置夹具断言九项检查（构造违规 → 断言被抓 → 干净样例 → 断言放行），
 //       并含**真 git 仓**端到端子用例（V5 走真实 git check-ignore，不许 mock 掉那层）。
 
 import { createHash } from "node:crypto";
@@ -157,6 +160,69 @@ export function checkVendorEntry(entry, ctx) {
   }
 
   const skillRoot = dirname(resolve(vendorDir));
+
+  // ── V9 npm 发包剥离的文件已声明且内容一致 ──
+  // npm 发包会**强制剥离**若干文件名（实测 .gitignore / .npmrc / .npmignore / .DS_Store
+  // 一律不进 tarball，在 package.json 的 files 里点名也没用）。vendor 载荷含这类文件时，
+  // 装完必然缺件 → 清单与磁盘对不上 → verify 报假漂移，「逐字节一致」的承诺失真。
+  // 约定：这类文件必须在清单 npm_stripped_files 里**内联内容**声明，装机时按声明还原。
+  const NPM_STRIPPED_NAMES = [".gitignore", ".npmrc", ".npmignore", ".DS_Store"];
+  const strippedList = Array.isArray(manifest.npm_stripped_files) ? manifest.npm_stripped_files : [];
+  const declared = new Map();
+  for (const item of strippedList) {
+    if (!item || typeof item.package !== "string" || typeof item.path !== "string") {
+      fail("npm_stripped_files 条目缺 package 或 path");
+      continue;
+    }
+    if (typeof item.reason !== "string" || !item.reason.trim()) {
+      fail(`npm_stripped_files 里 ${item.package}/${item.path} 缺 reason（说清它为什么进不了 tarball）`);
+    }
+    if (typeof item.content_b64 !== "string" || !item.content_b64) {
+      fail(`npm_stripped_files 里 ${item.package}/${item.path} 缺 content_b64（装机靠它还原）`);
+      continue;
+    }
+    declared.set(`${item.package} ${item.path}`, item);
+  }
+  const pkgDirOf = (pkg) => {
+    if (!pkg || !pkg.local_path) return null;
+    const pkgDir = resolve(skillRoot, pkg.local_path);
+    return inside(vendorDir, pkgDir) && exists(pkgDir) ? pkgDir : null;
+  };
+  // 载荷里出现会被 npm 剥离的文件名 → 必须已声明，且内联内容与磁盘一致
+  for (const pkg of manifest.packages) {
+    const pkgDir = pkgDirOf(pkg);
+    if (!pkgDir) continue;
+    for (const rel of ctx.listFiles ? ctx.listFiles(pkgDir) : []) {
+      if (!NPM_STRIPPED_NAMES.includes(rel.split("/").pop())) continue;
+      const item = declared.get(`${pkg.name} ${rel}`);
+      if (!item) {
+        fail(`包 ${pkg.name} 的 ${rel} 文件名会被 npm 发包剥离（装完必然缺件）—— ` +
+          `必须在清单 npm_stripped_files 里声明并内联内容`);
+        continue;
+      }
+      if (!Buffer.from(item.content_b64, "base64").equals(ctx.readFile(join(pkgDir, rel)))) {
+        fail(`npm_stripped_files 里 ${pkg.name}/${rel} 的内联内容与载荷文件不一致（装机还原出来会与上游不符）`);
+      }
+    }
+  }
+  // 声明了 → 载荷里必须有这个文件，且内容一致
+  for (const item of declared.values()) {
+    const pkg = manifest.packages.find((p) => p && p.name === item.package);
+    if (!pkg) {
+      fail(`npm_stripped_files 里的包 ${item.package} 不在清单 packages 里`);
+      continue;
+    }
+    const pkgDir = pkgDirOf(pkg);
+    if (!pkgDir) continue;
+    const abs = join(pkgDir, item.path);
+    if (!exists(abs)) {
+      fail(`npm_stripped_files 声明了 ${item.package}/${item.path}，但载荷里没有这个文件（声明与实际不符）`);
+      continue;
+    }
+    if (!Buffer.from(item.content_b64, "base64").equals(ctx.readFile(abs))) {
+      fail(`npm_stripped_files 里 ${item.package}/${item.path} 的内联内容与载荷文件不一致`);
+    }
+  }
 
   // ── V3 vendor 根层：只允许 MANIFEST.json、PROVENANCE.md 与清单登记的包目录 ──
   // 用**非递归**列表（listFiles 是递归的，会把各包目录里的文件也算成根层文件）。
@@ -483,6 +549,56 @@ function selftest() {
     checkVendorEntry(entry, { ...ctx, exists: (p) => !String(p).endsWith("PROVENANCE.md") })
       .some((p) => p.includes("PROVENANCE.md 缺失")));
 
+  // ── V9 npm 发包剥离的文件 ──
+  // 载荷里出现 .gitignore 这类文件名而清单没声明 → 装完必然缺件（npm 发包会剥掉）
+  const gitBuf = Buffer.from("x\n");
+  const gitHash = sha256(gitBuf);
+  const gitBlob = blobSha1(gitBuf);
+  const withGitManifest = (extra = {}) => ({
+    ...cleanManifest,
+    ...extra,
+    packages: [{
+      ...cleanManifest.packages[0],
+      contents: {
+        ...cleanManifest.packages[0].contents,
+        ".gitignore": { size: gitBuf.length, sha256: gitHash, blob_sha1: gitBlob },
+      },
+    }],
+  });
+  const gitCtx = {
+    ...ctx,
+    listFiles: (d) => (d === vendorAbs ? ["MANIFEST.json", "PROVENANCE.md"] : [fileA, ".gitignore"]),
+    readFile: (p) => (p.endsWith("a.txt") ? bufA : gitBuf),
+  };
+  ok("V9 抓未声明的 npm 剥离文件",
+    checkVendorEntry({ ...entry, manifest: withGitManifest() }, gitCtx)
+      .some((p) => p.includes("会被 npm 发包剥离")));
+  ok("V9 抓内联内容与载荷不一致",
+    checkVendorEntry({
+      ...entry,
+      manifest: withGitManifest({
+        npm_stripped_files: [{ package: "pkg", path: ".gitignore", reason: "npm 会剥", content_b64: Buffer.from("WRONG\n").toString("base64") }],
+      }),
+    }, gitCtx).some((p) => p.includes("内联内容与载荷文件不一致")));
+  ok("V9 抓声明了但载荷里没有",
+    checkVendorEntry({
+      ...entry,
+      manifest: withGitManifest({
+        npm_stripped_files: [{ package: "pkg", path: ".gitignore", reason: "npm 会剥", content_b64: gitBuf.toString("base64") }],
+      }),
+    }, {
+      ...gitCtx,
+      listFiles: (d) => (d === vendorAbs ? ["MANIFEST.json", "PROVENANCE.md"] : [fileA]),
+      exists: (p) => !String(p).endsWith(".gitignore"),
+    }).some((p) => p.includes("但载荷里没有这个文件")));
+  ok("V9 放行已声明且内容一致的剥离文件",
+    checkVendorEntry({
+      ...entry,
+      manifest: withGitManifest({
+        npm_stripped_files: [{ package: "pkg", path: ".gitignore", reason: "npm 会剥", content_b64: gitBuf.toString("base64") }],
+      }),
+    }, gitCtx).length === 0);
+
   // 真包含判定：兄弟目录不算在里面
   ok("真包含：兄弟目录不算包含", !inside("/a/vendor", "/a/vendor2/pkg"));
   ok("真包含：子目录算包含", inside("/a/vendor", "/a/vendor/pkg"));
@@ -498,7 +614,7 @@ function selftest() {
     for (const f of failures) console.error("  ✗ " + f);
     process.exit(1);
   }
-  console.log("check-vendor 自检：八项检查夹具全过（含真 git 仓端到端子用例与干净样例反向自检）");
+  console.log("check-vendor 自检：九项检查夹具全过（含真 git 仓端到端子用例与干净样例反向自检）");
   process.exit(0);
 }
 
@@ -595,7 +711,7 @@ function main() {
   console.log(
     `vendor 载荷合规：${entries.length} 个 vendor 目录 · ${packages} 个上游包 · ${files} 个文件 ` +
     `· 载荷只读（哈希全对）· 无未登记私货 · 漏记有据 · ${ran(ignoredRes.ran, "未被 gitignore")} ` +
-    `· 路径不逃逸 · ${ran(Boolean(trackedBlobs), "入库字节不变")} · 人类视图在场`
+    `· 路径不逃逸 · ${ran(Boolean(trackedBlobs), "入库字节不变")} · 人类视图在场 · 剥离文件已声明`
   );
   process.exit(0);
 }

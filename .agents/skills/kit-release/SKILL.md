@@ -15,17 +15,18 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 
 **npm publish 不会触发 push，push 也不会刷新 npx 缓存。** 每条通道单独验证，缺一不可。
 
-## 发版 7 步（每步带判据）
+## 发版 8 步（每步带判据）
 
 | 步 | 动作 | 判据 |
 | --- | --- | --- |
-| 1 | 改技能 + 同步门面：README（导语 / mindmap / 技能表 / 详解 / 仓库结构）、package.json（version / description / keywords） | 三处技能数一致 |
-| 2 | `npm test`（= 规范校验 `--all` + `cli.js list`） | 「全部通过」，且 list 里看得到新技能 |
-| 3 | commit：只 `git add` 相关文件；工作区常有 `.v2c/` `.video_agent/` `.zcode/` 等无关目录，**不要整目录 add** | `git status` 里 staged 清单逐个核对 |
-| 4 | `npm publish`（prepublishOnly 自动再跑一遍门禁） | `+ holy-agents-kits@x.y.z` |
-| 5 | 等 registry 传播后再验证：`npm view holy-agents-kits version` | 显示新版本才许宣布「已发布」 |
-| 6 | `git push` 后 `git log origin/main..HEAD` | **必须为空**（不为空 = 还有 commit 没上去） |
-| 7 | 全局覆盖：`npx holy-agents-kits@latest install <skills> --force`（授权长期有效，标记 `.agents/.env`）；核对 = `npm pack holy-agents-kits@<装时解析到的版本>` 解开 tarball，对安装目录逐文件 `sha256sum` 比对（排除 config.json / .env / node_modules / 各缓存目录）。**禁止**从仓库工作树复制或 `diff -r` 文字比对——工作树可能含未发布改动 | 哈希逐文件一致（install 与 pack 必须同一版本） |
+| 1 | 改技能 + 同步门面：README（导语 / mindmap / 技能表 / 详解 / 仓库结构）、package.json（version / description / keywords） | 三处技能数一致（门禁 check-readme-sync 六面对账） |
+| 2 | `npm test`（= 规范校验 `--all` + cli.js list + run-tests 全技能测试） | 「全部通过」，且 list 里看得到新技能 |
+| 3 | **冷上下文审查**：大 diff 发版前（经验判据 ≥10 文件或跨 ≥3 技能）开独立上下文审查——**只给材料不给自审结论**（自审全绿 ≠ 无缺陷：实测 26 文件两轮自审零检出，冷上下文单轮审出 2 个数据丢失级缺陷，9ffa404→304394f）。审出缺陷清零或结论性接受才算过；报告落 `review-reports/` 或会话留痕。会话经验蒸馏的对抗审批归 session-distiller，此处只管发版 diff | 审查在案且缺陷清零 |
+| 4 | commit：只 `git add` 相关文件；工作区常有 `.v2c/` `.video_agent/` `.zcode/` 等无关目录，**不要整目录 add** | `git status` 里 staged 清单逐个核对 |
+| 5 | `npm publish`（prepublishOnly 自动再跑一遍门禁） | `+ holy-agents-kits@x.y.z` |
+| 6 | 等 registry 传播后再验证：`npm view holy-agents-kits version` | 显示新版本才许宣布「已发布」 |
+| 7 | `git push` 后 `git log origin/main..HEAD` | **必须为空**（不为空 = 还有 commit 没上去） |
+| 8 | 全局覆盖：`npx holy-agents-kits@latest install <skills> --force`（授权长期有效，标记 `.agents/.env`）；核对 = `npm pack holy-agents-kits@<装时解析到的版本>` 解开 tarball，对安装目录逐文件 `sha256sum` 比对（排除 config.json / .env / node_modules / 各缓存目录）。**禁止**从仓库工作树复制或 `diff -r` 文字比对——工作树可能含未发布改动 | 哈希逐文件一致（install 与 pack 必须同一版本） |
 
 ## npx / 旧副本语义（「装了没生效」的头号根因）
 

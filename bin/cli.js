@@ -16,6 +16,12 @@ const SKIP_NAMES = new Set(["node_modules", "__pycache__", ".git", ".venv", ".my
 // .env 同理：它是技能的第三级配置位（系统环境变量 > 项目 .agents/.env > 技能目录 .env），
 // 不保护它，每次 install --force 都会静默清掉用户在该技能目录里的配置。
 const SKIP_FILES = new Set(["config.json"]);
+// npm 发包会**强制剥离**这几个文件名（实测：进 tarball 的文件清单里它们一律消失，
+// 在 package.json 的 files 里点名也没用）。vendor 载荷若含这类文件，
+// 装完必然缺件 → 清单与磁盘对不上 → verify 报假漂移，「逐字节一致」的承诺失真。
+// 约定：这类文件在 vendor/MANIFEST.json 的 npm_stripped_files 里**内联内容**声明，
+// 装机时按声明还原，两条承诺在装机副本上同样成立。
+const NPM_STRIPPED_NAMES = new Set([".gitignore", ".npmrc", ".npmignore", ".DS_Store"]);
 
 function usage() {
   console.log(`holy-agents-kits —— 安装 Agent Skill
@@ -96,6 +102,36 @@ function copyDir(src, dest, prune) {
   }
 }
 
+/**
+ * 还原被 npm 发包剥离的文件（内容由 vendor 清单内联声明）。
+ * 返回实际还原的相对路径列表；清单不存在 / 不合法 / 无声明时返回空数组。
+ */
+function restoreNpmStripped(skillDir) {
+  const manifestPath = path.join(skillDir, "vendor", "MANIFEST.json");
+  if (!fs.existsSync(manifestPath)) return [];
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(manifest.npm_stripped_files) ? manifest.npm_stripped_files : [];
+  const restored = [];
+  for (const item of list) {
+    if (!item || typeof item.path !== "string" || typeof item.content_b64 !== "string") continue;
+    if (!NPM_STRIPPED_NAMES.has(path.basename(item.path))) continue;
+    const pkgDir = path.resolve(skillDir, "vendor", String(item.package || ""));
+    const dest = path.resolve(pkgDir, item.path);
+    // 路径防逃逸：还原目标必须落在该包的载荷目录里（清单可被手改）
+    const rel = path.relative(pkgDir, dest);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, Buffer.from(item.content_b64, "base64"));
+    restored.push(`${item.package}/${item.path}`);
+  }
+  return restored;
+}
+
 function parseArgs(argv) {
   const opts = { command: "", names: [], dir: DEFAULT_TARGET, force: false };
   const rest = argv.slice(2);
@@ -170,6 +206,10 @@ function cmdInstall(opts) {
     }
     copyDir(path.join(SKILLS_DIR, name), dest, opts.force);
     console.log("已安装 " + name + " → " + dest);
+    const restored = restoreNpmStripped(dest);
+    if (restored.length) {
+      console.log("  已还原 npm 发包剥离的文件：" + restored.join("、"));
+    }
   }
 
   // 反馈入口放在安装目录根下，与具体 skill 无关，agent 扫目录时能看到。

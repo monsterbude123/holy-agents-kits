@@ -59,6 +59,10 @@ skills/<你的技能>/
   "not_vendored": [                    // 上游有、本技能不装的包，每条都要写理由
     { "name": "figma", "upstream_path": "skills/figma", "reason": "按需技能，本技能不依赖" }
   ],
+  "npm_stripped_files": [              // npm 发包强制剥离的文件，内容内联，装机时还原（见 §6）
+    { "package": "pkg", "path": ".gitignore", "size": 17, "sha256": "…", "blob_sha1": "…",
+      "content_b64": "…", "reason": "npm 会剥掉该文件名（.gitignore/.npmrc/.npmignore/.DS_Store）" }
+  ],
   "packages": [
     {
       "name": "pkg",
@@ -186,6 +190,7 @@ node "$TOOL" generate --vendor "$VENDOR"
 | V6 | 路径不逃逸 | `local_path` 必须落在 vendor 目录内 |
 | V7 | 入库字节不变 | 清单里的 `blob_sha1` ≠ git 实际入库的 blob sha = 入库时被行尾归一改过 |
 | V8 | 人类视图在场 | `vendor/PROVENANCE.md` 必须存在 |
+| V9 | 剥离文件已声明 | 载荷里出现 npm 发包会剥掉的文件名（`.gitignore`/`.npmrc`/`.npmignore`/`.DS_Store`）而清单 `npm_stripped_files` 没声明，或声明的内联内容与载荷不一致 → **装完必然缺件** |
 
 **三层分工，别混**（这一层是整个机制的关键）：
 
@@ -242,6 +247,42 @@ skills/*/references/vendor/** -text
 - 载荷体积计入技能体积。自己心里有个数：**单技能 vendor 载荷建议 < 10 MB**；
   超了就先问"这个包真的需要进仓吗"，能按需拉取就别整坨入库。
 
+### npm 发包会剥掉的文件（V9 管的就是这件事）
+
+npm 发包（`npm pack` / `npm publish`）会**强制剥离**若干文件名，**在 `package.json` 的
+`files` 里点名也没用**。实测（2026-12-04）：
+
+| 文件名 | 进 tarball？ |
+|---|---|
+| `.gitignore` | ❌ 被剥 |
+| `.npmrc` | ❌ 被剥 |
+| `.npmignore` | ❌ 被剥 |
+| `.DS_Store` | ❌ 被剥 |
+| `.gitattributes` | ✅ 保留（名字像但没被剥） |
+
+上游包里只要有一个 `.gitignore`，它就**进不了 npm 包** → 装完必然缺件 → 清单说它在、
+磁盘上没有 → `verify` 报漂移、`check` 报 `added` → **「装完即用 + 与上游一致」两条承诺同时失真**，
+而且失效的样子是"一切照跑，只是那个文件不见了"。
+
+**约定**：这类文件在清单的 `npm_stripped_files` 里**内联内容**声明：
+
+```json
+"npm_stripped_files": [
+  { "package": "media-use", "path": ".gitignore", "size": 17,
+    "sha256": "…", "blob_sha1": "…", "content_b64": "…",
+    "reason": "npm 发包强制剥离该文件名，内容内联在清单里，装机时还原" }
+]
+```
+
+- **仓内安装器**（`bin/cli.js`）装完技能后，会按声明把这些文件**还原**到
+  `<技能>/vendor/<包>/<路径>`——还原内容就是上游原件，sha256 与清单一致。
+- **`update --yes`** 会自动维护这份声明：上游改了内容就重算内联内容，上游新出现这类文件就自动补声明。
+- **门禁 V9** 兜底：载荷里出现会被剥掉的文件名而没声明、或声明内容与载荷不一致 → 命中。
+  规则进机器，不靠人记。
+
+> 注意：`npm pack` 的剥离只影响 **npm 通道**。仓内（git）是完整的——
+> 所以「仓内 verify 通过」不等于「装机后 verify 通过」，**两条通道都要验**。
+
 ## 7 已知坑（每条：当时以为 → 实际是 → 教训）
 
 | 当时以为 | 实际是 | 教训 / 处置 |
@@ -263,6 +304,7 @@ skills/*/references/vendor/** -text
 | `check` 取上游最新 release 失败时 | `newerAvailable` 初值 false → 问不到却报 `up_to_date: true`（「已是最新」） | 问不到就是**未知**：`newer_available` / `up_to_date` 置 `null`，不报 OK |
 | `resolveRef` 只认 tag | `update --ref <commit sha>` 打 `/git/ref/tags/<sha>` → 404，连带 `tarballUrl` 的 sha 分支永远走不到（死代码），而文档还写着「用 commit sha 同步」 | `resolveRef` 认 40 位十六进制的裸 sha，直接当 commit 用 |
 | 工具 `ok:false` 却退出 0 | `verify` 发现漂移、`check` 发现载荷不符都退 0 → 调用方 `cmd && next` 把失败串过去了 | `ok` 字段与退出码绑定：ok=false 必须退非零 |
+| 上游包里的 `.gitignore` 跟着 vendor 进了仓，装完也在 | npm 发包**强制剥离** `.gitignore`（还有 `.npmrc`/`.npmignore`/`.DS_Store`），`files` 白名单点名也没用 → tarball 里没有它 → 装完缺件 → `verify` 报漂移、`check` 报 `added`；而**仓内 verify 是绿的**（git 不剥）—— 只验仓内等于没验装机通道 | 这类文件在清单 `npm_stripped_files` 里内联内容声明，装机时按声明还原；门禁 V9 兜底（未声明 / 内容不符即命中）；`update` 自动维护声明。**npm 通道与 git 通道都要验** |
 
 ## 8 选型留痕（复用优先，AGENTS.md 明文要求）
 

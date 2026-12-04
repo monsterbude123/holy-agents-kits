@@ -1,6 +1,6 @@
 {
   "name": "holy-agents-kits",
-  "version": "0.28.0",
+  "version": "0.28.1",
   "description": "Agent Skills 合集：Jenkins 流水线、Jenkins 控制器、new-api 应用与 CLI、代码图谱分析、IDEA 多语言语义后端（PSI 检视 + 按语言分册的接入配置）、VS Code 与语言服务器语义后端（原生 MCP 通道 + agent-lsp，能力档位逐格实测）、git 冲突解算（merge/rebase 通用）、选择性分支同步、规则层治理、文档内容管理、知识可视化、文档结构化索引与新鲜度验证、巨石代码库消肿与安全拔除、会话蒸馏、Vibe Coding 组件规范、子域名发布、百度网盘盘点与治理（本地 SQLite 盘点 + 原生分片传输：进度/续传/sha256 校验）、GitHub 仓库本地知识管家（收录/镜像/索引/答疑）、通用异构存储同步（驱动 SPI + 快照生命周期 + 安全清理）、Skill 开发与校验、媒体学习加工（视频/播客/音频/图片图集转图文笔记与学习包）、网页采集存档（微信一等公民）、采集蒸馏入库、知识库向量检索（RAG）、知识库 MCP 接口面、知识库流水线编排与运营（status/list/show/verify/doctor）、GitHub issue 幂等闭环与新增提交审核（检测 res n/res 0、修复 commit push 关单记账）。一条命令装进你的 agent。、社媒视频下载采集（抖音/B站/百度链接直下，作者文件夹 + 元数据 sidecar + 封面，不经浏览器扩展）、教学视频生产（HyperFrames HTML 原生确定性渲染，脚本→逐句配音→字幕轨→合成→本地出 MP4；上游官方技能包 vendor 进仓自包含）",
   "bin": {
     "holy-agents-kits": "bin/cli.js"

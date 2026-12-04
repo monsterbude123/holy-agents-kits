@@ -32,6 +32,8 @@ autoresearch-dashboard.html
 .ruff_cache/
 # 本地手工打包的旧副本（0.7.0 的包里带过一份 —— 含别的机器的路径）
 skills/*.zip
+# npm pack 的产物（落在仓根，含 3.9MB 载荷 —— 绝不能入库）
+*.tgz
 
 # —— 只在 fixtures/ 下挡（templates/**/.idea/ 是项目模板自带，要入库）——
 skills/idea-backend/fixtures/**/.idea/

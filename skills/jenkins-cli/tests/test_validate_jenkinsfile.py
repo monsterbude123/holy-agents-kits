@@ -24,6 +24,11 @@ def run_validator(text: str) -> str:
             [sys.executable, str(SCRIPT), path],
             capture_output=True,
             text=True,
+            # 必须显式指定编码：text=True 默认用 locale.getpreferredencoding()，
+            # Windows 上是 cp1252 —— 脚本输出 UTF-8 中文时直接 UnicodeDecodeError，
+            # r.stdout 变 None → `r.stdout + r.stderr` 抛 TypeError（Linux/macOS 默认 UTF-8，不会暴露）。
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
         )
         return r.stdout + r.stderr

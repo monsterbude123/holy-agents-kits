@@ -36,6 +36,17 @@
       "reason": "上游按需技能（做可导航演示稿，产出不是 MP4），本技能不依赖它，未 vendor"
     }
   ],
+  "npm_stripped_files": [
+    {
+      "package": "media-use",
+      "path": ".gitignore",
+      "size": 17,
+      "sha256": "a299ec0fcdb6bc6670cf9fb22eefe3fcc37730e2e554b7f54e25de88be1ede02",
+      "blob_sha1": "17df1e2dbcfacf1e381b6153b10eac6002151231",
+      "content_b64": "ZXZhbC1yZXBvcnQuaHRtbAo=",
+      "reason": "npm 发包强制剥离 .gitignore（npm-packlist alwaysIgnored，实测 .gitignore/.npmrc/.npmignore/.DS_Store 会被剥），进不了 tarball。内容内联在清单里，装机时还原，保证「装完即用」与「逐字节一致」两条承诺在装机副本上同样成立"
+    }
+  ],
   "packages": [
     {
       "name": "hyperframes",

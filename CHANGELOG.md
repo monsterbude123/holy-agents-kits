@@ -4,6 +4,34 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.28.1
+
+> **修一个装机缺件** —— 0.28.0 首次发布 `my-hyperframes-video-skills` 时，vendor 载荷里
+> 上游 `media-use` 包的 `.gitignore` 被 npm 发包**强制剥离**了：它在仓内（git）完整，
+> 但装到用户机器上会缺 → 清单说它在、磁盘上没有 → `verify` 报漂移、`check` 报 `added`
+> → 「装完即用 + 与上游一致」两条承诺同时失真，而且失效的样子是"一切照跑，只是那个文件不见了"。
+> 本版把这类文件改为**清单内联内容声明 + 装机还原**，并加一条机器门禁把这类问题挡住。
+
+### 变更
+
+- **vendor 载荷的 npm 剥离文件：清单内联声明 + 装机还原**
+  - 清单新增 `npm_stripped_files` 段：记录 npm 发包会剥掉的文件名（实测 `.gitignore` / `.npmrc` /
+    `.npmignore` / `.DS_Store`，`package.json` 的 `files` 点名也没用）的 `path` / `size` / 双哈希 /
+    **内联 base64 内容** / `reason`
+  - 安装器 `bin/cli.js` 装完技能后按声明**还原**这些文件 —— 内容即上游原件，sha256 与清单一致；
+    还原目标做真包含判定（清单可被手改，不给它越界的机会）
+  - 引擎 `update --yes` 自动维护这段声明：上游改了内容就重算内联内容，上游新出现这类文件就自动补声明
+  - **门禁 V9**（新增）：载荷里出现会被剥掉的文件名而没声明、或声明的内联内容与载荷不一致 → 命中；
+    自检补 4 条用例（未声明 / 内容不符 / 声明了但载荷里没有 / 正确声明放行）
+  - **教训入册**：「仓内 verify 通过」≠「装机后 verify 通过」—— npm 通道与 git 通道的文件剥离规则不同，
+    **两条通道都要验**（本条是装机核对时才暴露的：仓内门禁全绿，装机副本 verify 报缺件）
+- **仓根 `.gitignore` 补 `*.tgz`**：`npm pack` 的产物落在仓根（含 3.9MB 载荷），绝不能入库
+- **顺带修 `jenkins-cli` 一条跨平台测试红**（不是本版引入的，是本版发版前门禁才暴露的）：
+  `tests/test_validate_jenkinsfile.py` 的 `subprocess.run(..., text=True)` 没指定编码，
+  Windows 上按 cp1252 解码脚本的 UTF-8 中文输出 → `UnicodeDecodeError` → `r.stdout` 变 `None`
+  → `r.stdout + r.stderr` 抛 `TypeError`（Linux/macOS 默认 UTF-8，永远不会暴露）。
+  补 `encoding="utf-8"` + `errors="replace"` 后两条用例在 Windows 上也绿
+
 ## 0.28.0
 
 > **教学视频生产进 kit + 仓级第三方技能 vendor 机制** —— `my-hyperframes-video-skills`：
