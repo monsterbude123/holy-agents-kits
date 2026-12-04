@@ -48,6 +48,10 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 const MANIFEST_SCHEMA = 'vendor-manifest@1';
+// npm 发包**强制剥离**的文件名（实测 .gitignore / .npmrc / .npmignore / .DS_Store 一律不进 tarball）。
+// 载荷含这类文件 → 装完必然缺件 → verify 报假漂移、「逐字节一致」失真。
+// 约定：这类文件在清单 npm_stripped_files 里内联内容声明，装机时按声明还原。
+const NPM_STRIPPED_NAMES = new Set(['.gitignore', '.npmrc', '.npmignore', '.DS_Store']);
 
 const log = (...a) => console.error('[vendor-tool]', ...a);
 
@@ -564,6 +568,34 @@ async function update(vendorDir, ref, apply) {
   // 清单里的 packages 还是旧版的 → 必然误报漂移并拒绝写盘（原实现因此在 update
   // 落盘后自相矛盾：载荷已是新的，generate 却说「漂移了」，update 必然失败）。
   // 这里直接调 buildPackages()：与 generate 同一份合成逻辑，只是不含那道漂移闸。
+  // npm 发包会剥离的文件：内容内联在清单里，装机时还原。
+  // 上游改了内容 → 跟着重算；上游新出现了这类文件 → 自动补声明（否则装完必然缺件）。
+  const declared = new Map();
+  for (const item of prev.npm_stripped_files || []) {
+    if (item && typeof item.package === 'string' && typeof item.path === 'string') {
+      declared.set(`${item.package} ${item.path}`, item);
+    }
+  }
+  for (const pkg of prev.packages) {
+    const dir = localDirOf(skillRoot, vendorDir, pkg);
+    if (!existsSync(dir)) continue;
+    for (const rel of listFiles(dir)) {
+      if (!NPM_STRIPPED_NAMES.has(basename(rel))) continue;
+      const buf = readFileSync(join(dir, rel));
+      const item = declared.get(`${pkg.name} ${rel}`) || {
+        package: pkg.name,
+        path: rel,
+        reason: 'npm 发包强制剥离该文件名（.gitignore/.npmrc/.npmignore/.DS_Store），进不了 tarball；内容内联在清单里，装机时还原',
+      };
+      item.size = buf.length;
+      item.sha256 = sha256(buf);
+      item.blob_sha1 = blobSha1(buf);
+      item.content_b64 = buf.toString('base64');
+      declared.set(`${pkg.name} ${rel}`, item);
+    }
+  }
+  prev.npm_stripped_files = [...declared.values()];
+
   const { packages, mismatches } = buildPackages(vendorDir, prev, tree);
   const fresh = { ...prev, generated_at: new Date().toISOString(), packages };
   writeFileSync(manifestPath(vendorDir), JSON.stringify(fresh, null, 2), 'utf8');

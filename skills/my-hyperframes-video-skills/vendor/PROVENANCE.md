@@ -32,6 +32,12 @@
 
 合计 **260 文件 / 3.51 MiB**（体量取自 `MANIFEST.json` 的 `bytes` 字段），与上游逐字节一致（`verify` 校验 0 差异）。
 
+**发包通道的一处特殊处理**：上游 `media-use` 包里有一个 `.gitignore`（内容 `eval-report.html`）。
+npm 发包会**强制剥离**这类文件名（实测 `.gitignore` / `.npmrc` / `.npmignore` / `.DS_Store` 一律不进 tarball，
+`package.json` 的 `files` 点名也没用）—— 它在仓内（git）完整，但**装到用户机器上会缺**。
+所以清单的 `npm_stripped_files` 段内联了它的内容，装机时由安装器**按声明还原**（内容与上游逐字节一致）。
+装机后跑 `verify` 应为 **260 文件 / 0 差异**；若报缺件，说明装的是没带还原逻辑的旧版安装器。
+
 ## 上游有、但本技能没 vendor 的包
 
 上游 `skills/` 共 9 个包，核心集 6 个已 vendor，另外 3 个是上游的**按需技能**，本技能不依赖，列在这里是为了**清单完整**（将来要用可一键补进来）：
