@@ -174,7 +174,7 @@
 - **禁**（出现任一就别内联）：正则字符类、嵌套同种引号、`$` 变量展开目标、`%` 环境变量。
 - **可**（实测安全形态）：单层双引号包裹 + 内层单引号 + `r''` 原始路径，代码只有简单调用：
   ```powershell
-  python -c "import pathlib;print(hashlib.sha256(pathlib.Path(r'某目录/文件.html').read_bytes()).hexdigest())"
+  python -c "import hashlib,pathlib;print(hashlib.sha256(pathlib.Path(r'某目录/文件.html').read_bytes()).hexdigest())"
   ```
 - **正解**：含转义敏感内容的代码一律落 `%TEMP%\<name>.py` 再 `python <path>`；批量临时脚本
   （10+ 个签名/部署/校验）也全落 `%TEMP%` 单一职责逐个跑，失败只重跑那一个，stderr 完整保留，

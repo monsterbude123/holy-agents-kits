@@ -17,7 +17,7 @@ requires-optional: []
 |---|---|
 | 后台/子进程跑 npm、git-bash 测试链 | **MUST** 显式 `< /dev/null` 喂 EOF 并加 `timeout` 限时（如 480）；前台跑也要限时 |
 | 写正则扫描/检查脚本 | **NEVER** 假定 `grep` 是 GNU grep——机器可能装 ugrep，`-P` 等旗标行为不同且**静默假阴性**；**MUST** 用 node/python 原生正则并把引擎独立成脚本文件 |
-| 复杂模式/JSON 解析走 `grep` | **NEVER** 假定 `grep` 是盘上某个二进制——agent 宿主可能注入 `grep()` **壳函数**按参数路由自带引擎，`/usr/bin/grep` 实测也可能是 ugrep 链接（含引号模式仍报 `invalid argument`）；同一命令换调用形态结果不同。**MUST** 复杂模式/JSON 解析写独立脚本或管道喂 `node -e`，简单行过滤用 `/usr/bin/grep` 且模式避开引号类字符 |
+| 复杂模式/JSON 解析走 `grep` | **NEVER** 假定 `grep` 是盘上某个二进制——agent 宿主可能注入 `grep()` **壳函数**按参数路由自带引擎，`/usr/bin/grep` 实测也可能是 ugrep 链接（含引号模式仍报 `invalid argument`）；同一命令换调用形态结果不同。**MUST** 复杂模式写独立脚本；JSON 解析走管道喂 `node -e`（仅数据流经 stdin，脚本无正则），简单行过滤用 `/usr/bin/grep` 且模式避开引号类字符 |
 | 内联 `node -e '…正则…'` | **NEVER** 传含 `\` 的正则——MSYS 参数折叠会把 `\\` 吃成 `\` 直接语法错；引擎写 `.mjs` 文件，不经 bash 参数传递 |
 | printf 输出含 `\U` `\x` 等序列的文本 | **MUST** 用 `printf '%s\n' '数据'` 格式化形态；格式串里混数据会把 `\U` 当 unicode 转义吃掉 |
 | bash 里调原生 git / node 操作 `/tmp` 等虚拟路径 | **MUST** 先 `cygpath -m`（或 `-w`）换真实路径；环境可能设了 `MSYS_NO_PATHCONV=1`，原生程序不认 `/tmp/…` |
