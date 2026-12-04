@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 
 import { loadEnv, traceKey, SKILL_DIR } from './lib/env.mjs';
 import { nodeAtLeast, resolveHyperframes, runHyperframes } from './lib/hf.mjs';
+import { ffmpegHasFilter } from './lib/audio.mjs';
 import { syncCjkFonts } from './lib/fonts.mjs';
 import { narrate, probeAudio, resolveBin } from './lib/narrate.mjs';
 import { applyCaptions, applyPoints, LAYOUTS, newProject } from './lib/project.mjs';
@@ -87,6 +88,16 @@ async function cmdDoctor() {
   const ff = resolveBin('ffmpeg', 'FFMPEG_BIN');
   const fp = resolveBin('ffprobe', 'FFPROBE_BIN');
   report.ffmpeg = { ffmpeg: ff, ffprobe: fp, ok: Boolean(ff && fp) };
+  // 音色归一化依赖这两个滤镜：缺 rubberband 只能修响度，缺 loudnorm 只能修基频
+  if (ff) {
+    report.ffmpeg.filters = {
+      rubberband: ffmpegHasFilter(ff, 'rubberband'),
+      loudnorm: ffmpegHasFilter(ff, 'loudnorm'),
+    };
+    report.ffmpeg.note = report.ffmpeg.filters.rubberband && report.ffmpeg.filters.loudnorm
+      ? null
+      : '缺滤镜 → 音色归一化会降级（rubberband 修基频 / loudnorm 修响度）';
+  }
 
   // 系统 Chrome 的常见安装位置随 ProgramFiles 走，不写死盘符
   const pf = process.env.ProgramFiles || process.env['ProgramFiles(x86)'] || '';
@@ -209,7 +220,7 @@ async function cmdPoints(args) {
 
 async function cmdNarrate(args) {
   if (!args.script || !args.out_dir) {
-    throw new Error('用法：narrate --script script.json --out-dir <工程>/assets/audio [--voice profile_id]');
+    throw new Error('用法：narrate --script script.json --out-dir <工程>/assets/audio [--voice profile_id] [--voice-mode ref|take|sentence] [--no-normalize]');
   }
   const keyInfo = voiceStudioKey();
   if (!keyInfo.value) {
@@ -221,8 +232,36 @@ async function cmdNarrate(args) {
     voice: typeof args.voice === 'string' ? args.voice : undefined,
     baseUrl: process.env.VOICESTUDIO_URL || 'http://127.0.0.1:3900',
     key: keyInfo.value,
+    // 默认走「参考音色法」：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死。
+    // 失败时依次降级到「整段一条录音」与「逐句 + 归一化」，captions.json 里如实记录走了哪条路。
+    voiceMode: typeof args.voice_mode === 'string' ? args.voice_mode : undefined,
+    anchorChars: typeof args.anchor_chars === 'string' ? Number(args.anchor_chars) : undefined,
+    anchorText: typeof args.anchor_text === 'string' ? args.anchor_text : undefined,
+    refAudio: typeof args.ref_audio === 'string' ? resolve(args.ref_audio) : undefined,
+    refText: typeof args.ref_text === 'string' ? args.ref_text : undefined,
+    take: args.no_take ? false : true,
+    takeChars: typeof args.take_chars === 'string' ? Number(args.take_chars) : undefined,
+    asr: args.no_asr ? false : true,
+    // 归一化默认开：逐句独立合成会让基频与响度一路漂，耳朵听成「每句话换个人」
+    normalize: args.no_normalize ? false : true,
+    targetF0: typeof args.target_f0 === 'string' ? Number(args.target_f0) : undefined,
+    targetLufs: typeof args.target_lufs === 'string' ? Number(args.target_lufs) : undefined,
+    maxPitchRatio: typeof args.max_pitch_ratio === 'string' ? Number(args.max_pitch_ratio) : undefined,
+    speed: typeof args.speed === 'string' ? Number(args.speed) : undefined,
+    numStep: typeof args.num_step === 'string' ? Number(args.num_step) : undefined,
+    guidanceScale: typeof args.guidance_scale === 'string' ? Number(args.guidance_scale) : undefined,
   });
-  log('配音完成：', `${result.segments} 句 / ${result.total_duration}s`);
+  const vn = result.voice_normalization;
+  const vs = result.voice_synthesis || {};
+  const modeNote = vs.mode === 'ref-anchor'
+    ? `（参考音色法：锚点 ${vs.anchor.source} ${vs.anchor.chars}字/${vs.anchor.duration == null ? '时长未知' : vs.anchor.duration + 's'}，${vs.anchor.ref_text_sent ? '带精确转写' : '未带转写'}）`
+    : vs.mode === 'one-take'
+      ? `（整段一条录音：${(vs.takes || []).length} 条 take，表达连续${vs.fallback_reason ? '，降级原因：' + vs.fallback_reason : ''}）`
+      : `（逐句独立合成${vs.fallback_reason ? '，原因：' + vs.fallback_reason : ''}）`;
+  log('配音完成：', `${result.segments} 句 / ${result.total_duration}s`, modeNote,
+    vn && vn.enabled && vn.scope !== 'track'
+      ? `（音色已归一：目标基频 ${vn.target_f0_hz} Hz / ${vn.target_lufs} LUFS）`
+      : (vn && vn.enabled ? `（整条音轨响度对齐 ${vn.lufs_after} LUFS）` : '（未做音色归一）'));
   return { ok: true, data: result };
 }
 
@@ -312,7 +351,19 @@ function usage() {
     '         [--captions captions.json] [--title T] [--eyebrow E] [--points "a|b|c"]',
     '                                         生成工程骨架（index.html + compositions/ + assets/）',
     '  narrate --script script.json --out-dir <dir> [--voice id]',
-    '                                         逐句配音，产出 narration.wav + captions.json + captions.srt',
+    '         [--voice-mode ref|take|sentence] [--anchor-chars N] [--anchor-text T]',
+    '         [--ref-audio file.wav] [--ref-text T] [--no-take] [--take-chars N] [--no-asr]',
+    '         [--no-normalize] [--target-f0 Hz] [--target-lufs N] [--max-pitch-ratio R]',
+    '         [--speed N] [--num-step N] [--guidance-scale N]',
+    '                                         默认参考音色法：每句都带同一段锚点音频 + 精确转写，',
+    '                                         说话人由锚点钉死，句界天然精确（不需要 ASR 切句）',
+    '                                         --voice-mode take 整段一条录音（句界靠 ASR 对齐切出）',
+    '                                         --voice-mode sentence 逐句合成 + 基频/响度归一化',
+    '                                         --anchor-chars N 锚点目标字数（默认 50，约 8.9s）',
+    '                                         --ref-audio/--ref-text 直接指定参考音频与它的转写',
+    '                                         （参考音频不能放在输出目录里：那是产物目录，会被覆盖）',
+    '                                         参考音色配音（默认），产出 narration.wav + captions.json + captions.srt',
+    '                                         失败自动降级，降级原因写进 captions.json 的 fallback_reason',
     '  fonts --project <dir> [--weight 400,700]',
     '                                         按工程实际字符拉中文字体分片 + 生成 @font-face',
     '  captions --captions captions.json --project <dir> [--aspect X]',
