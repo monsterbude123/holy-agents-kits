@@ -96,8 +96,8 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 
 **两条上游硬约束**（VoiceStudio 0.5.8 / OmniVoice）：
 
-1. OmniVoice 的 `max_ref_seconds = 20`、`ref_strategy = "best_window"`：参考音频**超过 20s** 时引擎自己挑 15s 片段，此时**传 `ref_text` 会直接 400**（`clone_ref_transcript_too_long_message`）。所以锚点要么 ≤20s 且带转写，要么 >20s 且不带 —— 代码里按锚点实测时长自动判断（`shouldSendRefText`）
-2. 锚点长度有最优点，**不是越长越好**（实测见下表）：默认 60 字（约 8~10s）
+1. OmniVoice 的 `max_ref_seconds = 20`、`ref_strategy = "best_window"`：参考音频**超过 20s** 时引擎自己挑 15s 片段，此时**传 `ref_text` 会直接 400**。上游 400 正文是 `clone_ref_too_long`，提示「把音频与转写裁到同一段 **3–10 秒**」（上游源码里的函数名是 `clone_ref_transcript_too_long_message`）。所以锚点要么 ≤20s 且带转写，要么 >20s 且不带 —— 代码里按锚点实测时长自动判断（`shouldSendRefText`）
+2. 锚点长度有最优点，**不是越长越好**（实测见下表）：默认 50 字（约 8.9s）
 
 **instruct 只用 profile 自己存的那份**（design 音色靠它描述说话人），绝不自己编 —— 对克隆来的真人音色凭空加描述会改掉那个人的声音。实测丢掉 instruct 会让组内一致性从 0.929 掉到 0.903。
 
@@ -116,8 +116,10 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 | 锚点 | 两两余弦均值 | 最差一句 | 基频 std | 响度极差 |
 |---|---|---|---|---|
 | 2.6s（1 句） | 0.911 | 0.759 | 13.5 | 2.19 LU |
-| **7.8s（3 句，默认 60 字）** | 0.907 | **0.802** | **11.3** | 2.34 LU |
+| **7.8s（3 句）** | 0.907 | **0.802** | **11.3** | 2.34 LU |
 | 16.4s（5 句） | 0.871 | 0.717 | 18.5 | 2.64 LU |
+
+默认取 **50 字 ≈ 8.9s**：落在实测最优点附近，也在上游建议的「音频与转写裁到同一段 **3–10 秒**」窗口内。⚠️ 实际锚点时长**随句子长度浮动**（累加到目标字数即停），不是固定秒数 —— 60 字按实测语速约 10.7s，会顶到那个窗口的上沿之外，所以往下收了一点。
 
 查 `captions.json` 的 `voice_synthesis`：
 
@@ -126,17 +128,19 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 | `mode` | `ref-anchor` = 参考音色法（默认）；`one-take` = 整段一条录音；`per-sentence` = 逐句独立合成（最后兜底） |
 | `anchor.source` | `bootstrap` = 自己用 profile 合成脚本开头若干句；`file` = 调用方给了 `--ref-audio` |
 | `anchor.ref_text_sent` | 是否真的带了转写（锚点 >20s 时为 false） |
-| `anchor.ref_text_source` | `script` = 转写就是那段脚本文本（精确）；`given` = `--ref-text`；`asr` = ASR 转写；`none` = 没有 |
+| `anchor.ref_text_source` | `script` = 转写就是那段脚本文本（精确）；`given` = `--ref-text`；`asr` = ASR 转写；`none` = **没把转写发出去** |
 | `anchor.instruct_used` | 是否带了 profile 的 instruct |
+| `anchor.path` | 锚点**文件名**（只写文件名，不写绝对路径 —— 这个 json 常被提交进仓） |
 | `takes[]` | 只在 `one-take` 出现：每条 take 的句数 / 字符数 / 时长 / 切句方式 |
 | `takes[].split` | `asr-align` = ASR 对齐切句；`gap-fallback` = ASR 不可用或不可信，退回静音间隙切句 |
 | `takes[].align_ratio` | 脚本与 ASR 字符的对齐一致率。低于 0.6 判为「ASR 念的不是这段文本」，**不信任它**，改走间隙切分 |
-| `fallback_reason` | 只在降级后出现：为什么降级 |
+| `fallback_reason` | 降级后出现：**整条降级链的原因**（` → ` 连接），最初的根因不会被后面几级覆盖 |
+| `fallback_reasons` | 同一批原因的数组形态，逐条一个元素 |
 
 | 选项 | 作用 |
 |---|---|
 | `--voice-mode ref\|take\|sentence` | 显式选路径（默认 `ref`） |
-| `--anchor-chars <N>` | 锚点目标字数（默认 60，约 8~10s） |
+| `--anchor-chars <N>` | 锚点目标字数（默认 50，约 8.9s） |
 | `--anchor-text <T>` | 直接指定锚点文本（用它合成锚点，转写就是它） |
 | `--ref-audio <file>` / `--ref-text <T>` | 直接指定参考音频与转写，不自己合成锚点 |
 | `--no-take` | 老开关，等价 `--voice-mode sentence` |

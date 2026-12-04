@@ -78,7 +78,7 @@ node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/run.mjs" doctor
 # 配音（默认参考音色法：先合成锚点，再逐句带锚点合成 → 字幕时间轴）
 node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/run.mjs" narrate --script script.json --out-dir out/assets/audio
 # 默认参考音色法（ref_audio + ref_text 钉死说话人，句界天然精确，不需要 ASR 切句）
-#   --voice-mode take|sentence 显式换路径 / --anchor-chars <N> 锚点目标字数（默认 60）
+#   --voice-mode take|sentence 显式换路径 / --anchor-chars <N> 锚点目标字数（默认 50，约 8.9s）
 #   --ref-audio <file> --ref-text <T> 直接指定参考音频与它的转写
 
 # 生成工程骨架（标题层 / 要点层 / 字幕层 + 音轨）
@@ -100,6 +100,7 @@ node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/run.mjs" render -
 - 用例：`node --test <skill-dir>/scripts/test/audio.test.mjs`（音色归一化的三条不变量：基频估计准、归一化不改时长、离散度收敛；ffmpeg 缺失时显式 skip）
 - 用例：`node --test <skill-dir>/scripts/test/voice-take.test.mjs`（一条录音路径：ASR 对齐抗错字、文本对不上就不信任、边界吸附到静音、无 ASR 时降级切句）
 - 用例：`node --test <skill-dir>/scripts/test/voice-anchor.test.mjs`（参考音色法：锚点至少一句、累加到目标字数就停、超 20s 不带转写）
+- 用例：`node --test <skill-dir>/scripts/test/narrate-fallback.test.mjs`（配音主流程：降级链如实且写明原因、时间轴与音轨一致、停顿进轨、产物不留绝对路径与中间件；stub fetch，零 GPU 零网络）
 
 运行时：Node ESM ≥ 20.12，零依赖；stdout 只出一行 JSON，日志在 stderr，退出码 0/1。
 缺 `OMNIVOICE_API_KEY` 时：在系统环境变量、`<项目根>/.agents/.env` 或本技能目录 `.env`（对照 `.env.example`）配置。

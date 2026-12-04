@@ -35,6 +35,27 @@
     profile 自带 seed 会自动生效，显式传 `seed=42` 与不传产出**字节完全相同**（sha256 一致）；
     `preprocess_prompt` 在 API 文档里有、请求也接受，但镜像**静默忽略**（`false` 与 `true` 字节相同）。
     上游仓库 `tts_backend.py` 已修（注释写明 "used to be dropped on the floor"），发布镜像还没带上
+- **独立审查后的加固**（冷上下文对抗审查判定 FAIL，两个高危全部修掉）
+  - **高危①**：降级到 `one-take` 时 `fallback_reason` **整字段缺失**，而且根因在整条链上被覆盖
+    —— 与 4 处文档 + 1 处代码注释的明文承诺直接冲突。现在**每一级降级的原因都留痕**：
+    `fallback_reason` 给整条链（` → ` 连接），`fallback_reasons` 给数组形态；
+    最后一档也失败时，错误信息里带上整条降级链，最初的根因不被最后一环覆盖
+  - **高危②**：`narrate.mjs` **零测试覆盖** —— 把降级链、20s 门槛接线、时间轴契约逐个破坏，
+    旧 47 条用例全绿（**6/6 变异逃逸**）。新增 `scripts/test/narrate-fallback.test.mjs`
+    （7 条，stub fetch，零 GPU 零网络），补完后同一批变异 **9/9 全部被抓住**
+  - **中危**：`note` 在**没传转写**时仍宣称「精确转写」→ 改成跟着 `ref_text_sent` 走；
+    `ref_text_source` 没发转写时写 `none`（原来写 `script`，会让人以为转写已生效）
+  - **中危**：锚点长度的文档口径与代码常量对不上（文档写「默认 60 字 = 7.8s」，
+    按实测语速 60 字 ≈ 10.7s，还顶到上游建议的 3–10 秒窗口上沿之外）
+    → 默认降到 **50 字 ≈ 8.9s**，文档一律按实测时长标注
+  - **中危**：产物里留下本机绝对路径与中间件（`captions.json` 的 `anchor.path` 是绝对路径，
+    `_concat.txt` / `_silence-*.wav` / 降级残留的 `_anchor.wav` 留在用户工程目录里）
+    → `anchor.path` 只写文件名，中间件拼完即删，降级时清掉残留锚点
+  - **低危**：上游 400 的真实错误码是 `clone_ref_too_long`（源码里的函数名是
+    `clone_ref_transcript_too_long_message`）→ 文档两个都写；`--ref-audio` 配长转写时先警告；
+    stdout 的 `total_duration` 取整到毫秒（原来与 `captions.json` 精度不同）
+  - **顺带抓到一个我自己引入的真 bug**：写 `assemble` 清理逻辑时把 ffmpeg 的 `anullsrc`
+    打成了 `annullsrc` —— 所有带句间停顿的路径都会在生成静音时炸掉。新加的门禁第一次跑就抓住了
 - **降级链：参考音色法 → 整段一条录音（`one-take`）→ 逐句合成 + 归一化**
   - 一条录音 = 整段文本交给引擎一次渲染，同一个人连续说。上游自己的长旁白模式也是这么做的
     （`/generate` 的 one take；兼容口 `/v1/audio/speech` 同样把整段文本交给一次引擎调用）
@@ -83,6 +104,10 @@
   切点吸附到静音、无 ASR 时降级到间隙切句、切出来的句子裁掉首尾静音、WAV 往返一致；
   **新增 8 条**（`scripts/test/voice-anchor.test.mjs`）：锚点取脚本开头且至少一句、累加到目标字数就停、
   空句子跳过、参考音频超 20s 不带转写（带了会被上游 400 拒）、时长未知时保守地不带转写；
+  **新增 7 条**（`scripts/test/narrate-fallback.test.mjs`）：默认路径带锚点 + 精确转写 + profile 的 instruct、
+  `total_duration` == `narration_duration`、句间停顿真的进轨、降级时 mode 如实变化且写明原因、
+  连续降级时根因不被覆盖、锚点超 20s 时请求里确实没有 `ref_text` 且元数据不说谎、
+  产物里不留绝对路径与拼接中间件、未知路径直接报错；
   另有 18 条（`scripts/test/audio.test.mjs`）守着归一化不变量：基频估计准（含八度错误）、
   归一化不改时长、离散度收敛、滤镜缺失如实降级（不谎称已归一）、单句失败不拖垮整批、
   残留 tmp 不变成粘性故障；ffmpeg 缺失时显式 skip 而不是静默通过
@@ -111,6 +136,17 @@
 ⚠️ **别拿基频极差当验收指标**：一条录音的谐波分布会让自相关估计器把二次谐波当基频
 （实测报成 320 Hz，长时平均频谱显示真实基频约 170 Hz）。判断「像不像同一个人」用耳朵和连续性；
 要看数字就用**说话人嵌入的余弦相似度**（WavLM x-vector），别用 F0 极差。
+
+独立对抗审查（冷上下文）判定 FAIL 后修完的复验：
+
+- 54 条单测全过（`narrate-fallback` 7 + `voice-anchor` 8 + `voice-take` 21 + `audio` 18）
+- 变异测试：降级链不给原因 / 忽略 20s 门槛 / 不降级 / 谎报 mode / 停顿不进轨 /
+  `ref_text_source` 谎报 / `note` 谎报 / `anchor.path` 写绝对路径 / 不清残留锚点 ——
+  **9/9 全部被新门禁抓住**（补门禁前是 6/6 全部逃逸）
+- 活体复核：`/generate` 传 18.97s 参考 + 转写 → 200；传 25s 参考 + 转写 → **400**
+  `clone_ref_too_long`；传 25s 参考**不带**转写 → 200（阈值方向与上游逐条对上）
+- 端到端：10 句、`total_duration` 29.68s == `narration_duration` 29.68s、闸门 0 error、
+  出片 1.3 MB / 32.0s、9s 抽帧字幕与时间轴对齐且中文字形正常
 
 ## 0.28.1
 

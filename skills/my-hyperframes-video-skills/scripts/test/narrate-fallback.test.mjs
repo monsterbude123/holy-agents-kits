@@ -1,0 +1,264 @@
+// 配音主流程（narrate.mjs）的机器判定 —— stub 掉 fetch，零 GPU、零网络。
+//
+// 守住的正是「降级链诚实性」这条最容易破、而此前**完全没有测试**的契约：
+//   ① mode 必须与实际走的路径一致（不许「实际降级但元数据写 ref-anchor」）
+//   ② 每一次降级都要写明原因，且**根因不能被下一级覆盖**
+//   ③ 锚点超上游 20s 上限时，/generate 请求里不能带 ref_text（带了上游 400）
+//   ④ total_duration === narration_duration（时间轴与音轨一致）
+//   ⑤ 句间停顿真的进了音轨
+//   ⑥ 产物里不留本机绝对路径、拼接中间件、失败尝试的残留
+//
+// 依赖 ffmpeg 的用例在 ffmpeg 缺失时显式 skip —— 不静默通过。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+import { narrate, probeAudio, resolveBin } from '../lib/narrate.mjs';
+import { encodeWav } from '../lib/audio.mjs';
+
+const FFMPEG = resolveBin('ffmpeg', 'FFMPEG_BIN');
+const FFPROBE = resolveBin('ffprobe', 'FFPROBE_BIN');
+const HAVE_FFMPEG = Boolean(FFMPEG && FFPROBE);
+const SKIP_FFMPEG = HAVE_FFMPEG ? false : '本机没有 ffmpeg，用例跳过';
+const RATE = 24000;
+
+const SCRIPT = {
+  voice: 'test-voice',
+  segments: [
+    { id: 's1', text: '第一句用来测试配音流程。', pause_after: 0.4 },
+    { id: 's2', text: '第二句也在这里。', pause_after: 0.6 },
+    { id: 's3', text: '第三句收尾。', pause_after: 0 },
+  ],
+};
+const PAUSE_SUM = 1.0;
+
+/** 连续正弦（没有静音间隙 —— 用来逼 one-take 的间隙降级也切不出来）。 */
+function tonePcm(seconds, f0 = 150) {
+  const n = Math.round(RATE * seconds);
+  const pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) pcm[i] = Math.round(Math.sin((2 * Math.PI * f0 * i) / RATE) * 8000);
+  return pcm;
+}
+
+function wavBuf(seconds, f0 = 150) {
+  return encodeWav(tonePcm(seconds, f0), RATE);
+}
+
+function jsonRes(obj, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'application/json' },
+    text: async () => JSON.stringify(obj),
+    json: async () => obj,
+    arrayBuffer: async () => new ArrayBuffer(0),
+  };
+}
+
+function wavRes(buf) {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => 'audio/wav' },
+    text: async () => Buffer.from(buf).toString('utf8'),
+    json: async () => ({}),
+    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+  };
+}
+
+function errRes(status, body) {
+  return {
+    ok: false,
+    status,
+    headers: { get: () => 'application/json' },
+    text: async () => body,
+    json: async () => ({}),
+    arrayBuffer: async () => new ArrayBuffer(0),
+  };
+}
+
+/**
+ * 可配置的 fetch stub。
+ * cfg:
+ *   speechSeconds   兼容口合成时长（锚点与 take 都用它）
+ *   sentenceSeconds /generate 每句时长
+ *   generateStatus  /generate 的 HTTP 状态（≠200 即失败，用来逼降级）
+ *   asrGarbage      ASR 返回对不上的词（对齐一致率低 → 不信任 → 走间隙降级）
+ *   instruct        /profiles/{id} 返回的 instruct
+ */
+function makeStub(cfg) {
+  const seen = { generate: [], speech: [], asr: 0 };
+  const handler = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('/profiles/')) {
+      return jsonRes({ id: 'test-voice', instruct: cfg.instruct === undefined ? 'male, young adult' : cfg.instruct });
+    }
+    if (u.includes('/v1/audio/transcriptions')) {
+      seen.asr++;
+      const last = seen.speech[seen.speech.length - 1];
+      if (!last) return jsonRes({ words: [] });
+      if (cfg.asrGarbage) return jsonRes({ words: [{ word: '嗯', start: 0, end: 0.01 }] });
+      const chars = [...last.text].filter((c) => !/\s/.test(c));
+      const step = last.seconds / Math.max(1, chars.length);
+      return jsonRes({
+        words: chars.map((c, i) => ({ word: c, start: i * step, end: (i + 1) * step })),
+      });
+    }
+    if (u.endsWith('/generate')) {
+      const form = opts.body;
+      const refText = form.get('ref_text');
+      const refAudio = form.get('ref_audio');
+      seen.generate.push({
+        text: form.get('text'),
+        has_ref_text: form.has('ref_text'),
+        ref_text: refText === null ? null : String(refText),
+        ref_audio_name: refAudio ? refAudio.name : null,
+        ref_audio_size: refAudio ? refAudio.size : 0,
+        instruct: form.get('instruct') === null ? null : String(form.get('instruct')),
+      });
+      if (cfg.generateStatus && cfg.generateStatus !== 200) {
+        return errRes(cfg.generateStatus, JSON.stringify({ error: 'clone_ref_too_long' }));
+      }
+      return wavRes(wavBuf(cfg.sentenceSeconds === undefined ? 1.2 : cfg.sentenceSeconds));
+    }
+    if (u.endsWith('/v1/audio/speech')) {
+      const body = JSON.parse(opts.body);
+      seen.speech.push({ text: body.input, seconds: cfg.speechSeconds === undefined ? 3 : cfg.speechSeconds });
+      return wavRes(wavBuf(cfg.speechSeconds === undefined ? 3 : cfg.speechSeconds));
+    }
+    return errRes(404, 'not found');
+  };
+  return { handler, seen };
+}
+
+function workDir(tag) {
+  const dir = join(tmpdir(), `hyperframes-narrate-${tag}-${process.pid}-${Date.now()}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** 跑一次 narrate，stub 期间不碰网络。 */
+async function runNarrate(tag, cfg, extraOpts = {}) {
+  const dir = workDir(tag);
+  const scriptPath = join(dir, 'script.json');
+  const outDir = join(dir, 'audio');
+  writeFileSync(scriptPath, JSON.stringify(SCRIPT), 'utf8');
+  const { handler, seen } = makeStub(cfg);
+  const orig = globalThis.fetch;
+  globalThis.fetch = handler;
+  try {
+    const res = await narrate({
+      scriptPath,
+      outDir,
+      key: 'stub-key',
+      baseUrl: 'http://stub.local',
+      voice: 'test-voice',
+      ...extraOpts,
+    });
+    const captions = JSON.parse(readFileSync(res.captions_json, 'utf8'));
+    // 目录在 finally 里就被删了，所以独立复量音轨必须在这里做
+    const realNarration = probeAudio(FFPROBE, res.narration);
+    return { dir, outDir, res, captions, seen, realNarration };
+  } finally {
+    globalThis.fetch = orig;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('默认路径是参考音色法：每句都带锚点音频 + 精确转写 + profile 的 instruct', { skip: SKIP_FFMPEG }, async () => {
+  const { res, captions, seen } = await runNarrate('ref', { speechSeconds: 3 });
+  assert.equal(captions.voice_synthesis.mode, 'ref-anchor');
+  assert.equal(captions.voice_synthesis.anchor.ref_text_sent, true);
+  assert.equal(captions.voice_synthesis.anchor.ref_text_source, 'script');
+  assert.equal(captions.voice_synthesis.anchor.instruct_used, true);
+  assert.equal(seen.generate.length, SCRIPT.segments.length, '每句一次 /generate 调用');
+  for (const g of seen.generate) {
+    assert.equal(g.has_ref_text, true, '每句都要带 ref_text');
+    assert.ok(g.ref_text && g.ref_text.length > 0, 'ref_text 不能是空串');
+    assert.ok(g.ref_audio_size > 1000, '每句都要带锚点音频');
+    assert.equal(g.ref_audio_name, 'anchor.wav');
+    assert.equal(g.instruct, 'male, young adult', 'instruct 必须来自 profile');
+  }
+  assert.equal(captions.voice_synthesis.anchor.path, '_anchor.wav', '只写文件名，不写绝对路径');
+});
+
+test('时间轴与音轨一致，句间停顿真的进了音轨', { skip: SKIP_FFMPEG }, async () => {
+  const { res, captions, realNarration } = await runNarrate('timeline', { speechSeconds: 3 });
+  const speech = captions.segments.reduce((n, s) => n + s.duration, 0);
+  assert.ok(
+    Math.abs(captions.total_duration - (speech + PAUSE_SUM)) < 0.02,
+    `总时长 ${captions.total_duration} 应等于语音 ${speech.toFixed(3)} + 停顿 ${PAUSE_SUM}`,
+  );
+  assert.ok(Math.abs(captions.total_duration - captions.narration_duration) < 0.005,
+    'total_duration 必须等于 narration_duration');
+  // 独立复量音轨文件本身，不看 narrate 自己报的数字
+  assert.ok(Math.abs(realNarration.duration - captions.total_duration) < 0.05,
+    `实际音轨 ${realNarration.duration}s 与时间轴 ${captions.total_duration}s 不符`);
+  assert.equal(res.total_duration, Number(res.total_duration.toFixed(3)), 'stdout 的时长要取整到毫秒');
+});
+
+test('参考音色法失败 → 降级到一条录音，mode 如实变化且写明原因', { skip: SKIP_FFMPEG }, async () => {
+  const { captions, seen } = await runNarrate('fallback-take', { generateStatus: 400, speechSeconds: 3 });
+  assert.equal(captions.voice_synthesis.mode, 'one-take', 'mode 必须如实反映实际路径');
+  assert.ok(captions.voice_synthesis.fallback_reason, '降级必须写明原因');
+  assert.match(captions.voice_synthesis.fallback_reason, /参考音色法失败/, '原因里要能看出是哪一档挂的');
+  assert.equal(captions.voice_synthesis.fallback_reasons.length, 1);
+  assert.ok(seen.generate.length > 0, '确实先试过参考音色法');
+  assert.ok(seen.asr > 0, '降级到一条录音后要走 ASR 对齐');
+});
+
+test('连续降级时根因不被覆盖：两条原因都在', { skip: SKIP_FFMPEG }, async () => {
+  // /generate 全败（→ one-take），ASR 又对不上（→ 间隙切分），而音频没有静音间隙 → 切不出边界 → 逐句
+  const { captions } = await runNarrate('fallback-all', { generateStatus: 400, asrGarbage: true, speechSeconds: 3 });
+  assert.equal(captions.voice_synthesis.mode, 'per-sentence');
+  const reasons = captions.voice_synthesis.fallback_reasons;
+  assert.equal(reasons.length, 2, `应有两级降级原因，实际 ${JSON.stringify(reasons)}`);
+  assert.match(reasons[0], /参考音色法失败/);
+  assert.match(reasons[1], /整段一条录音失败/);
+  assert.ok(captions.voice_synthesis.fallback_reason.includes('参考音色法失败'),
+    '最初的根因不能被最后一环覆盖掉');
+});
+
+test('锚点超上游 20s 上限时不能带 ref_text，且元数据不说谎', { skip: SKIP_FFMPEG }, async () => {
+  const { captions, seen } = await runNarrate('toolong', { speechSeconds: 21 });
+  assert.ok(captions.voice_synthesis.anchor.duration > 20, '锚点确实超了 20s');
+  assert.equal(captions.voice_synthesis.anchor.ref_text_sent, false);
+  assert.equal(captions.voice_synthesis.anchor.ref_text_source, 'none', '没发转写就不能写成 script');
+  assert.doesNotMatch(captions.voice_synthesis.note, /精确转写/, 'note 不能宣称带了精确转写');
+  for (const g of seen.generate) {
+    assert.equal(g.has_ref_text, false, '超 20s 的锚点带 ref_text 会被上游 400');
+    assert.ok(g.ref_audio_size > 1000, '仍然要带锚点音频');
+  }
+});
+
+test('产物里不留绝对路径、拼接中间件与失败尝试的残留', { skip: SKIP_FFMPEG }, async () => {
+  const dir = workDir('clean');
+  const scriptPath = join(dir, 'script.json');
+  const outDir = join(dir, 'audio');
+  writeFileSync(scriptPath, JSON.stringify(SCRIPT), 'utf8');
+  const { handler } = makeStub({ generateStatus: 400, speechSeconds: 3 });
+  const orig = globalThis.fetch;
+  globalThis.fetch = handler;
+  try {
+    await narrate({ scriptPath, outDir, key: 'stub-key', baseUrl: 'http://stub.local', voice: 'test-voice' });
+    const files = readdirSync(outDir);
+    const raw = readFileSync(join(outDir, 'captions.json'), 'utf8');
+    assert.doesNotMatch(raw, /[A-Za-z]:\\\\/, 'captions.json 不能含盘符绝对路径');
+    assert.ok(!files.includes('_concat.txt'), '拼接清单是中间件，不该留在工程目录');
+    assert.ok(!files.some((f) => f.startsWith('_silence-')), '停顿静音片段是中间件');
+    assert.ok(!files.includes('_anchor.wav'), '降级后失败尝试的锚点不该留在最终产物里');
+    assert.ok(files.includes('narration.wav') && files.includes('captions.json'));
+  } finally {
+    globalThis.fetch = orig;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('未知的合成路径直接报错，不静默按默认跑', { skip: SKIP_FFMPEG }, async () => {
+  await assert.rejects(
+    () => runNarrate('badmode', { speechSeconds: 3 }, { voiceMode: 'nope' }),
+    /未知的合成路径/,
+  );
+});

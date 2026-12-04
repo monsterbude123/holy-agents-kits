@@ -24,8 +24,8 @@
 // 只把各句音频首尾相接（无静音）会让总音轨比时间轴短，
 // 音轨被渲染器按 media 长度截断，字幕与配音整体错位（本机实测 8.47s 时间轴 vs 7.27s 音轨）。
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 import { encodeWav, ffmpegHasFilter, measureLoudness, normalizeBatch, normalizeSegment, readWav } from './audio.mjs';
 import { MAX_REF_TEXT_SECONDS, estimateSeconds, planAnchorText, shouldSendRefText } from './anchor.mjs';
@@ -198,6 +198,7 @@ function assemble(ctx, parts, meta) {
   const { outDir, voice, ffmpeg, ffprobe } = ctx;
   const timeline = [];
   const concatFiles = [];
+  const intermediates = [];
   let cursor = 0;
   let firstFormat = null;
 
@@ -224,6 +225,7 @@ function assemble(ctx, parts, meta) {
         '-t', String(part.pause), '-c:a', 'pcm_s16le', silPath,
       ], { stdio: ['ignore', 'ignore', 'pipe'] });
       concatFiles.push(silPath);
+      intermediates.push(silPath);
       cursor += part.pause;
     }
   }
@@ -231,8 +233,17 @@ function assemble(ctx, parts, meta) {
   const listPath = join(outDir, '_concat.txt');
   writeFileSync(listPath, concatFiles.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n') + '\n', 'utf8');
   const narration = join(outDir, 'narration.wav');
-  execFileSync(ffmpeg, ['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', narration],
-    { stdio: ['ignore', 'ignore', 'pipe'] });
+  try {
+    execFileSync(ffmpeg, ['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', narration],
+      { stdio: ['ignore', 'ignore', 'pipe'] });
+  } catch (err) {
+    // 合成失败时**保留**中间文件，好让人查；成功才清
+    throw err;
+  }
+  // 拼接用的中间件不进用户工程目录（工程目录常被提交，绝对路径会跟着进仓）
+  for (const p of [listPath, ...intermediates]) {
+    try { unlinkSync(p); } catch { /* 清不掉也不影响成品 */ }
+  }
 
   const narrationInfo = probeAudio(ffprobe, narration);
 
@@ -310,6 +321,12 @@ async function resolveAnchor(ctx) {
     const buf = readFileSync(opts.refAudio);
     let text = typeof opts.refText === 'string' ? opts.refText.trim() : '';
     let textSource = text ? 'given' : 'none';
+    // 上游同时限制「转写最多 20 秒朗读时长」（不只是音频时长）。
+    // 这里只能按语速估，但估出来超了要**先提醒**，而不是等 400 才降级。
+    if (text && estimateSeconds(text.length) > MAX_REF_TEXT_SECONDS) {
+      console.error(`[narrate] 参考转写约 ${estimateSeconds(text.length).toFixed(1)}s，超过上游 ${MAX_REF_TEXT_SECONDS}s 上限`
+        + ' → 上游可能以 400 拒（clone_ref_too_long），请把转写裁到与音频同一段');
+    }
     if (!text && opts.asr !== false) {
       try {
         const words = await postTranscription(baseUrl, key, buf, 'anchor.wav');
@@ -369,11 +386,13 @@ async function runRefAnchor(ctx) {
 
   const anchorMeta = {
     source: anchor.source,
-    path: anchor.path,
+    // 只写文件名，不写绝对路径 —— captions.json 躺在用户工程目录里，常被提交进仓
+    path: basename(anchor.path),
     chars: anchor.text.length,
     duration: Number(anchorInfo.duration.toFixed(3)),
     ref_text_sent: sendRefText,
-    ref_text_source: anchor.textSource,
+    // 没真的把转写发出去时不能说成 'script'（那会让人以为转写已生效）
+    ref_text_source: sendRefText ? anchor.textSource : 'none',
     instruct_used: Boolean(instruct),
   };
 
@@ -382,14 +401,17 @@ async function runRefAnchor(ctx) {
       mode: 'ref-anchor',
       anchor: anchorMeta,
       takes: [],
-      note: '参考音色法：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死；句界天然精确，不需要 ASR 对齐',
+      // note 必须跟着实际做的事走：没带转写就不能宣称「精确转写」
+      note: sendRefText
+        ? '参考音色法：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死；句界天然精确，不需要 ASR 对齐'
+        : `参考音色法：每句都带同一段锚点音频（锚点超过上游 ${MAX_REF_TEXT_SECONDS}s 上限，未带转写，由引擎自挑片段）；句界天然精确，不需要 ASR 对齐`,
     },
   });
   const { normalization, narrationInfo } = alignTrackLoudness(ctx, res, '参考音色路径不做逐句归一化');
 
   return {
     segments: res.timeline.length,
-    total_duration: res.cursor,
+    total_duration: Number(res.cursor.toFixed(3)),
     narration_duration: Number(narrationInfo.duration.toFixed(3)),
     narration: res.narration,
     captions_json: res.captionsJson,
@@ -401,7 +423,7 @@ async function runRefAnchor(ctx) {
 }
 
 /** 一条录音路径：整段一次合成 → ASR 对齐 → 切句 → 拼停顿。 */
-async function runOneTake(ctx) {
+async function runOneTake(ctx, reasons = []) {
   const { opts, segments, voice, outDir, engineOpts, baseUrl, key } = ctx;
   const groups = planTakes(segments, opts.takeChars);
   if (!groups.length) throw new Error('没有可合成的句子');
@@ -457,26 +479,34 @@ async function runOneTake(ctx) {
       mode: 'one-take',
       takes,
       note: '整段一次合成：表达连续，音色不随句子重抽',
+      ...(reasons.length ? { fallback_reason: reasons.join(' → '), fallback_reasons: reasons } : {}),
     },
   });
   const { normalization, narrationInfo } = alignTrackLoudness(ctx, res, 'one-take 路径不做逐句归一化');
 
   return {
     segments: res.timeline.length,
-    total_duration: res.cursor,
+    total_duration: Number(res.cursor.toFixed(3)),
     narration_duration: Number(narrationInfo.duration.toFixed(3)),
     narration: res.narration,
     captions_json: res.captionsJson,
     captions_srt: res.captionsSrt,
     out_dir: outDir,
-    voice_synthesis: { mode: 'one-take', takes },
+    voice_synthesis: {
+      mode: 'one-take',
+      takes,
+      ...(reasons.length ? { fallback_reason: reasons.join(' → '), fallback_reasons: reasons } : {}),
+    },
     voice_normalization: normalization,
   };
 }
 
 /** 逐句路径（最后兜底）：逐句独立合成 → 音色一致性归一化 → 拼停顿。 */
-async function runPerSentence(ctx, fallbackReason) {
+async function runPerSentence(ctx, reasons = []) {
   const { opts, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg } = ctx;
+  const fallbackMeta = reasons.length
+    ? { fallback_reason: reasons.join(' → '), fallback_reasons: reasons }
+    : {};
 
   const parts = [];
   for (let i = 0; i < segments.length; i++) {
@@ -524,7 +554,7 @@ async function runPerSentence(ctx, fallbackReason) {
       mode: 'per-sentence',
       takes: [],
       note: '逐句独立合成（兜底路径）：每次调用重抽表达，靠事后归一化拉齐',
-      ...(fallbackReason ? { fallback_reason: fallbackReason } : {}),
+      ...fallbackMeta,
     },
     ...(normalization ? { voice_normalization: normalization } : {}),
   });
@@ -537,7 +567,7 @@ async function runPerSentence(ctx, fallbackReason) {
     captions_json: res.captionsJson,
     captions_srt: res.captionsSrt,
     out_dir: outDir,
-    voice_synthesis: { mode: 'per-sentence', takes: [], ...(fallbackReason ? { fallback_reason: fallbackReason } : {}) },
+    voice_synthesis: { mode: 'per-sentence', takes: [], ...fallbackMeta },
     voice_normalization: normalization
       ? {
         enabled: normalization.enabled,
@@ -608,10 +638,11 @@ export async function narrate(opts) {
       : ['ref', 'take', 'sentence'];
 
   let lastErr = null;
+  // 每一次降级的原因都要留痕：根因不能被下一级的失败覆盖掉
+  const reasons = [];
   for (let i = 0; i < chain.length; i++) {
     const m = chain[i];
     const next = chain[i + 1];
-    const reason = lastErr ? String((lastErr && lastErr.message) || lastErr) : null;
     try {
       if (m === 'ref') {
         const res = await runRefAnchor(ctx);
@@ -624,18 +655,30 @@ export async function narrate(opts) {
         return res;
       }
       if (m === 'take') {
-        const res = await runOneTake(ctx);
+        const res = await runOneTake(ctx, reasons);
         const takes = res.voice_synthesis.takes || [];
         console.error('[narrate] 整段一条录音：',
           `${takes.length} 条 take / ${res.segments} 句`,
-          takes.map((t) => `#${t.index} ${t.chars}字 ${t.duration}s 切句=${t.split}`).join(' | '));
+          takes.map((t) => `#${t.index} ${t.chars}字 ${t.duration}s 切句=${t.split}`).join(' | '),
+          reasons.length ? `（降级原因：${reasons.join(' → ')}）` : '');
         return res;
       }
-      return await runPerSentence(ctx, reason);
+      return await runPerSentence(ctx, reasons);
     } catch (err) {
       lastErr = err;
       const msg = String((err && err.message) || err);
-      if (!next) throw err;
+      reasons.push(`${MODE_LABEL[m]}失败：${msg}`);
+      // 降级时把这一档的残留清掉：失败尝试的锚点/中间件不该混在最终产物里
+      if (m === 'ref') {
+        try { unlinkSync(join(outDir, '_anchor.wav')); } catch { /* 没有就算了 */ }
+      }
+      if (!next) {
+        // 最后一档也挂了：把整条降级链写进错误里，别只留最后一环
+        const detail = reasons.length ? `（降级链：${reasons.join(' → ')}）` : '';
+        const e = new Error(`${msg}${detail}`);
+        e.cause = err;
+        throw e;
+      }
       console.error(`[narrate] ${MODE_LABEL[m]}失败（${msg}）→ 回退到${MODE_LABEL[next]}`);
     }
   }
