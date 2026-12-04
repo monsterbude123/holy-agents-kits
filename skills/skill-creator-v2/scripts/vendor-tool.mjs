@@ -30,6 +30,10 @@
 //   node vendor-tool.mjs update   --vendor <dir> [--ref vX.Y.Z] [--yes]
 //
 // I/O 契约：stdout 只出一行 JSON；日志走 stderr；成功 0、失败 1。
+//   **ok 字段与退出码永远一致**：ok=false 必须退非零，否则调用方一 `&&` 就把失败串过去了。
+//   verify 发现漂移 → 1；check 发现载荷与 pinned commit 不一致 → 1。
+//   check 的 up_to_date 是**三态**：false=确定不是最新 / true=确定是最新 / null=问不到
+//   （上游没有 GitHub Releases 时 /releases/latest 恒 404 —— 没问到不能报「已是最新」）。
 //
 // 依赖方向：本工具是**底层能力**，只依赖标准库与 GitHub 公共 API；
 //           不反向依赖任何业务技能。
@@ -147,6 +151,10 @@ async function gh(path) {
 
 /** tag → commit sha（annotated tag 会多一层，必须解到 commit） */
 async function resolveRef(repo, ref) {
+  // 裸 commit sha（40 位十六进制）直接当 commit 用，不去查 tag。
+  // 否则 `update --ref <sha>` 会去打 /git/ref/tags/<sha> → 404，
+  // 连带 tarballUrl 的 commit-sha 分支永远走不到（死代码）。
+  if (/^[0-9a-f]{40}$/i.test(ref)) return ref.toLowerCase();
   const r = await gh(`/repos/${repo}/git/ref/tags/${ref}`);
   let sha = r.object.sha;
   if (r.object.type === 'tag') {
@@ -280,27 +288,48 @@ function verify(vendorDir) {
   return { checked, drift_count: drift.length, drift: drift.slice(0, 50) };
 }
 
+/**
+ * 刷新清单里所有**带 commit 的上游链接**。
+ * 清单凡是把 commit 写进 URL 的地方（license_url、pinned_ref_url、包的
+ * upstream_url、not_vendored 的 upstream_url）都必须在换 commit 时一起改 ——
+ * 否则升级后清单表面指向新版本，实际追溯链断在旧 commit 上。
+ * tree 给到时，顺带按上游 tree 刷新 not_vendored 的文件数（上游加了文件，
+ * 清单里的计数不能停在旧值）。
+ */
+function refreshCommitUrls(m, repo, commit, tree) {
+  const base = `https://github.com/${repo}`;
+  if (m.upstream) {
+    if (m.upstream.license_url) m.upstream.license_url = `${base}/blob/${commit}/LICENSE`;
+    m.upstream.pinned_ref_url = `${base}/tree/${commit}`;
+  }
+  for (const pkg of m.packages || []) {
+    pkg.upstream_url = `${base}/tree/${commit}/${pkg.upstream_path.replace(/\/+$/, '')}`;
+  }
+  for (const nv of m.not_vendored || []) {
+    if (!nv.upstream_path) continue;
+    nv.upstream_url = `${base}/tree/${commit}/${nv.upstream_path.replace(/\/+$/, '')}`;
+    if (tree) {
+      const prefix = `${nv.upstream_path.replace(/\/+$/, '')}/`;
+      let n = 0;
+      for (const upPath of tree.keys()) if (upPath.startsWith(prefix)) n++;
+      nv.upstream_files = n;
+    }
+  }
+  return m;
+}
+
 // ── generate：与上游 pinned commit 对账后重算清单（联网） ───────────────
 
-async function generate(vendorDir) {
-  const m = readManifest(vendorDir);
+/**
+ * 按「上游 tree（权威 blob_sha1）+ 本地字节（sha256/size）」合成 packages。
+ * 不一致的地方全部收集进 mismatches，由调用方决定是报错还是直接落盘。
+ * update 落盘后必须走这里**直接写清单**（不能绕回 generate 的漂移闸 ——
+ * 那时载荷已经是新的、清单还是旧的，漂移闸会误报）。
+ */
+function buildPackages(vendorDir, m, tree) {
+  const skillRoot = dirname(resolve(vendorDir));
   const repo = m.upstream.repo;
   const commit = m.upstream.pinned_commit;
-
-  // 第一道闸：本地字节先与**现有清单**比 —— 有漂移说明有人动过载荷。
-  // 这一步挡住「篡改 → generate → 清单被改成篡改后的值」的洗白路径。
-  const drift = verify(vendorDir);
-  if (drift.drift_count > 0) {
-    throw new Error(
-      `载荷与现有清单已漂移 ${drift.drift_count} 处（例：${drift.drift[0].pkg}/${drift.drift[0].path} ${drift.drift[0].issue}）。` +
-      `generate 不能用来「更新」载荷 —— 上游原件只读：要么用 update --yes 从上游同步，要么手工恢复载荷。`
-    );
-  }
-
-  // 第二道闸：拿上游 pinned commit 的 tree 做权威对账。
-  // 本地字节必须与上游逐文件一致；清单里的 blob_sha1 一律取上游的值。
-  const tree = await upstreamTree(repo, commit);
-  const skillRoot = dirname(resolve(vendorDir));
   const packages = [];
   const mismatches = [];
 
@@ -309,6 +338,7 @@ async function generate(vendorDir) {
     if (!existsSync(dir)) {
       throw new Error(`包 ${pkg.name} 的载荷目录不存在：${pkg.local_path}（先跑 update --yes 落盘）`);
     }
+    const prefix = pkg.upstream_path.replace(/\/+$/, '');
     const contents = {};
     let bytes = 0;
     for (const rel of listFiles(dir)) {
@@ -329,12 +359,37 @@ async function generate(vendorDir) {
     }
     // 上游有、本地没有的文件也要报（载荷不完整）
     for (const upPath of tree.keys()) {
-      if (!upPath.startsWith(`${pkg.upstream_path.replace(/\/+$/, '')}/`)) continue;
-      const rel = upPath.slice(pkg.upstream_path.replace(/\/+$/, '').length + 1);
+      if (!upPath.startsWith(`${prefix}/`)) continue;
+      const rel = upPath.slice(prefix.length + 1);
       if (!contents[rel]) mismatches.push(`${pkg.name}/${rel}：上游有、本地缺`);
     }
-    packages.push({ ...pkg, files: Object.keys(contents).length, bytes, contents });
+    // upstream_url 里带 commit —— commit 一变 URL 必须跟着重算，
+    // 否则清单会留着一个指向旧 commit 的链接（update 换版后指向失真）。
+    const upstreamUrl = `https://github.com/${repo}/tree/${commit}/${pkg.upstream_path.replace(/\/+$/, '')}`;
+    packages.push({ ...pkg, upstream_url: upstreamUrl, files: Object.keys(contents).length, bytes, contents });
   }
+  return { packages, mismatches };
+}
+
+async function generate(vendorDir) {
+  const m = readManifest(vendorDir);
+  const repo = m.upstream.repo;
+  const commit = m.upstream.pinned_commit;
+
+  // 第一道闸：本地字节先与**现有清单**比 —— 有漂移说明有人动过载荷。
+  // 这一步挡住「篡改 → generate → 清单被改成篡改后的值」的洗白路径。
+  const drift = verify(vendorDir);
+  if (drift.drift_count > 0) {
+    throw new Error(
+      `载荷与现有清单已漂移 ${drift.drift_count} 处（例：${drift.drift[0].pkg}/${drift.drift[0].path} ${drift.drift[0].issue}）。` +
+      `generate 不能用来「更新」载荷 —— 上游原件只读：要么用 update --yes 从上游同步，要么手工恢复载荷。`
+    );
+  }
+
+  // 第二道闸：拿上游 pinned commit 的 tree 做权威对账。
+  // 本地字节必须与上游逐文件一致；清单里的 blob_sha1 一律取上游的值。
+  const tree = await upstreamTree(repo, commit);
+  const { packages, mismatches } = buildPackages(vendorDir, m, tree);
 
   if (mismatches.length) {
     throw new Error(
@@ -345,6 +400,7 @@ async function generate(vendorDir) {
   }
 
   const out = { ...m, generated_at: new Date().toISOString(), packages };
+  refreshCommitUrls(out, repo, commit, tree);
   writeFileSync(manifestPath(vendorDir), JSON.stringify(out, null, 2), 'utf8');
   log(`清单已生成（与上游 ${commit.slice(0, 10)} 逐文件对账通过）：${packages.length} 个包，${packages.reduce((n, p) => n + p.files, 0)} 个文件`);
   return out;
@@ -393,19 +449,31 @@ async function check(vendorDir) {
   }
 
   // ② 上游有没有出新版
+  // **取不到就不能当「已是最新」**：/releases/latest 对没有 release 的仓库恒 404，
+  // 那样会把「没问到」报成「已是最新」—— 结论只许陈述实际查到的（gate-craft 铁律 5）。
   let latestTag = null;
   let latestCommit = null;
-  let newerAvailable = false;
+  let newerAvailable = null; // null = 没问到（未知），不是 false
   try {
     const release = await gh(`/repos/${repo}/releases/latest`);
     latestTag = release.tag_name;
     latestCommit = release.target_commitish && /^[0-9a-f]{40}$/.test(release.target_commitish)
       ? release.target_commitish
       : (await gh(`/repos/${repo}/git/ref/tags/${latestTag}`)).object.sha;
-    newerAvailable = latestTag !== m.upstream.pinned_tag;
+    // 「是不是最新」按 **commit** 判定：pinned_tag 为空时（用 sha 锁定）只比 tag
+    // 会误报「上游有新版」——同一个 commit 只是没用 tag 引用而已。
+    const onLatest = latestTag === m.upstream.pinned_tag
+      || (m.upstream.pinned_tag == null && latestCommit === commit);
+    newerAvailable = !onLatest;
   } catch (e) {
-    log('取上游最新 release 失败（不影响「载荷 vs pinned commit」的结论）：', e.message);
+    log('取上游最新 release 失败（「载荷 vs pinned commit」的结论不受影响，但「上游有没有新版」记为未知）：', e.message);
   }
+
+  // up_to_date 三态：false = 确定不是最新；true = 确定是最新；null = 未知（问不到）
+  let upToDate = null;
+  if (localDrift > 0) upToDate = false;
+  else if (newerAvailable === true) upToDate = false;
+  else if (newerAvailable === false) upToDate = true;
 
   return {
     repo,
@@ -416,7 +484,7 @@ async function check(vendorDir) {
     latest_tag: latestTag,
     latest_commit: latestCommit,
     newer_available: newerAvailable,
-    up_to_date: localDrift === 0 && !newerAvailable,
+    up_to_date: upToDate,
     packages,
   };
 }
@@ -487,11 +555,29 @@ async function update(vendorDir, ref, apply) {
   prev.upstream.pinned_tag = /^[0-9a-f]{40}$/.test(targetRef) ? null : targetRef;
   prev.upstream.pinned_ref_url = `https://github.com/${repo}/tree/${commit}`;
   prev.upstream.installed_at = new Date().toISOString();
-  writeFileSync(manifestPath(vendorDir), JSON.stringify(prev, null, 2), 'utf8');
+  // 所有带 commit 的链接（license_url / 包的 upstream_url / not_vendored 的 URL）一起刷，
+  // 否则升级后清单里会留着一批指向旧 commit 的追溯链接。
+  refreshCommitUrls(prev, repo, commit, tree);
 
-  // 重算清单（与上游逐文件对账；此时本地字节来自上游 tarball，应当全部一致）
-  const fresh = await generate(vendorDir);
+  // 重算清单：**不能绕回 generate()**。
+  // generate 的第一道闸是「载荷 vs 现有清单」的漂移检查，而此刻载荷已经换成上游新版、
+  // 清单里的 packages 还是旧版的 → 必然误报漂移并拒绝写盘（原实现因此在 update
+  // 落盘后自相矛盾：载荷已是新的，generate 却说「漂移了」，update 必然失败）。
+  // 这里直接调 buildPackages()：与 generate 同一份合成逻辑，只是不含那道漂移闸。
+  const { packages, mismatches } = buildPackages(vendorDir, prev, tree);
+  const fresh = { ...prev, generated_at: new Date().toISOString(), packages };
+  writeFileSync(manifestPath(vendorDir), JSON.stringify(fresh, null, 2), 'utf8');
   rmSync(tmp, { recursive: true, force: true });
+
+  if (mismatches.length) {
+    // 清单已写成新 commit（反映现状），但载荷与上游仍有出入 —— 抛错让上层非零退出。
+    // 此时清单指向新 commit、载荷未完全对齐，后续 check / check-vendor 会指出具体文件。
+    throw new Error(
+      `落盘后载荷与上游 ${repo}@${commit.slice(0, 10)} 仍不一致（${mismatches.length} 处）：\n  ` +
+      mismatches.slice(0, 20).join('\n  ') +
+      '\n  → 清单已更新到新 commit，但载荷未完全对齐；跑 check 看具体是哪些文件。'
+    );
+  }
 
   return {
     applied: true,
@@ -527,9 +613,13 @@ try {
     reply({ ok: true, data: { packages: m.packages.length, files: m.packages.reduce((n, p) => n + p.files, 0) } });
   } else if (cmd === 'verify') {
     const r = verify(vendorDir);
-    reply({ ok: r.drift_count === 0, data: r });
+    // ok 字段与退出码必须一致：ok=false 还退 0，调用方一 `&&` 就把失败串过去了。
+    reply({ ok: r.drift_count === 0, data: r }, r.drift_count === 0 ? 0 : 1);
   } else if (cmd === 'check') {
-    reply({ ok: true, data: await check(vendorDir) });
+    const r = await check(vendorDir);
+    // 载荷与 pinned commit 不一致 = 完整性事故 → 非零退出；
+    // 「上游有没有新版」只是行动项，不影响退出码（未知时 up_to_date 为 null）。
+    reply({ ok: r.payload_matches_pinned, data: r }, r.payload_matches_pinned ? 0 : 1);
   } else if (cmd === 'update') {
     const ref = typeof args.ref === 'string' ? args.ref : (typeof args.tag === 'string' ? args.tag : null);
     const r = await update(vendorDir, ref, args.yes === true);

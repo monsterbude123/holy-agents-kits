@@ -9,28 +9,28 @@
 | 项 | 值 |
 |---|---|
 | 仓库 | <https://github.com/heygen-com/hyperframes> |
-| 许可 | Apache-2.0 · [LICENSE](https://github.com/heygen-com/hyperframes/blob/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/LICENSE) |
-| 锁定 tag | `v0.10.11` |
-| 锁定 commit | `8763d50983de5c39f2eea23f8caee5a3a1b0a3a8` |
-| commit 永久链接 | <https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8> |
-| 上游技能根目录 | [`skills/`](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills) |
+| 许可 | Apache-2.0 · [LICENSE](https://github.com/heygen-com/hyperframes/blob/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/LICENSE) |
+| 锁定 tag | `v0.10.12` |
+| 锁定 commit | `6672e8ed841b177cbe41c8282f1bfa61d9e068fc` |
+| commit 永久链接 | <https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc> |
+| 上游技能根目录 | [`skills/`](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills) |
 | 装入方式 | `npx skills add heygen-com/hyperframes`（核心集 6 个） |
 
 **追溯到单个文件**：清单里每个文件都记了 `blob_sha1`，它与 GitHub tree API 的 blob sha 同口径，所以能直接换算成永久链接：
-`https://github.com/heygen-com/hyperframes/blob/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/<包名>/<文件路径>`
+`https://github.com/heygen-com/hyperframes/blob/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/<包名>/<文件路径>`
 
 ## 已 vendor 的包（核心集 6 个）
 
 | 本地路径 | 上游路径 | 上游地址（锁定 commit） | 文件 | 体量 | 职责 |
 |---|---|---|---:|---:|---|
-| `vendor/hyperframes/` | `skills/hyperframes/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/hyperframes) | 87 | 1.19 MB | **渲染契约与工作循环**（`data-*` 语义、`window.__timelines`、字体规则、故事/规格/审片流程）——任何 HyperFrames 合成问题先读它 |
-| `vendor/hyperframes-cli/` | `skills/hyperframes-cli/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/hyperframes-cli) | 14 | 134 KB | CLI 命令面：脚手架、查帧、改时间轴、预览、渲染、分享、失败恢复 |
-| `vendor/hyperframes-registry/` | `skills/hyperframes-registry/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/hyperframes-registry) | 13 | 83 KB | 450+ 现成 block：转场、叠层、标题、动效字幕、图表、地图、3D、镜头运动 |
-| `vendor/media-use/` | `skills/media-use/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/media-use) | 139 | 2.10 MB | 素材层：音乐、音效、图片、图标、logo、配音、头像、生成视频、转写、抠像、调色、混音（含 17 个音效资产） |
-| `vendor/reverse-any-video/` | `skills/reverse-any-video/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/reverse-any-video) | 5 | 23 KB | 把任意外部视频重建为可编辑工程，逐帧比对 |
-| `vendor/style-sampling/` | `skills/style-sampling/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/style-sampling) | 2 | 16 KB | 五种成片风格（Collage / Finance / Animated Science / 3D Brand / 3D True Crime） |
+| `vendor/hyperframes/` | `skills/hyperframes/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/hyperframes) | 87 | 1.17 MiB | **渲染契约与工作循环**（`data-*` 语义、`window.__timelines`、字体规则、故事/规格/审片流程）——任何 HyperFrames 合成问题先读它 |
+| `vendor/hyperframes-cli/` | `skills/hyperframes-cli/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/hyperframes-cli) | 14 | 133 KiB | CLI 命令面：脚手架、查帧、改时间轴、预览、渲染、分享、失败恢复 |
+| `vendor/hyperframes-registry/` | `skills/hyperframes-registry/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/hyperframes-registry) | 13 | 83 KiB | 450+ 现成 block：转场、叠层、标题、动效字幕、图表、地图、3D、镜头运动 |
+| `vendor/media-use/` | `skills/media-use/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/media-use) | 139 | 2.10 MiB | 素材层：音乐、音效、图片、图标、logo、配音、头像、生成视频、转写、抠像、调色、混音（含 17 个音效资产） |
+| `vendor/reverse-any-video/` | `skills/reverse-any-video/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/reverse-any-video) | 5 | 23 KiB | 把任意外部视频重建为可编辑工程，逐帧比对 |
+| `vendor/style-sampling/` | `skills/style-sampling/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/style-sampling) | 2 | 16 KiB | 五种成片风格（Collage / Finance / Animated Science / 3D Brand / 3D True Crime） |
 
-合计 **260 文件 / 3.51 MB**，与上游逐字节一致（`verify` 校验 0 差异）。
+合计 **260 文件 / 3.51 MiB**（体量取自 `MANIFEST.json` 的 `bytes` 字段），与上游逐字节一致（`verify` 校验 0 差异）。
 
 ## 上游有、但本技能没 vendor 的包
 
@@ -38,9 +38,9 @@
 
 | 上游包 | 上游地址 | 文件 | 未 vendor 的原因 |
 |---|---|---:|---|
-| `skills/figma/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/figma) | 4 | 需要 Figma 链接时才用 |
-| `skills/remotion-to-hyperframes/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/remotion-to-hyperframes) | 77 | 迁移 Remotion 工程时才用 |
-| `skills/slideshow/` | [查看](https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/slideshow) | 2 | 产出是可导航演示稿，不是 MP4 |
+| `skills/figma/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/figma) | 4 | 需要 Figma 链接时才用 |
+| `skills/remotion-to-hyperframes/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/remotion-to-hyperframes) | 77 | 迁移 Remotion 工程时才用 |
+| `skills/slideshow/` | [查看](https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/slideshow) | 2 | 产出是可导航演示稿，不是 MP4 |
 
 ## 同步命令（后续改进跟着上游走）
 
@@ -54,14 +54,17 @@ node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" 
 node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" verify
 
 # 3. 同步到新版本：先 dry-run 看计划，确认后加 --yes 落盘
-node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" update --tag v0.10.12
-node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" update --tag v0.10.12 --yes
+#    vX.Y.Z 换成 check 报出来的最新 tag（当前锁定 v0.10.12）
+node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" update --ref vX.Y.Z
+node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" update --ref vX.Y.Z --yes
 
 # 4. 手工改动过 vendor 之后，重新生成清单（让清单反映当前内容）
 node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" generate
 ```
 
-`update --yes` 做四件事：下载上游 tarball → 解出 `skills/<包名>` → 覆盖 `vendor/<包名>` → 重写 `MANIFEST.json` 的上游锚点并重新生成文件哈希。
+`update --yes` 做六件事：下载上游 tarball → 解出 `skills/<包名>` → 覆盖 `vendor/<包名>` → 重写 `MANIFEST.json` 的上游锚点（tag / commit / 永久链接）→ **刷新清单里所有带 commit 的链接**（LICENSE、每个包的 `upstream_url`、`not_vendored` 的 URL）与 `not_vendored` 的文件数 → 逐文件重算哈希（`blob_sha1` 取自上游 tree API，`sha256` 取本地字节）。
+
+`--ref` 是规范写法，`--tag` 是等价别名（两者都接受 tag 或 commit sha）。
 
 **同步后必须跑一遍本技能的端到端验收**（`check` + `render`），确认上游改动没有破坏教学流水线；`verify` 要回到 0 差异。
 

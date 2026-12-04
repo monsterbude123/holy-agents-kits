@@ -1,37 +1,37 @@
 {
   "schema": "vendor-manifest@1",
-  "generated_at": "2026-12-04T04:41:39.000Z",
+  "generated_at": "2026-12-04T05:06:26.742Z",
   "upstream": {
     "repo": "heygen-com/hyperframes",
     "repo_url": "https://github.com/heygen-com/hyperframes",
     "license": "Apache-2.0",
-    "license_url": "https://github.com/heygen-com/hyperframes/blob/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/LICENSE",
-    "pinned_tag": "v0.10.11",
-    "pinned_commit": "8763d50983de5c39f2eea23f8caee5a3a1b0a3a8",
-    "pinned_ref_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8",
+    "license_url": "https://github.com/heygen-com/hyperframes/blob/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/LICENSE",
+    "pinned_tag": "v0.10.12",
+    "pinned_commit": "6672e8ed841b177cbe41c8282f1bfa61d9e068fc",
+    "pinned_ref_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc",
     "skills_root": "skills/",
-    "installed_at": "2026-12-04T00:00:00.000Z",
+    "installed_at": "2026-12-04T05:06:26.542Z",
     "install_method": "npx skills add heygen-com/hyperframes（核心集 6 个）"
   },
   "not_vendored": [
     {
       "name": "figma",
       "upstream_path": "skills/figma",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/figma",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/figma",
       "upstream_files": 4,
       "reason": "上游按需技能（需要 Figma 链接时才用），本技能不依赖它，未 vendor"
     },
     {
       "name": "remotion-to-hyperframes",
       "upstream_path": "skills/remotion-to-hyperframes",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/remotion-to-hyperframes",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/remotion-to-hyperframes",
       "upstream_files": 77,
       "reason": "上游按需技能（迁移 Remotion 工程时才用），本技能不依赖它，未 vendor"
     },
     {
       "name": "slideshow",
       "upstream_path": "skills/slideshow",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/slideshow",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/slideshow",
       "upstream_files": 2,
       "reason": "上游按需技能（做可导航演示稿，产出不是 MP4），本技能不依赖它，未 vendor"
     }
@@ -41,9 +41,9 @@
       "name": "hyperframes",
       "local_path": "vendor/hyperframes",
       "upstream_path": "skills/hyperframes",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/hyperframes",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/hyperframes",
       "files": 87,
-      "bytes": 1222436,
+      "bytes": 1222663,
       "contents": {
         "SKILL.md": {
           "size": 8031,
@@ -336,9 +336,9 @@
           "blob_sha1": "8e8f022ed72312f19ae098aa92059989e3a0b6c9"
         },
         "references/runtimes.md": {
-          "size": 4188,
-          "sha256": "438b527d08c6aaef96f9750d4be68e8b558aebeb6ce96cf39c5338bd170032e5",
-          "blob_sha1": "c9efbb8063314f36aae5f961806fe3b1f666043a"
+          "size": 4415,
+          "sha256": "d8c400955d440cc3a01851b1f4db1fd732ae680222997394d310b13d70519ef4",
+          "blob_sha1": "03a46a199f1872c7fb84a89dab9902a4428105f6"
         },
         "references/skill-lifecycle.md": {
           "size": 5304,
@@ -486,9 +486,9 @@
       "name": "hyperframes-cli",
       "local_path": "vendor/hyperframes-cli",
       "upstream_path": "skills/hyperframes-cli",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/hyperframes-cli",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/hyperframes-cli",
       "files": 14,
-      "bytes": 136747,
+      "bytes": 136679,
       "contents": {
         "SKILL.md": {
           "size": 8220,
@@ -546,9 +546,9 @@
           "blob_sha1": "8b0eeed56a777f3e0e6cfeef0fe573febb7b6ba4"
         },
         "references/preview-render.md": {
-          "size": 36786,
-          "sha256": "23bfb2a530d0201fdb7893c031455d4a883dbd6341e34f46030dedefa366908f",
-          "blob_sha1": "3aaf557b136a5b8ea66449f1f8a18f34304d5df9"
+          "size": 36718,
+          "sha256": "b554678c7d2b3743dd4f18acf1b1cc3a6828a51dfbf6ed518bcfed4b861cb8e3",
+          "blob_sha1": "8110a88a0246ac6407441e878d504b52a1ad979a"
         },
         "references/unattended.md": {
           "size": 2748,
@@ -566,7 +566,7 @@
       "name": "hyperframes-registry",
       "local_path": "vendor/hyperframes-registry",
       "upstream_path": "skills/hyperframes-registry",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/hyperframes-registry",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/hyperframes-registry",
       "files": 13,
       "bytes": 85413,
       "contents": {
@@ -641,9 +641,9 @@
       "name": "media-use",
       "local_path": "vendor/media-use",
       "upstream_path": "skills/media-use",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/media-use",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/media-use",
       "files": 139,
-      "bytes": 2197370,
+      "bytes": 2198239,
       "contents": {
         ".gitignore": {
           "size": 17,
@@ -1116,9 +1116,9 @@
           "blob_sha1": "86517df0839d446e33d7d935c2f47885f45aee9f"
         },
         "references/media-treatments.md": {
-          "size": 14151,
-          "sha256": "32b9b3bb6fb3838829ff08dc5650b2eb065086b4bd5db9c431e9629a38e93385",
-          "blob_sha1": "846dc9fdf599b49ac6cea80b6536edd820399ff9"
+          "size": 15020,
+          "sha256": "4737913cdfa6c66289ba55716939e6797ac84465174035aa8982f0730b8eeb27",
+          "blob_sha1": "92654a2888f0ded4e0dc9e13f90973714d8b7382"
         },
         "references/memory.md": {
           "size": 3828,
@@ -1346,7 +1346,7 @@
       "name": "reverse-any-video",
       "local_path": "vendor/reverse-any-video",
       "upstream_path": "skills/reverse-any-video",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/reverse-any-video",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/reverse-any-video",
       "files": 5,
       "bytes": 23706,
       "contents": {
@@ -1381,7 +1381,7 @@
       "name": "style-sampling",
       "local_path": "vendor/style-sampling",
       "upstream_path": "skills/style-sampling",
-      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/8763d50983de5c39f2eea23f8caee5a3a1b0a3a8/skills/style-sampling",
+      "upstream_url": "https://github.com/heygen-com/hyperframes/tree/6672e8ed841b177cbe41c8282f1bfa61d9e068fc/skills/style-sampling",
       "files": 2,
       "bytes": 16606,
       "contents": {

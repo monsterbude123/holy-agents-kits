@@ -41,7 +41,7 @@ requires-optional: [skill-creator-v2, media-study, study-plan]
 
 ## vendor：上游原件，只读 + 跟着上游更新
 
-`vendor/` 下是 **HyperFrames 官方技能包的逐字副本**（Apache-2.0，锁定 `v0.10.11` / commit `8763d509`，见 `vendor/PROVENANCE.md`），让本技能自包含。**机器可读的权威清单是 `vendor/MANIFEST.json`**：上游锚点、每个包的追溯地址、每个文件的双哈希。
+`vendor/` 下是 **HyperFrames 官方技能包的逐字副本**（Apache-2.0，锁定 `v0.10.12` / commit `6672e8ed`，见 `vendor/PROVENANCE.md`），让本技能自包含。**机器可读的权威清单是 `vendor/MANIFEST.json`**：上游锚点、每个包的追溯地址、每个文件的双哈希。
 
 **不要改 vendor 里的文件。** 上游有错、缺步骤或命令跑不通：提 issue 到 <https://github.com/heygen-com/hyperframes/issues>，不要在本机改副本——改了就变成「上游缺陷私有化」，上游的修复永远到不了这里，而且失效的样子是「守卫不拦了、统计归零」，没有报错没人会发现。
 
@@ -55,7 +55,8 @@ node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" 
 node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" verify
 
 # 同步：先 dry-run 看计划，确认后 --yes 落盘（自动重写清单与上游锚点）
-node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" update --ref v0.10.12
+# vX.Y.Z 换成 check 报出来的新版本 tag（当前锁定 v0.10.12）
+node "$HOME/.agents/skills/my-hyperframes-video-skills/scripts/sync-vendor.mjs" update --ref vX.Y.Z
 ```
 
 同步后必须重跑本技能端到端验收（`check` + `render`），`verify` 要回到 0 差异。

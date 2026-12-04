@@ -1,6 +1,6 @@
 # vendor 能力地图与运行环境要求
 
-本技能**自包含**：HyperFrames 官方技能包已 vendor 在 `vendor/` 下（锁定 `v0.10.11` / commit `8763d50983de5c39f2eea23f8caee5a3a1b0a3a8`，Apache-2.0）。**追溯地址与同步方式看 `vendor/PROVENANCE.md`，机器可读清单看 `vendor/MANIFEST.json`。** 通用视频的需求从这里找能力，教学流水线的规则在本技能自己的 `references/` 里。
+本技能**自包含**：HyperFrames 官方技能包已 vendor 在 `vendor/` 下（锁定 `v0.10.12` / commit `6672e8ed841b177cbe41c8282f1bfa61d9e068fc`，Apache-2.0）。**追溯地址与同步方式看 `vendor/PROVENANCE.md`，机器可读清单看 `vendor/MANIFEST.json`。** 通用视频的需求从这里找能力，教学流水线的规则在本技能自己的 `references/` 里。
 
 ## vendor/ 能力地图
 

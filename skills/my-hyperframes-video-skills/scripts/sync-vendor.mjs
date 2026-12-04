@@ -8,7 +8,7 @@
 // 用法（与 vendor-tool 同名子命令，参数直接透传）：
 //   node scripts/sync-vendor.mjs verify
 //   node scripts/sync-vendor.mjs check
-//   node scripts/sync-vendor.mjs update --ref v0.10.12 [--yes]
+//   node scripts/sync-vendor.mjs update --ref vX.Y.Z [--yes]
 //   node scripts/sync-vendor.mjs generate
 //
 // I/O 契约：stdout 只出一行 JSON；日志走 stderr；成功 0、失败 1。

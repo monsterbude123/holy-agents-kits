@@ -161,6 +161,17 @@ node "$TOOL" generate --vendor "$VENDOR"
 | `generate` | 与上游逐文件对账后重算清单 | 是 | 清单 |
 | `verify` | 离线校验：载荷有没有偏离清单 | 否 | 否 |
 
+**退出码与 `ok` 字段永远一致**——否则调用方一 `&&` 就把失败串过去了：
+
+| 命令 | 退出 0 | 退出 1 |
+|---|---|---|
+| `verify` | 无漂移 | 有漂移（`ok:false`） |
+| `check` | 载荷与 pinned commit 一致 | 不一致（`ok:false`） |
+| `generate` | 与上游逐文件对账通过并已重写清单 | 有漂移或与上游不一致 → **拒绝改写清单** |
+| `update` | 落盘成功 | 下载 / 解包 / 对账失败 |
+
+`check` 的 `up_to_date` 是**三态**：`false` = 确定不是最新、`true` = 确定是最新、`null` = **问不到**（上游没有 GitHub Releases 时 `/releases/latest` 恒 404——没问到不能报「已是最新」）。`newer_available` 同理，问不到时是 `null`。
+
 ## 5 门禁：不可变性下沉机器判定
 
 仓级门禁 `scripts/check-vendor.mjs`（已挂 `npm run check`）判八项：
@@ -169,7 +180,7 @@ node "$TOOL" generate --vendor "$VENDOR"
 |---|---|---|
 | V1 | 清单合规 | schema、必填字段；**双哈希齐全且格式合法**（sha256 64 位、blob_sha1 40 位、size 非负整数） |
 | V2 | 载荷只读 | 文件重算 sha256 与清单不符 = 上游原件被手改 |
-| V3 | 无未登记私货 | 包目录里出现清单外的文件；**vendor 根层只允许 MANIFEST.json / PROVENANCE.md** |
+| V3 | 无未登记私货 | 包目录里出现清单外的文件；**vendor 根层只允许 MANIFEST.json / PROVENANCE.md 与清单登记的包目录**——根层的**文件与目录都要查**：只查文件的话，一个未登记目录连同里面全部内容对八项检查完全隐形 |
 | V4 | 漏记有据 | `not_vendored` 每条都要写「为什么不 vendor」 |
 | V5 | 不被忽略 | 载荷文件命中 `.gitignore` → 克隆后缺件、本机却正常 |
 | V6 | 路径不逃逸 | `local_path` 必须落在 vendor 目录内 |
@@ -244,9 +255,14 @@ skills/*/references/vendor/** -text
 | 上游包里带 `.gitignore`（如忽略某个生成物） | 提交时若该生成物在载荷里就会被 git 吞掉 → V5 会抓；真需要保留就在仓根加例外规则 | V5 是机器兜底，但例外要显式登记 |
 | 上游包里带盘符路径示例 | 那是上游文档的一部分，留在 `vendor/` 里没问题（自产文档才受盘符门禁约束） | 仓根 `standards.json` 的 `doc_hygiene.exclude_globs` 已排除 `skills/*/vendor/*` 与 `skills/*/references/vendor/*` |
 | `references/` 下塞 vendor 也能用 | 它会被 `validate_skill.py` 当自产文档扫：孤立引用 + 行数预算（实测 `fy-new-api-app-framework` 76 条 warn） | 载荷放技能根 `vendor/`，自产文档才放 `references/` |
-| 上游改了包内文件名 | `check` 会报 `added`/`removed`，`update --yes` 后重跑 `generate` 与端到端验收 | |
+| 上游改了包内文件名 | `check` 会报 `added`/`removed` | `update --yes` 会连同清单一起重写（**不用再跑 `generate`** —— 载荷换新、清单还是旧时的漂移闸会把它拒掉）；之后跑端到端验收 |
 | 用 commit sha 同步也能写 `pinned_tag` | 留旧 tag + 换新 commit ⇒ 清单自相矛盾，`check` 会误报 up_to_date | 只有 ref 确实是 tag 时才更新 `pinned_tag`，否则置空 |
 | 清单里的 `local_path` 指向 vendor 之外 | 会被路径穿越利用 | V6 会抓；引擎侧也有真包含判定兜底 |
+| `update` 落盘后回调 `generate` 重算清单 | `generate` 的第一道闸正是「载荷 vs 现有清单」的漂移检查，而此刻载荷已是上游新版、清单还是旧版 → 必然误报漂移并拒绝写盘；用户还被指向一条**刚失败过的**补救命令 | `update` 直接调 `buildPackages`（与 generate 同一份合成逻辑，只是不含漂移闸），并**一次性刷新所有带 commit 的链接**（LICENSE、每个包的 `upstream_url`、`not_vendored` 的 URL）与 `not_vendored` 的文件数 |
+| V3 根层只列文件不列目录 | 往 `vendor/` 根层塞一个目录（连同里面的私货）→ 门禁 exit 0，仍宣称「无未登记私货」；文档写「根层只允许两个文件」而实现只管文件 = **口径强于实现** | 根层检查列出**文件 + 目录**，目录白名单 = 清单登记的包目录；自检补「未登记目录」用例 +「登记包目录放行」反向用例 |
+| `check` 取上游最新 release 失败时 | `newerAvailable` 初值 false → 问不到却报 `up_to_date: true`（「已是最新」） | 问不到就是**未知**：`newer_available` / `up_to_date` 置 `null`，不报 OK |
+| `resolveRef` 只认 tag | `update --ref <commit sha>` 打 `/git/ref/tags/<sha>` → 404，连带 `tarballUrl` 的 sha 分支永远走不到（死代码），而文档还写着「用 commit sha 同步」 | `resolveRef` 认 40 位十六进制的裸 sha，直接当 commit 用 |
+| 工具 `ok:false` 却退出 0 | `verify` 发现漂移、`check` 发现载荷不符都退 0 → 调用方 `cmd && next` 把失败串过去了 | `ok` 字段与退出码绑定：ok=false 必须退非零 |
 
 ## 8 选型留痕（复用优先，AGENTS.md 明文要求）
 

@@ -30,7 +30,7 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from "node:fs";
-import { join, relative, resolve, isAbsolute, dirname } from "node:path";
+import { join, relative, resolve, isAbsolute, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 
@@ -39,7 +39,8 @@ const SKILLS_DIR = join(ROOT, "skills");
 const MANIFEST_SCHEMA = "vendor-manifest@1";
 // 载荷目录的两种合法位置：技能根下 vendor/（现行）与 references/vendor/（历史先例）
 const VENDOR_DIR_GLOBS = ["vendor", "references/vendor"];
-// vendor 根层允许存在的文件（其余一律算「未登记私货」）
+// vendor 根层允许存在的**文件**（其余一律算「未登记私货」）；
+// 根层允许存在的**目录** = 清单登记的各包目录（在 V3 里按 local_path 推导）。
 const VENDOR_ROOT_ALLOWED = new Set(["MANIFEST.json", "PROVENANCE.md"]);
 
 const log = (...a) => console.error("[check-vendor]", ...a);
@@ -157,11 +158,18 @@ export function checkVendorEntry(entry, ctx) {
 
   const skillRoot = dirname(resolve(vendorDir));
 
-  // ── V3 vendor 根层：只允许 MANIFEST.json 与 PROVENANCE.md ──
-  // 用**非递归**列表（listFiles 是递归的，会把各包目录里的文件也算成根层文件）
+  // ── V3 vendor 根层：只允许 MANIFEST.json、PROVENANCE.md 与清单登记的包目录 ──
+  // 用**非递归**列表（listFiles 是递归的，会把各包目录里的文件也算成根层文件）。
+  // 目录同样要查：根层多出来的目录连同其中全部内容，原本对八项检查完全隐形。
+  const pkgDirNames = new Set(
+    (manifest.packages || [])
+      .map((p) => (p && p.local_path ? basename(String(p.local_path).replace(/\\/g, "/")) : ""))
+      .filter(Boolean)
+  );
   for (const rel of ctx.listTop ? ctx.listTop(vendorDir) : []) {
     if (VENDOR_ROOT_ALLOWED.has(rel)) continue;
-    fail(`vendor 根层有未登记文件：${rel}（根层只允许 ${[...VENDOR_ROOT_ALLOWED].join(" / ")}）`);
+    if (pkgDirNames.has(rel)) continue; // 清单登记的包目录
+    fail(`vendor 根层有未登记文件或目录：${rel}（根层只允许 ${[...VENDOR_ROOT_ALLOWED].join(" / ")} 与清单登记的包目录）`);
   }
 
   for (const pkg of manifest.packages) {
@@ -290,11 +298,14 @@ export function collectTrackedBlobs(root) {
   return map;
 }
 
-/** 列出目录下**一层**的文件名（不含子目录），用于「根层只允许 N 个文件」这类检查 */
+/**
+ * 列出目录下**一层**的条目名（文件 + 目录，不含子目录内容）。
+ * **目录也要列**：只列文件的话，往 vendor 根层塞一个目录（连同里面的私货）
+ * 对八项检查完全隐形 —— 文档写「根层只允许两个文件」而实现只管文件 = 口径强于实现。
+ */
 export function listTop(dir) {
   try {
     return readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isFile())
       .map((e) => e.name)
       .sort();
   } catch {
@@ -421,6 +432,21 @@ function selftest() {
       ...ctx,
       listTop: (d) => (d === vendorAbs ? ["MANIFEST.json", "PROVENANCE.md", "loot.txt"] : []),
     }).some((p) => p.includes("vendor 根层有未登记文件")));
+
+  // V3 根层的**未登记目录**也要抓：只查文件的话，根层塞一个目录（连同里面的私货）
+  // 对八项检查完全隐形 —— 评审实测：植入 vendor/stowaway/secret.txt 后门禁仍 exit 0。
+  ok("V3 抓未登记私货（vendor 根层的目录）",
+    checkVendorEntry(entry, {
+      ...ctx,
+      listTop: (d) => (d === vendorAbs ? ["MANIFEST.json", "PROVENANCE.md", "stowaway"] : []),
+    }).some((p) => p.includes("vendor 根层有未登记文件")));
+
+  // 反向：清单登记的包目录出现在根层是**正常**的，不能误报
+  ok("V3 放行清单登记的包目录",
+    checkVendorEntry(entry, {
+      ...ctx,
+      listTop: (d) => (d === vendorAbs ? ["MANIFEST.json", "PROVENANCE.md", "pkg"] : []),
+    }).length === 0);
 
   // V4 not_vendored 没写理由
   ok("V4 抓漏记无理由",
