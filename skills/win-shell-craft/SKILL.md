@@ -30,7 +30,7 @@ requires-optional: []
 | 临时夹具/验证目录 | **MUST** `mktemp -d` + `trap 'rm -rf' EXIT`；git 类夹具注意上面的路径形态问题 |
 | 命令挂住/超时不明 | 先静态排查（`grep -nE "process.stdin|readline|while" `+ 网络调用），再带 `< /dev/null` 限时复现——**不要盲目重跑等它自己好** |
 | 批处理清理进程（pkill/kill 配 pattern） | **NEVER** 让 pattern 匹配到执行它的 shell 自身命令行——`bash -lc "… pkill -f '<标记串>' …"` 会连自己一起 SIGTERM（退出码 143）；**MUST** 用 `[j]ava` 括号技巧断自匹配，或先落 PID 再 kill |
-| 复跑/重建长驻服务（演练/冒烟/批跑） | **MUST** 起新代前 `ps -eo pid,cmd` 清点并清掉旧代进程——残留旧进程占端口、继续消费/写库，与新代互扰，表现为「改了行为不变」；清理按 pkill 行防自匹配 |
+| 复跑/重建长驻服务（演练/冒烟/批跑） | **MUST** 起新代前 `ps -eo pid,cmd` 清点并清掉旧代进程——残留旧进程占端口、继续消费/写库，与新代互扰，表现为「改了行为不变」；清理按 pkill 行防自匹配。成因常见是**工具层停止后台任务 ≠ 进程树终止**——Git Bash 下 node --test 孙进程孤儿化，与新代互等 >600s 实测（2026-12），清点是唯一保险 |
 | 宿主侧 SQL 断言用 psql 变量（`-v` + `:var`） | **NEVER** 依赖 psql 变量插值配合 `-c`——`-c` 参数不做变量替换，`:var` 原样进服务端报 `syntax error at ":"`；宿主侧先算好值拼入，或 SQL 落文件走 `-f` |
 | SQL/断言文本经多层引号传 `bash -lc` | **NEVER** 把含引号 SQL 塞进外层单引号串——内层引号被剥，SQL 语义静默改变（双写 `''` 经 eval 同被剥）；**MUST** 宿主侧先算数值、脚本只比数字，复杂 SQL 落文件 `-f` |
 | PowerShell 拿 `-replace` 往命令串里填占位符 | **NEVER** 用短占位符（如 `TS`）——`-replace` 默认**大小写不敏感**且替换整条命令串里的全部命中，会把参数名一起改坏（实测把 ffmpeg `fontsize=22` 改成 `fon56ize=22` → `Error applying option 'fon56ize'`）；**MUST** 用 `-creplace`、`.Replace()`（.NET 方法，区分大小写），或占位符用 `__TS__`/`%%TS%%` 这种不会与参数名撞车的形式 |
