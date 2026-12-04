@@ -49,6 +49,16 @@ function resolveBin(name, envVar) {
       const p = join(root, 'GnuWin32', 'bin', name + '.exe');
       if (existsSync(p)) return p;
     }
+    // **Git for Windows 自带 Info-ZIP 的 unzip.exe**（usr\bin\unzip.exe）——
+    // 它**不在 Windows 的 PATH 里**（只在 Git Bash 的 PATH 里），所以上面两处都找不到。
+    // 找不到的后果不是「打包失败」而是更隐蔽的：readPackManifest 读不出旧包的 manifest
+    // → 复用判定以为内容变了 → 每次都重打包 → sha256 变了 → 断点续传作废
+    //（实测：本机装了 Git 但没装 GnuWin32，自测就红在「已有包且内容未变 → 复用不重打」）
+    for (const root of [process.env['ProgramFiles(x86)'], process.env.ProgramFiles]) {
+      if (!root) continue;
+      const p = join(root, 'Git', 'usr', 'bin', name + '.exe');
+      if (existsSync(p)) return p;
+    }
   }
   return name;
 }
