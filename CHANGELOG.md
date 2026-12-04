@@ -213,6 +213,29 @@
 - 端到端：10 句、`total_duration` 29.68s == `narration_duration` 29.68s、闸门 0 error、
   出片 1.3 MB / 32.0s、9s 抽帧字幕与时间轴对齐且中文字形正常
 
+### 最终复验（第五轮独立审查判 PASS 之后）
+
+- **63 条单测全绿**（`narrate-fallback` 16 + `voice-anchor` 8 + `voice-take` 21 + `audio` 18，**0 skipped** —— 大小写与 junction 两条用例在 Windows 上真跑）
+- **独立变异测试 14/14 全部被抓住**（0 逃逸）；审查方另写的 12 个变异 10 抓（2 个逃逸均非产品行为）
+- **37 组组合矩阵**（用户输入名 × 位置 in/out/sub/junction × 9 种段 id）→ **0 个问题**
+- `npm test` exit 0（pytest 121 passed、node 37 个测试文件、打包清单 1095 文件干净）
+- 装机核对：291 个文件逐文件 sha256 **零差异**
+- 真实服务端到端（VoiceStudio 0.5.8 / OmniVoice / CUDA 3090 Ti）：`mode=ref-anchor`、
+  锚点 43 字 / 6.841s、`ref_text_omitted_reason=null`、`instruct_used=true`、
+  stdout `total_duration == narration_duration`、产物目录恰好 7 个文件、`captions.json` 无盘符绝对路径
+
+### 已知边界（下版处理，不阻塞本版发版）
+
+1. **段 id 含路径分隔符会写到输出目录外**（`../escaped` → 文件落在 outDir 外面）。
+   **预存在**（自 main 就有 `join(outDir, \`${id}.wav\`)`），本版未引入也未修；触发需要用户自己写出带 `../` 的段 id。
+   修法一行：入口拒含 `/` 或 `\` 的段 id
+2. symlink / junction 用例**建不起来时是静默通过**（不是 `t.skip()`），换台机器可能变假绿
+3. **过度拦截**：名字安全（如 `voice.wav`）的 `--ref-audio` 放在输出目录里也硬拦，无逃生口 —— 取舍，文档已写明
+4. `--ref-audio` 指向一个**目录**时不拦，报 `EISDIR` 后诚实降级，但报错不直观
+5. 日志文案「时长未知」无断言锁定（观感级）
+6. 入口校验在 `mkdirSync` 之后 —— 被拒时多建一个空目录，无害
+7. **8.3 短名绕过未实测**（本机不生成 8.3 名；代码层由 `realpathSync` 覆盖）
+
 ## 0.28.1
 
 > **修一个装机缺件** —— 0.28.0 首次发布 `my-hyperframes-video-skills` 时，vendor 载荷里
