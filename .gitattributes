@@ -30,3 +30,12 @@
 *.md text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+
+# vendor 载荷（第三方上游原件）：逐字节入库，不做任何行尾归一/转码。
+# 理由：载荷必须与上游**逐字节一致**，清单里的 sha256/blob_sha1 才有意义。
+# 若开了 text=auto，上游哪天发一个 CRLF 文本文件（或某个二进制文件没被
+# auto 识别出来），入库归一后克隆出来的字节就和清单对不上 —— 载荷从
+# 「上游原件」退化成「上游的近似物」，而且只有克隆后才发现。
+# -text 只关转换，diff 仍然可用（binary 宏会连 diff 一起关掉）。
+skills/*/vendor/** -text
+skills/*/references/vendor/** -text

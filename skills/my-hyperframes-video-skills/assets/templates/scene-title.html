@@ -1,0 +1,50 @@
+<template>
+  <style>
+    /* 场景样式必须写在 <template> 内；场景根用 #root 定位，尺寸用 inset:0，不写死像素 */
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+    #title-eyebrow {
+      position: absolute;
+      left: var(--margin);
+      top: var(--title-top);
+      color: var(--accent);
+      font-size: var(--eyebrow-size);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+    #title-main {
+      position: absolute;
+      left: var(--margin);
+      top: calc(var(--title-top) + var(--eyebrow-size) + 26px);
+      width: var(--content-width);
+      color: var(--ink);
+      font-size: var(--title-size);
+      font-weight: 700;
+      line-height: 1.22;
+    }
+  </style>
+  <div id="root" data-composition-id="title" data-width="{{WIDTH}}" data-height="{{HEIGHT}}">
+    <!-- 首帧必须有内容：社交平台拿 0s 帧当封面，标题层不能从空白里淡入 -->
+    <div id="title-eyebrow" class="clip" data-start="0" data-duration="{{DURATION}}">{{EYEBROW}}</div>
+    <h1 id="title-main" class="clip" data-start="0" data-duration="{{DURATION}}">{{TITLE}}</h1>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // 只动位移不动首帧透明度：0s 帧要能看见标题
+    tl.fromTo(
+      "#title-eyebrow",
+      { y: -24 },
+      { y: 0, duration: 0.5, ease: "power3.out" },
+      0
+    );
+    tl.fromTo(
+      "#title-main",
+      { y: 48 },
+      { y: 0, duration: 0.7, ease: "power3.out" },
+      0.3
+    );
+    window.__timelines["title"] = tl;
+  </script>
+</template>

@@ -4,6 +4,54 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.28.0
+
+> **教学视频生产进 kit + 仓级第三方技能 vendor 机制** —— `my-hyperframes-video-skills`：
+> 用 HyperFrames（HTML 原生、确定性渲染，同一份输入永远出同一帧，可进 CI）做视频，
+> agent 全程可操作。教学片走「脚本 → 逐句配音 → 字幕轨 → 三子合成 → 中文字体分片 → 闸门 → 本地渲染 MP4」
+> 快路径；通用视频（片头 / 竖屏 / 图表动画）走 vendor 进来的官方技能包，自己写 `index.html` + `compositions/`。
+>
+> 本版同时给仓库装上一套**第三方技能 vendor 机制**（`skill-creator-v2` 的 `vendor-tool.mjs`
+> 引擎 + `references/vendor-integration.md` 约定 + `scripts/check-vendor.mjs` 八项门禁）——
+> 把「我们不维护的上游技能包」逐字 vendor 进仓内、记清单、跟着上游更新，
+> 且**只读**：上游有错去上游提 issue，不在本机改副本。
+
+### 变更
+
+- **新技能 `my-hyperframes-video-skills`（教学视频生产）**
+  - **教学片快路径**：一句一个知识点（同时给念白与画面要点）→ 逐句配音 → 时长由此得出、字幕天然帧级对齐
+    → 生成标题层/要点层/字幕层三子合成工程 → 中文字体按实际字符拉分片 → 过闸门 → 本地渲染出 MP4
+  - **通用视频**：片头 / 竖屏 / 图表动画 / 照现有视频复刻，走 vendor 进来的官方技能包
+  - **上游自包含**：HyperFrames 官方技能包（Apache-2.0）已逐字 vendor 进技能内，装完即用、离线可用
+  - **只读铁律**：vendor 里是上游原件副本。发现错误去上游提 issue，不在本机改副本——
+    改了就变成「上游缺陷私有化」：上游修复永远到不了这里，失效的样子是「守卫不拦了、统计归零」
+  - 验收判据：`render` 成功 **且** 抽帧看过、中文字形正常、字幕与配音对齐（`check` 过了不代表画面好看）
+- **仓级 vendor 机制（`skill-creator-v2`）**
+  - **通用引擎 `scripts/vendor-tool.mjs`**：`init` / `update` / `check` / `generate` / `verify`，
+    清单驱动、零依赖、任何技能都能用。清单 schema `vendor-manifest@1`，每文件记双哈希
+    （本地 sha256 + git blob sha1；`blob_sha1` **永远取自上游 tree API**，本地算的能被篡改洗白）
+  - **约定正文 `references/vendor-integration.md`**：适用/不适用边界、目录规范、清单契约、只读铁律、
+    八项门禁表、前置依赖表、三层分工（门禁 V2/V7 管载荷↔清单，引擎 generate/check 管清单↔上游 pinned commit）
+  - **仓级门禁 `scripts/check-vendor.mjs`（V1–V8）**：清单合规 / 载荷只读 / 无未登记私货 / 漏记有据 /
+    不被 gitignore / 路径不逃逸 / 入库字节不变 / 人类视图在场（PROVENANCE.md），
+    已挂进 `npm run check`，自检含**真 git 仓**端到端子用例
+  - **母本化流水线 `references/hosting-into-repo.md`**：去本机化三类、登记五处、门禁分家归因、装机 sha256 核对
+  - **三层合起来才是「载荷 == 上游」**：少一层就退化成自证（篡改载荷 → 重算清单 → 只读门禁全绿）
+- **修 vendor 引擎与门禁的五处洞**
+  - **`update` 半更新缺陷（高）**：落盘后回调 `generate` 重算清单，而 `generate` 的第一道闸正是
+    「载荷 vs 现有清单」的漂移检查——载荷已换新版、清单还是旧的，必然误报并拒绝写盘，
+    留下「载荷新 + 清单旧」的自相矛盾状态，且文档指向的补救命令同样失败。改为直调 `buildPackages`
+    （与 generate 共用同一份合成逻辑，只是不含那道漂移闸），并一次性刷新清单里所有带 commit 的链接
+  - **V3 根层只管文件（中）**：往 vendor 根层塞一个目录（连同里面的私货）对八项检查完全隐形，
+    门禁仍宣称「无未登记私货」= **文档口径强于实现**。现在文件与目录都查
+  - **`check` 把「没问到」报成「已是最新」（低）**：取不到上游 release 时 `up_to_date` 置 `null`（未知），
+    版本比较改按 commit 判定（用 sha 锁定时不再误报「上游有新版」）
+  - **`resolveRef` 死代码（低）**：原先只认 tag，`update --ref <commit sha>` 恒 404，
+    tarball 的 sha 分支永远走不到。现在认裸 commit sha
+  - **退出码与 `ok` 字段不一致**：原先 verify/check 发现问题却退 0，调用方一 `&&` 就把失败串过去了
+    ——现在 ok=false 一律退非零
+- **README / package.json 门面同步**：技能数 29 → 33（导语、mindmap、技能表、详解、仓库结构五面全对账）
+
 ## 0.27.0
 
 > **社媒视频下载采集进 kit** —— `social-media-video-download`：给一个抖音/B站/百度视频链接

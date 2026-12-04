@@ -1,0 +1,34 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: var(--caption-bottom);
+    }
+    .cap {
+      position: absolute;
+      left: var(--margin);
+      right: var(--margin);
+      padding: 18px 34px;
+      background: var(--panel);
+      border: 1px solid var(--panel-line);
+      border-radius: 14px;
+      color: var(--ink);
+      font-size: var(--caption-size);
+      line-height: 1.35;
+      text-align: center;
+    }
+  </style>
+  <div id="root" data-composition-id="caps" data-width="{{WIDTH}}" data-height="{{HEIGHT}}">
+    <!-- 每条字幕一个 clip：data-start / data-duration 直接来自 captions.json，不要手写 -->
+{{CLIPS}}
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+{{ANIM}}
+    window.__timelines["caps"] = tl;
+  </script>
+</template>
