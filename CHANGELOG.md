@@ -105,6 +105,22 @@
     （只拦多余不拦缺失），也没有断言检查 `anchor.path` 指向的文件真的存在
     → `toolong` 用例断言 `ref_text_omitted_reason === 'over_limit'` 与 note 含「20s 上限」；
     精确集合改**双向**；`ref` 用例断言锚点文件真的在目录里
+- **第四次修后复审判 FAIL（**护栏自身**不完整且可绕过）→ 第四轮加固**：
+  N1~N4 这次是真修好了（复审员逐条独立核过，主路径真实合成无退化），但新加的护栏自己有洞
+  - **中危**：段 id 撞 `_silence-*` 族 → **那句话在成片里变成静音，退出码 0，没有任何异常信号**。
+    停顿中间件叫 `_silence-${id}.wav`，与段 id `_silence-<另一段 id>` 撞名 → 那句的音频被当中间件删掉；
+    而时间轴与音轨长度**仍然自洽**（`total_duration == narration_duration`），
+    `captions.json` 里还留下一个指向不存在文件的**悬空引用**
+    → `conflictingSegmentId` 补 `_silence-` 前缀判断（删除/覆盖三个族现在都拦）
+  - **中危**：护栏只做**词法**路径比较 → **symlink / junction 能绕过，用户文件照样被整轨覆盖**
+    （实测：junction 绕过护栏，`<outDir>/narration.wav` 被工具的整轨覆盖）
+    → 两侧改用 `realpathSync`（路径不存在时回退词法解析）
+  - **低危**：`!hasText && overLimit` 时 `reason` 说「压根没转写」而 `note` 说「超过 20s 上限」——
+    两处判定顺序不一致 → `reason` 与 `note` 共用同一个判定函数 `omittedCause()`
+  - **低危**：`anchor.duration = null` 时日志打印 `nulls` → 日志改显式文案
+  - **门禁**：补 3 条断言（段 id `_take-*` 必须报错 / 路径大小写不同也必须拦住 /
+    `!hasText && overLimit` 时 reason 与 note 必须说同一件事）+ 1 条 symlink 绕过用例；
+    变异测试扩到 **14 个**
 - **降级链：参考音色法 → 整段一条录音（`one-take`）→ 逐句合成 + 归一化**
   - 一条录音 = 整段文本交给引擎一次渲染，同一个人连续说。上游自己的长旁白模式也是这么做的
     （`/generate` 的 one take；兼容口 `/v1/audio/speech` 同样把整段文本交给一次引擎调用）

@@ -24,7 +24,7 @@
 // 只把各句音频首尾相接（无静音）会让总音轨比时间轴短，
 // 音轨被渲染器按 media 长度截断，字幕与配音整体错位（本机实测 8.47s 时间轴 vs 7.27s 音轨）。
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { encodeWav, ffmpegHasFilter, measureLoudness, normalizeBatch, normalizeSegment, readWav } from './audio.mjs';
@@ -66,7 +66,26 @@ export function conflictingSegmentId(id) {
   const lower = String(id || '').toLowerCase();
   if (lower === 'narration') return 'narration.wav（拼接出来的整轨）';
   if (lower.startsWith('_take-')) return '_take-*.wav（整段录音的中间件）';
+  if (lower.startsWith('_silence-')) return '_silence-*.wav（句间停顿的中间件）';
   return null;
+}
+
+/**
+ * 「为什么没带转写」的**唯一**判定 —— `ref_text_omitted_reason` 和 `note` 都用它。
+ *
+ * 两处各写一份就会顺序不一致：比如「压根没转写」且锚点又超 20s 时，
+ * 一处说 `no_text`、另一处说「超过 20s 上限」，自相矛盾。
+ * 判定顺序即优先级：没转写是根因，超上限只在有转写时才谈得上。
+ */
+export function omittedCause({ hasText, overLimit }) {
+  if (!hasText) return 'no_text';
+  if (overLimit) return 'over_limit';
+  return 'duration_unknown';
+}
+
+/** 物理路径（解析 symlink / junction），路径不存在时回退词法解析。 */
+function physicalPath(p) {
+  try { return realpathSync(p); } catch { return resolve(p); }
 }
 
 /**
@@ -85,8 +104,10 @@ export function assertSafeNames({ segments, opts, outDir }) {
   const problems = [];
 
   if (opts && opts.refAudio) {
-    const refDir = dirname(resolve(opts.refAudio)).toLowerCase();
-    const outAbs = resolve(outDir).toLowerCase();
+    // 比**物理路径**：symlink / junction 会让词法路径不同、物理路径相同 ——
+    // 词法比较能被绕过，用户文件照样被工具的整轨覆盖（实测复现）
+    const refDir = dirname(physicalPath(opts.refAudio)).toLowerCase();
+    const outAbs = physicalPath(outDir).toLowerCase();
     if (refDir === outAbs) {
       problems.push(`--ref-audio 放在了输出目录里（${resolve(outDir)}）`
         + ' —— 输出目录是本次运行的产物目录，工具会往里写文件并删除同名文件，可能覆盖你的参考音频。'
@@ -444,13 +465,13 @@ async function runRefAnchor(ctx) {
   const durKnown = Number.isFinite(dur) && dur > 0;
   const overLimit = durKnown && dur > MAX_REF_TEXT_SECONDS;
   const sendRefText = hasText && shouldSendRefText(dur, MAX_REF_TEXT_SECONDS);
-  const omittedReason = sendRefText ? null
-    : (!hasText ? 'no_text' : (overLimit ? 'over_limit' : 'duration_unknown'));
-  if (overLimit) {
+  // reason 与 note 共用同一个判定（见 omittedCause），两边不许各写一份
+  const omittedReason = sendRefText ? null : omittedCause({ hasText, overLimit });
+  if (omittedReason === 'over_limit') {
     console.error(`[narrate] 锚点 ${dur.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限 → 不传 ref_text，由引擎自挑片段`);
-  } else if (!hasText) {
+  } else if (omittedReason === 'no_text') {
     console.error('[narrate] 没有可用的转写（--ref-text 未给且 ASR 不可用）→ 只带锚点音频，服务端会自行转写锚点（结果可能不稳定）');
-  } else if (!durKnown) {
+  } else if (omittedReason === 'duration_unknown') {
     console.error(`[narrate] 锚点时长读不出来（${dur}）→ 不传 ref_text，服务端会自行转写锚点（结果可能不稳定）`);
   }
   const instruct = await fetchProfileInstruct(baseUrl, key, ctx.voice);
@@ -495,9 +516,9 @@ async function runRefAnchor(ctx) {
   // 而且没带转写的**理由**要说对 —— 「压根没有转写」「超 20s 上限」「时长读不出来」是三回事
   const note = sendRefText
     ? '参考音色法：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死；句界天然精确，不需要 ASR 对齐'
-    : overLimit
+    : omittedReason === 'over_limit'
       ? `参考音色法：每句都带同一段锚点音频（锚点 ${dur.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限，未带转写，由引擎自挑片段）；句界天然精确，不需要 ASR 对齐`
-      : !hasText
+      : omittedReason === 'no_text'
         ? '参考音色法：每句都带同一段锚点音频（没有可用的转写：--ref-text 未给且 ASR 不可用，服务端会自行转写锚点，结果可能不稳定）；说话人由锚点钉死，句界天然精确，不需要 ASR 对齐'
         : `参考音色法：每句都带同一段锚点音频（锚点时长读不出来（${dur}），未带转写，服务端会自行转写锚点，结果可能不稳定）；说话人由锚点钉死，句界天然精确，不需要 ASR 对齐`;
 
@@ -767,7 +788,7 @@ export async function narrate(opts) {
         const res = await runRefAnchor(ctx);
         const a = res.voice_synthesis.anchor;
         console.error('[narrate] 参考音色法：',
-          `锚点 ${a.source} ${a.chars}字/${a.duration}s`,
+          `锚点 ${a.source} ${a.chars}字/${a.duration == null ? '时长未知' : a.duration + 's'}`,
           a.ref_text_sent ? '带精确转写' : '未带转写',
           a.instruct_used ? '保留 profile instruct' : '无 instruct',
           `→ ${res.segments} 句`);

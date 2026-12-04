@@ -11,7 +11,7 @@
 // 依赖 ffmpeg 的用例在 ffmpeg 缺失时显式 skip —— 不静默通过。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -22,6 +22,9 @@ const FFMPEG = resolveBin('ffmpeg', 'FFMPEG_BIN');
 const FFPROBE = resolveBin('ffprobe', 'FFPROBE_BIN');
 const HAVE_FFMPEG = Boolean(FFMPEG && FFPROBE);
 const SKIP_FFMPEG = HAVE_FFMPEG ? false : '本机没有 ffmpeg，用例跳过';
+// 路径大小写是否等价：Linux 上大小写不同就是两个目录，那条断言不成立
+const CASE_INSENSITIVE = process.platform === 'win32' || process.platform === 'darwin';
+const SKIP_CASE_INSENSITIVE = CASE_INSENSITIVE ? false : '本机文件系统区分大小写，用例跳过';
 const RATE = 24000;
 
 const SCRIPT = {
@@ -281,6 +284,44 @@ test('产物里不留绝对路径、拼接中间件与失败尝试的残留', { 
   }
 });
 
+test('参考音频通过 symlink 指向输出目录时也要拦住', { skip: SKIP_FFMPEG }, async () => {
+  // 词法路径不同、物理路径相同 —— 只比词法路径会被绕过：
+  // 工具写 outDir/narration.wav 实际写到用户真实目录里的那个文件
+  const dir = workDir('symlink');
+  const scriptPath = join(dir, 'script.json');
+  const realDir = join(dir, 'real');
+  const linkDir = join(dir, 'link');
+  mkdirSync(realDir, { recursive: true });
+  try {
+    symlinkSync(realDir, linkDir, 'junction');
+  } catch {
+    rmSync(dir, { recursive: true, force: true });
+    return; // 本机不允许建 symlink/junction，这条用不了
+  }
+  const refPath = join(linkDir, 'narration.wav');
+  writeFileSync(scriptPath, JSON.stringify(SCRIPT), 'utf8');
+  const userBytes = wavBuf(4);
+  writeFileSync(join(realDir, 'narration.wav'), userBytes);
+  const { handler } = makeStub({ generateStatus: 400, speechSeconds: 1.234567 });
+  const orig = globalThis.fetch;
+  globalThis.fetch = handler;
+  try {
+    await assert.rejects(
+      () => narrate({
+        scriptPath, outDir: realDir, key: 'stub-key', baseUrl: 'http://stub.local',
+        voice: 'test-voice', refAudio: refPath,
+      }),
+      /输出目录/,
+      '物理路径落在输出目录里就必须报错（symlink 不能绕过护栏）',
+    );
+    assert.equal(readFileSync(join(realDir, 'narration.wav')).length, userBytes.length,
+      '用户自己的文件不能被覆盖');
+  } finally {
+    globalThis.fetch = orig;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('未知的合成路径直接报错，不静默按默认跑', { skip: SKIP_FFMPEG }, async () => {
   await assert.rejects(
     () => runNarrate('badmode', { speechSeconds: 1.234567 }, { voiceMode: 'nope' }),
@@ -350,22 +391,89 @@ test('用户的 --ref-audio 放在输出目录里时直接报错，不静默覆�
 });
 
 test('段 id 与内部产物同名时直接报错，不让句音频覆盖整轨', { skip: SKIP_FFMPEG }, async () => {
-  const dir = workDir('segid');
+  // 三个删除/覆盖族都要拦：narration（整轨）、_take-*（整段录音中间件）、
+  // _silence-*（句间停顿中间件 —— 漏了它，那句话会在成片里变成静音且 exit 0）
+  for (const badId of ['narration', '_take-1', '_silence-s1', 'NARRATION', '_TAKE-1', '_SILENCE-S1']) {
+    const dir = workDir(`segid-${badId}`);
+    const scriptPath = join(dir, 'script.json');
+    const outDir = join(dir, 'audio');
+    writeFileSync(scriptPath, JSON.stringify({
+      voice: 'test-voice',
+      segments: [{ id: badId, text: '段 id 撞上了内部产物的名字。', pause_after: 0 }],
+    }), 'utf8');
+    const { handler, seen } = makeStub({ speechSeconds: 1.234567 });
+    const orig = globalThis.fetch;
+    globalThis.fetch = handler;
+    try {
+      await assert.rejects(
+        () => narrate({ scriptPath, outDir, key: 'stub-key', baseUrl: 'http://stub.local', voice: 'test-voice' }),
+        /段 id/,
+        `段 id "${badId}" 必须被拦住`,
+      );
+      assert.equal(seen.generate.length, 0, '校验没过就不该发任何合成请求');
+    } finally {
+      globalThis.fetch = orig;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('输出目录与参考音频的路径大小写不同也要拦住', { skip: SKIP_FFMPEG || SKIP_CASE_INSENSITIVE }, async () => {
+  // Windows / macOS 的文件系统不区分大小写：只比词法路径会漏，
+  // 必须比物理路径（realpath）才拦得住 —— 否则用户文件照样被整轨覆盖
+  const dir = workDir('case');
   const scriptPath = join(dir, 'script.json');
-  const outDir = join(dir, 'audio');
-  writeFileSync(scriptPath, JSON.stringify({
-    voice: 'test-voice',
-    segments: [{ id: 'narration', text: '段 id 撞上了整轨的名字。', pause_after: 0 }],
-  }), 'utf8');
-  const { handler, seen } = makeStub({ speechSeconds: 1.234567 });
+  const outDir = join(dir, 'AUDIO');
+  mkdirSync(outDir, { recursive: true });
+  const refPath = join(outDir, 'my-voice.wav');
+  writeFileSync(scriptPath, JSON.stringify(SCRIPT), 'utf8');
+  const userBytes = wavBuf(4);
+  writeFileSync(refPath, userBytes);
+  const { handler } = makeStub({ generateStatus: 400, speechSeconds: 1.234567 });
   const orig = globalThis.fetch;
   globalThis.fetch = handler;
   try {
     await assert.rejects(
-      () => narrate({ scriptPath, outDir, key: 'stub-key', baseUrl: 'http://stub.local', voice: 'test-voice' }),
-      /段 id/,
+      () => narrate({
+        scriptPath, outDir, key: 'stub-key', baseUrl: 'http://stub.local',
+        voice: 'test-voice', refAudio: refPath.toLowerCase(),
+      }),
+      /输出目录/,
+      '路径大小写不同也必须报错',
     );
-    assert.equal(seen.generate.length, 0, '校验没过就不该发任何合成请求');
+    assert.ok(existsSync(refPath), '用户自己的参考音频不能被删');
+    assert.equal(readFileSync(refPath).length, userBytes.length, '用户自己的参考音频内容不能被改');
+  } finally {
+    globalThis.fetch = orig;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('既没转写又超 20s 时，reason 与 note 必须说同一件事', { skip: SKIP_FFMPEG }, async () => {
+  // 根因是「压根没有转写可用」；锚点超上限是另一回事 ——
+  // reason 说 no_text 而 note 说「超过 20s 上限」就是自相矛盾
+  const dir = workDir('both');
+  const scriptPath = join(dir, 'script.json');
+  const outDir = join(dir, 'audio');
+  const refPath = join(dir, 'long.wav');
+  writeFileSync(scriptPath, JSON.stringify(SCRIPT), 'utf8');
+  writeFileSync(refPath, wavBuf(21)); // 21s > 上游 20s
+  const { handler } = makeStub({ asrFail: true, sentenceSeconds: 1.234567 });
+  const orig = globalThis.fetch;
+  globalThis.fetch = handler;
+  try {
+    await narrate({
+      scriptPath, outDir, key: 'stub-key', baseUrl: 'http://stub.local',
+      voice: 'test-voice', refAudio: refPath,
+    });
+    const captions = JSON.parse(readFileSync(join(outDir, 'captions.json'), 'utf8'));
+    const a = captions.voice_synthesis.anchor;
+    assert.equal(a.ref_text_sent, false);
+    assert.ok(a.duration > 20, '锚点确实超了 20s');
+    assert.equal(a.ref_text_omitted_reason, 'no_text', '根因是「压根没有转写可用」');
+    assert.match(captions.voice_synthesis.note, /没有可用的转写/);
+    assert.doesNotMatch(captions.voice_synthesis.note, /20s 上限/,
+      'note 不能说「超过 20s 上限」—— 那与 reason 不一致');
   } finally {
     globalThis.fetch = orig;
     rmSync(dir, { recursive: true, force: true });

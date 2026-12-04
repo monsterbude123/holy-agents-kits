@@ -254,7 +254,7 @@ async function cmdNarrate(args) {
   const vn = result.voice_normalization;
   const vs = result.voice_synthesis || {};
   const modeNote = vs.mode === 'ref-anchor'
-    ? `（参考音色法：锚点 ${vs.anchor.source} ${vs.anchor.chars}字/${vs.anchor.duration}s，${vs.anchor.ref_text_sent ? '带精确转写' : '未带转写'}）`
+    ? `（参考音色法：锚点 ${vs.anchor.source} ${vs.anchor.chars}字/${vs.anchor.duration == null ? '时长未知' : vs.anchor.duration + 's'}，${vs.anchor.ref_text_sent ? '带精确转写' : '未带转写'}）`
     : vs.mode === 'one-take'
       ? `（整段一条录音：${(vs.takes || []).length} 条 take，表达连续${vs.fallback_reason ? '，降级原因：' + vs.fallback_reason : ''}）`
       : `（逐句独立合成${vs.fallback_reason ? '，原因：' + vs.fallback_reason : ''}）`;

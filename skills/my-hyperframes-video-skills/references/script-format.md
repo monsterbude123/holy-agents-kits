@@ -25,7 +25,7 @@
 | `title` | 否 | 主标题，进标题层 |
 | `eyebrow` | 否 | 标题上方的眉题（课程名 · 第几讲） |
 | `aspect` | 否 | `landscape`（1920×1080）/ `portrait`（1080×1920）/ `square`（1080×1080） |
-| `segments[].id` | 否 | 缺省自动生成 `s001`、`s002`… |
+| `segments[].id` | 否 | 缺省自动生成 `s001`、`s002`…。**不能叫 `narration`、`_take-*`、`_silence-*`** —— 那是工具自己的产物名，撞名会互相覆盖（`_silence-*` 最危险：那句话会被当停顿中间件删掉，成片里变成静音且退出码 0） |
 | `segments[].text` | 是 | **念白**，逐字送去合成 |
 | `segments[].point` | 否 | **画面要点**，要点层显示；缺省退回用 `text` |
 | `segments[].pause_after` | 否 | 句后停顿秒数，默认 0。停顿会真的写进音轨 |

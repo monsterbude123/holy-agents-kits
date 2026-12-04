@@ -143,7 +143,7 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 | `--voice-mode ref\|take\|sentence` | 显式选路径（默认 `ref`） |
 | `--anchor-chars <N>` | 锚点目标字数（默认 50，约 8.9s） |
 | `--anchor-text <T>` | 直接指定锚点文本（用它合成锚点，转写就是它） |
-| `--ref-audio <file>` / `--ref-text <T>` | 直接指定参考音频与转写，不自己合成锚点。**参考音频不能放在输出目录里** —— 输出目录是本次运行的产物目录，工具会往里写文件并删除同名文件，放进去会被覆盖（直接报错拦住） |
+| `--ref-audio <file>` / `--ref-text <T>` | 直接指定参考音频与转写，不自己合成锚点。**参考音频不能放在输出目录里** —— 输出目录是本次运行的产物目录，工具会往里写文件并删除同名文件，放进去会被覆盖（直接报错拦住；判定比的是**物理路径**，symlink / junction 绕不过去） |
 | `--no-take` | 老开关，等价 `--voice-mode sentence` |
 | `--take-chars <N>` | 一条录音路径一次合成的字符上限（默认 500；上游 800 字分片、1000+ 字会退化） |
 | `--no-asr` | 不用 ASR（一条录音路径改用静音间隙切句；`--ref-audio` 不带 `--ref-text` 时也不转写） |

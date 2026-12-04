@@ -43,11 +43,14 @@
 
 **不覆盖/不删除不是我写的文件**（这条也踩过：审查实测用户 `--ref-audio` 放在输出目录里、名字叫 `narration.wav` / `captions.json` / `_concat.txt` 时，文件会被覆盖甚至被删）。所以入口就拦：
 
-- `--ref-audio` **不能放在输出目录里** —— 输出目录是本次运行的地盘，工具会往里写 `narration.wav` / `captions.*` / `${id}.wav`，也会删 `_concat.txt` / `_take-*.wav` / `_silence-*.wav`。放在里面直接报错，让你换个目录
-- **段 id 不能叫 `narration`**（会撞拼接出来的整轨）或以 `_take-` 开头（会撞中间件）—— 直接报错让你改 id
+- `--ref-audio` **不能放在输出目录里** —— 输出目录是本次运行的地盘，工具会往里写 `narration.wav` / `captions.*` / `${id}.wav`，也会删 `_concat.txt` / `_take-*.wav` / `_silence-*.wav`。放在里面直接报错，让你换个目录。判定比的是**物理路径**（解析 symlink / junction），只比词法路径能被绕过
+- **段 id 不能与内部产物同名**：`narration`（撞拼接出来的整轨）、`_take-*`（撞整段录音中间件）、`_silence-*`（撞句间停顿中间件）—— 直接报错让你改 id。
+  `_silence-*` 这族特别危险：漏了它，那句话的音频会被当成停顿中间件删掉，**成片里那句话变成静音，而时间轴与音轨长度全部自洽、退出码 0，没有任何异常信号**
 - 降级清理只清本次运行自己登记过的那些文件
 
 **锚点文件名避开段 id**：句音频写 `${id}.wav`，所以段 id 叫 `_anchor` 或 `_ref-anchor` 时会和锚点撞名（锚点被句音频覆盖，`anchor.path` 就指向了一个不是锚点的文件）。锚点默认叫 `_ref-anchor.wav`，撞名时自动加序号。比对**大小写不敏感** —— Windows / macOS 的文件系统不区分大小写，段 id 叫 `_REF-ANCHOR` 在磁盘上仍是同一个文件。
+
+**「为什么没带转写」只有一个判定**：`ref_text_omitted_reason` 与 `note` 共用 `omittedCause()`，两边不许各写一份 —— 两份的判定顺序一旦不一致，就会出现「reason 说没有转写、note 说超了 20s 上限」这种自相矛盾。四种成因：`over_limit` / `no_text` / `duration_unknown` / `null`。
 
 **第二条：整段一条录音（`one-take`）**。整段文本交给引擎一次渲染，同一个人连续说。句界由 ASR 词级时间戳 + 字符级强制对齐定位，再吸附到真实静音、裁掉每句首尾静音，句间停顿由 `pause_after` 精确填上 —— 对外契约与逐句版完全一致。
 
