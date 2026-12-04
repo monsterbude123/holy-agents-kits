@@ -232,18 +232,29 @@ async function cmdNarrate(args) {
     voice: typeof args.voice === 'string' ? args.voice : undefined,
     baseUrl: process.env.VOICESTUDIO_URL || 'http://127.0.0.1:3900',
     key: keyInfo.value,
+    // 默认走「整段一条录音」：逐句独立合成会让每次调用重抽表达，耳朵听成「每句话换个人」。
+    // 失败时自动降级到逐句 + 归一化，captions.json 里如实记录走了哪条路。
+    take: args.no_take ? false : true,
+    takeChars: typeof args.take_chars === 'string' ? Number(args.take_chars) : undefined,
+    asr: args.no_asr ? false : true,
     // 归一化默认开：逐句独立合成会让基频与响度一路漂，耳朵听成「每句话换个人」
     normalize: args.no_normalize ? false : true,
     targetF0: typeof args.target_f0 === 'string' ? Number(args.target_f0) : undefined,
     targetLufs: typeof args.target_lufs === 'string' ? Number(args.target_lufs) : undefined,
+    maxPitchRatio: typeof args.max_pitch_ratio === 'string' ? Number(args.max_pitch_ratio) : undefined,
     speed: typeof args.speed === 'string' ? Number(args.speed) : undefined,
     numStep: typeof args.num_step === 'string' ? Number(args.num_step) : undefined,
     guidanceScale: typeof args.guidance_scale === 'string' ? Number(args.guidance_scale) : undefined,
   });
+  const vn = result.voice_normalization;
+  const vs = result.voice_synthesis || {};
   log('配音完成：', `${result.segments} 句 / ${result.total_duration}s`,
-    result.voice_normalization.enabled
-      ? `（音色已归一：目标基频 ${result.voice_normalization.target_f0_hz} Hz / ${result.voice_normalization.target_lufs} LUFS）`
-      : '（未做音色归一）');
+    vs.mode === 'one-take'
+      ? `（整段一条录音：${(vs.takes || []).length} 条 take，表达连续）`
+      : `（逐句独立合成${vs.fallback_reason ? '，原因：' + vs.fallback_reason : ''}）`,
+    vn && vn.enabled && vn.scope !== 'track'
+      ? `（音色已归一：目标基频 ${vn.target_f0_hz} Hz / ${vn.target_lufs} LUFS）`
+      : (vn && vn.enabled ? `（整条音轨响度对齐 ${vn.lufs_after} LUFS）` : '（未做音色归一）'));
   return { ok: true, data: result };
 }
 
@@ -333,9 +344,13 @@ function usage() {
     '         [--captions captions.json] [--title T] [--eyebrow E] [--points "a|b|c"]',
     '                                         生成工程骨架（index.html + compositions/ + assets/）',
     '  narrate --script script.json --out-dir <dir> [--voice id]',
-    '         [--no-normalize] [--target-f0 Hz] [--target-lufs N]',
+    '         [--no-take] [--take-chars N] [--no-asr]',
+    '         [--no-normalize] [--target-f0 Hz] [--target-lufs N] [--max-pitch-ratio R]',
     '         [--speed N] [--num-step N] [--guidance-scale N]',
+    '                                         默认整段一条录音（整段一次合成，音色不随句子重抽）',
+    '                                         --no-take 退回逐句合成 + 基频/响度归一化',
     '                                         逐句配音，产出 narration.wav + captions.json + captions.srt',
+    '                                         句界用 ASR 词级时间戳对齐到脚本（失败退回静音间隙切分）',
     '                                         默认做音色一致性归一化（基频+响度统一，不改时长）',
     '  fonts --project <dir> [--weight 400,700]',
     '                                         按工程实际字符拉中文字体分片 + 生成 @font-face',

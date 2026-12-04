@@ -1,12 +1,15 @@
-// 逐句配音 + 字幕时间轴 + 音色一致性归一化。
+// 配音：一条录音（one take）为主路径，逐句合成 + 归一化为兜底。
 //
-// 核心做法：**每句独立合成**，句子时长由合成结果直接给出，字幕时间戳由此推导，
-// 不靠 ASR 反推 —— 反推会引入漂移，且中文 ASR 的分段边界与字幕句边界不重合。
+// 主路径为什么是「整段一条录音」：
+//   「音色每句话都在变」的根因是**逐句独立合成** —— 每次调用重新抽一次表达，
+//   耳朵就判成换了个人。整段一次合成 = 同一个人在连续说，表达天然连续。
+//   上游自己的长旁白模式也是这么做的（/generate 的 one take；兼容口整段一次引擎调用）。
+//   逐句路径保留为兜底（后端不在线 / 脚本过长 / 对齐失败），并继续做 DSP 归一化。
 //
-// 「每句独立合成」的代价：说话人身份是稳的（音色 profile 自带 seed），但**每次调用的
-// 表达重新抽** —— 实测三句基频 167.8/183.2/190.5 Hz、响度 -16.65/-14.02/-13.51 LUFS，
-// 耳朵会判成「每句话换一个人」。⇒ 合成后统一基频与响度（见 lib/audio.mjs）。
-// 归一化**不改时长**，所以字幕时间轴仍然与音轨逐毫秒对齐。
+// 句边界怎么来：一条连续录音里没有可依赖的静音标记 → ASR 词级时间戳做字符级
+// 强制对齐（lib/align.mjs）定位粗边界 → 吸附到真实静音 → 按包络裁掉每句首尾静音。
+// 句间停顿最终由脚本的 pause_after 精确填上，所以对外契约与逐句版完全一致
+// （时间轴逐毫秒对齐、narration.wav 长度 = 时间轴总长）。
 //
 // 关键坑：pause_after 是「句间停顿」，必须真的写进音频。
 // 只把各句音频首尾相接（无静音）会让总音轨比时间轴短，
@@ -15,7 +18,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ffmpegHasFilter, normalizeBatch } from './audio.mjs';
+import { encodeWav, ffmpegHasFilter, measureLoudness, normalizeBatch, normalizeSegment, readWav } from './audio.mjs';
+import { planTakes, splitTake } from './take.mjs';
 
 export function resolveBin(name, envKey) {
   const env = process.env[envKey];
@@ -86,73 +90,34 @@ async function postSpeech(baseUrl, key, payload, attempts = 3) {
 }
 
 /**
- * 逐句合成 → 一致性归一化 → 拼接（含句间静音）→ 输出 narration.wav / captions.json / captions.srt
+ * ASR 词级时间戳（用来把已知脚本对齐到一条录音上）。
+ * 失败抛错由调用方处理 —— 对齐不可用时降级到「静音间隙切分」，不整条配音作废。
  */
-export async function narrate(opts) {
-  const baseUrl = opts.baseUrl || 'http://127.0.0.1:3900';
-  const key = opts.key;
-  if (!key) throw new Error('缺少 VoiceStudio API key');
-  const ffmpeg = resolveBin('ffmpeg', 'FFMPEG_BIN');
-  const ffprobe = resolveBin('ffprobe', 'FFPROBE_BIN');
-  if (!ffmpeg || !ffprobe) throw new Error('找不到 ffmpeg / ffprobe（装好放 PATH，或设 FFMPEG_BIN / FFPROBE_BIN）');
-
-  const script = JSON.parse(readFileSync(opts.scriptPath, 'utf8'));
-  const segments = script.segments || [];
-  if (!segments.length) throw new Error('script 里没有 segments');
-  const voice = opts.voice || script.voice;
-  if (!voice) throw new Error('没指定音色：script.voice 或 --voice');
-
-  const outDir = opts.outDir;
-  mkdirSync(outDir, { recursive: true });
-
-  // 引擎旋钮透传：speed 固定语速、num_step 是模型的 documented 质量档（32）、
-  // guidance_scale 收紧对音色 profile 的贴合度。都不给就沿用引擎默认。
-  const engineOpts = {};
-  for (const [flag, keyName] of [['speed', 'speed'], ['numStep', 'num_step'], ['guidanceScale', 'guidance_scale']]) {
-    const v = opts[flag];
-    if (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) {
-      engineOpts[keyName] = Number(v);
-    }
+async function postTranscription(baseUrl, key, wavBuffer, filename) {
+  const form = new FormData();
+  form.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), filename);
+  form.append('model', 'whisper-1');
+  form.append('response_format', 'verbose_json');
+  form.append('timestamp_granularities[]', 'word');
+  const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/v1/audio/transcriptions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`ASR HTTP ${res.status}: ${body.slice(0, 300)}`);
   }
+  const data = await res.json();
+  return Array.isArray(data.words) ? data.words : [];
+}
 
-  // ── ① 逐句合成 ──
-  const parts = [];
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    const id = seg.id || `s${String(i + 1).padStart(3, '0')}`;
-    const wavPath = join(outDir, `${id}.wav`);
-    const buf = await postSpeech(baseUrl, key, {
-      model: 'tts-1', voice, input: seg.text, response_format: 'wav', ...engineOpts,
-    });
-    writeFileSync(wavPath, buf);
-    parts.push({ id, text: seg.text, wavPath, pause: Number(seg.pause_after || 0) });
-  }
-
-  // ── ② 音色一致性归一化（默认开；--no-normalize 关掉）──
-  let normalization = null;
-  if (opts.normalize !== false) {
-    const rubberband = ffmpegHasFilter(ffmpeg, 'rubberband');
-    const loudnorm = ffmpegHasFilter(ffmpeg, 'loudnorm');
-    if (!rubberband) {
-      console.error('[narrate] ffmpeg 缺 rubberband 滤镜 → 只做响度归一化，基频漂移改不了');
-    }
-    if (!loudnorm) {
-      console.error('[narrate] ffmpeg 缺 loudnorm 滤镜 → 只做基频归一化，响度漂移改不了');
-    }
-    normalization = normalizeBatch(ffmpeg, parts.map((p) => ({ id: p.id, wavPath: p.wavPath })), {
-      targetF0: opts.targetF0,
-      targetLufs: opts.targetLufs,
-      maxPitchRatio: opts.maxPitchRatio,
-      rubberband,
-      loudnorm,
-    });
-    const ratios = normalization.segments.map((s) => s.pitch_ratio);
-    console.error('[narrate] 一致性归一化：',
-      `目标基频 ${normalization.target_f0_hz} Hz / 目标响度 ${normalization.target_lufs} LUFS`,
-      `移调系数 ${Math.min(...ratios).toFixed(3)}~${Math.max(...ratios).toFixed(3)}`);
-  }
-
-  // ── ③ 时间轴（归一化不改时长，这里重新量一次保证与音轨同源）──
+/**
+ * 拼接 + 写时间轴 + 写 captions。
+ * parts: [{ id, text, wavPath, pause }]，pause 是句间停顿秒数。
+ */
+function assemble(ctx, parts, meta) {
+  const { outDir, voice, ffmpeg, ffprobe } = ctx;
   const timeline = [];
   const concatFiles = [];
   let cursor = 0;
@@ -199,7 +164,7 @@ export async function narrate(opts) {
     total_duration: Number(cursor.toFixed(3)),
     narration_duration: Number(narrationInfo.duration.toFixed(3)),
     segments: timeline,
-    ...(normalization ? { voice_normalization: normalization } : {}),
+    ...meta,
   }, null, 2), 'utf8');
 
   const captionsSrt = join(outDir, 'captions.srt');
@@ -207,20 +172,249 @@ export async function narrate(opts) {
     `${i + 1}\n${srtTime(s.start)} --> ${srtTime(s.end)}\n${s.text}\n`
   ).join('\n'), 'utf8');
 
+  return { timeline, narration, captionsJson, captionsSrt, narrationInfo, cursor };
+}
+
+/** 一条录音路径：整段一次合成 → ASR 对齐 → 切句 → 拼停顿。 */
+async function runOneTake(ctx) {
+  const { opts, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg } = ctx;
+  const groups = planTakes(segments, opts.takeChars);
+  if (!groups.length) throw new Error('没有可合成的句子');
+
+  const parts = [];
+  const takes = [];
+  for (let gi = 0; gi < groups.length; gi++) {
+    const g = groups[gi];
+    const buf = await postSpeech(baseUrl, key, {
+      model: 'tts-1', voice, input: g.text, response_format: 'wav', ...engineOpts,
+    });
+    const takePath = join(outDir, `_take-${gi + 1}.wav`);
+    writeFileSync(takePath, buf);
+    const { pcm, sampleRate } = readWav(takePath);
+
+    let words = [];
+    if (opts.asr !== false) {
+      try {
+        words = await postTranscription(baseUrl, key, buf, `take-${gi + 1}.wav`);
+      } catch (err) {
+        // ASR 不可用不是致命错误：退回静音间隙切分，仍然是一条录音
+        console.error(`[narrate] 第 ${gi + 1} 条录音的 ASR 失败（${(err && err.message) || err}）→ 改用静音间隙切句`);
+      }
+    }
+
+    const split = splitTake({
+      takePcm: pcm,
+      sampleRate,
+      sentences: g.segments.map((s) => ({ id: s.id, text: s.text })),
+      words,
+    });
+    if (!split) throw new Error(`第 ${gi + 1} 条录音切不出句子边界`);
+
+    for (const s of split) {
+      const wavPath = join(outDir, `${s.id}.wav`);
+      writeFileSync(wavPath, encodeWav(s.pcm, sampleRate));
+      const seg = g.segments.find((x) => x.id === s.id) || {};
+      parts.push({ id: s.id, text: s.text, wavPath, pause: Number(seg.pause_after || 0) });
+    }
+    takes.push({
+      index: gi + 1,
+      sentences: g.segments.length,
+      chars: g.chars,
+      duration: Number((pcm.length / sampleRate).toFixed(3)),
+      split: split[0].method,
+      align_ratio: split[0].ratio === null || split[0].ratio === undefined
+        ? null : Number(split[0].ratio.toFixed(3)),
+    });
+  }
+
+  const res = assemble(ctx, parts, {
+    voice_synthesis: {
+      mode: 'one-take',
+      takes,
+      note: '整段一次合成：表达连续，音色不随句子重抽',
+    },
+  });
+
+  // 整条音轨的响度对齐到与逐句版同一个目标（只调响度，不碰基频与时长）
+  const targetLufs = Number.isFinite(Number(opts.targetLufs)) ? Number(opts.targetLufs) : -16;
+  let normalization = { enabled: false, reason: 'one-take 路径不做逐句归一化' };
+  if (ffmpegHasFilter(ffmpeg, 'loudnorm') && opts.normalize !== false) {
+    try {
+      // 报告用的「归一化前响度」必须是**原文件**上的测量值（移调会改变 K 计权响度）
+      const before = measureLoudness(ffmpeg, res.narration);
+      const seg = normalizeSegment(ffmpeg, res.narration, res.narration, {
+        targetF0: 0,
+        targetLufs,
+        rubberband: false,
+        loudnorm: true,
+        lufsBefore: before ? before.input_i : null,
+      });
+      normalization = {
+        enabled: seg.applied.length > 0,
+        scope: 'track',
+        target_lufs: targetLufs,
+        lufs_before: seg.lufs_before,
+        lufs_after: seg.lufs_after,
+        applied: seg.applied,
+        note: '只对齐整条音轨的响度（不移动基频、不改时长）',
+      };
+    } catch (err) {
+      normalization = { enabled: false, reason: `音轨响度归一化失败：${(err && err.message) || err}` };
+    }
+  }
+
+  const narrationInfo = probeAudio(ctx.ffprobe, res.narration);
+  const captionsJson = join(outDir, 'captions.json');
+  const captions = JSON.parse(readFileSync(captionsJson, 'utf8'));
+  captions.narration_duration = Number(narrationInfo.duration.toFixed(3));
+  captions.voice_normalization = normalization;
+  writeFileSync(captionsJson, JSON.stringify(captions, null, 2), 'utf8');
+
   return {
-    segments: timeline.length,
-    total_duration: Number(cursor.toFixed(3)),
+    segments: res.timeline.length,
+    total_duration: res.cursor,
     narration_duration: Number(narrationInfo.duration.toFixed(3)),
-    narration, captions_json: captionsJson, captions_srt: captionsSrt,
+    narration: res.narration,
+    captions_json: captionsJson,
+    captions_srt: res.captionsSrt,
     out_dir: outDir,
+    voice_synthesis: { mode: 'one-take', takes },
+    voice_normalization: normalization,
+  };
+}
+
+/** 逐句路径（兜底）：逐句独立合成 → 音色一致性归一化 → 拼停顿。 */
+async function runPerSentence(ctx, fallbackReason) {
+  const { opts, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg } = ctx;
+
+  const parts = [];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const id = seg.id || `s${String(i + 1).padStart(3, '0')}`;
+    const wavPath = join(outDir, `${id}.wav`);
+    const buf = await postSpeech(baseUrl, key, {
+      model: 'tts-1', voice, input: seg.text, response_format: 'wav', ...engineOpts,
+    });
+    writeFileSync(wavPath, buf);
+    parts.push({ id, text: seg.text, wavPath, pause: Number(seg.pause_after || 0) });
+  }
+
+  let normalization = null;
+  if (opts.normalize !== false) {
+    const rubberband = ffmpegHasFilter(ffmpeg, 'rubberband');
+    const loudnorm = ffmpegHasFilter(ffmpeg, 'loudnorm');
+    if (!rubberband) {
+      console.error('[narrate] ffmpeg 缺 rubberband 滤镜 → 只做响度归一化，基频漂移改不了');
+    }
+    if (!loudnorm) {
+      console.error('[narrate] ffmpeg 缺 loudnorm 滤镜 → 只做基频归一化，响度漂移改不了');
+    }
+    normalization = normalizeBatch(ffmpeg, parts.map((p) => ({ id: p.id, wavPath: p.wavPath })), {
+      targetF0: opts.targetF0,
+      targetLufs: opts.targetLufs,
+      maxPitchRatio: opts.maxPitchRatio,
+      rubberband,
+      loudnorm,
+    });
+    const ratios = normalization.segments.map((s) => s.pitch_ratio);
+    console.error('[narrate] 一致性归一化：',
+      `目标基频 ${normalization.target_f0_hz} Hz / 目标响度 ${normalization.target_lufs} LUFS`,
+      `移调系数 ${Math.min(...ratios).toFixed(3)}~${Math.max(...ratios).toFixed(3)}`,
+      normalization.enabled ? '' : '（未实际应用任何处理：滤镜缺失或全部句失败）');
+    const clamped = normalization.segments.filter((s) => s.pitch_clamped);
+    if (clamped.length) {
+      console.error('[narrate] 限幅打满（这几句离目标太远，收敛不到目标基频）：',
+        clamped.map((s) => s.id).join(', '));
+    }
+  }
+
+  const res = assemble(ctx, parts, {
+    voice_synthesis: {
+      mode: 'per-sentence',
+      takes: [],
+      note: '逐句独立合成（兜底路径）：每次调用重抽表达，靠事后归一化拉齐',
+      ...(fallbackReason ? { fallback_reason: fallbackReason } : {}),
+    },
+    ...(normalization ? { voice_normalization: normalization } : {}),
+  });
+
+  return {
+    segments: res.timeline.length,
+    total_duration: res.cursor,
+    narration_duration: res.narrationInfo.duration,
+    narration: res.narration,
+    captions_json: res.captionsJson,
+    captions_srt: res.captionsSrt,
+    out_dir: outDir,
+    voice_synthesis: { mode: 'per-sentence', takes: [], ...(fallbackReason ? { fallback_reason: fallbackReason } : {}) },
     voice_normalization: normalization
       ? {
-        enabled: true,
+        enabled: normalization.enabled,
         target_f0_hz: normalization.target_f0_hz,
         target_lufs: normalization.target_lufs,
+        max_pitch_ratio: normalization.max_pitch_ratio,
+        filters: normalization.filters,
         pitch_ratio_min: Math.min(...normalization.segments.map((s) => s.pitch_ratio)),
         pitch_ratio_max: Math.max(...normalization.segments.map((s) => s.pitch_ratio)),
+        clamped: normalization.segments.filter((s) => s.pitch_clamped).map((s) => s.id),
+        failed: normalization.segments.filter((s) => s.error).map((s) => s.id),
       }
       : { enabled: false },
   };
+}
+
+/**
+ * 配音主入口。
+ * 默认走「整段一条录音」（音色不随句子重抽）；失败时降级到逐句 + 归一化。
+ */
+export async function narrate(opts) {
+  const baseUrl = opts.baseUrl || 'http://127.0.0.1:3900';
+  const key = opts.key;
+  if (!key) throw new Error('缺少 VoiceStudio API key');
+  const ffmpeg = resolveBin('ffmpeg', 'FFMPEG_BIN');
+  const ffprobe = resolveBin('ffprobe', 'FFPROBE_BIN');
+  if (!ffmpeg || !ffprobe) throw new Error('找不到 ffmpeg / ffprobe（装好放 PATH，或设 FFMPEG_BIN / FFPROBE_BIN）');
+
+  const script = JSON.parse(readFileSync(opts.scriptPath, 'utf8'));
+  const rawSegments = script.segments || [];
+  if (!rawSegments.length) throw new Error('script 里没有 segments');
+  const voice = opts.voice || script.voice;
+  if (!voice) throw new Error('没指定音色：script.voice 或 --voice');
+
+  const outDir = opts.outDir;
+  mkdirSync(outDir, { recursive: true });
+
+  const segments = rawSegments.map((s, i) => ({
+    id: s.id || `s${String(i + 1).padStart(3, '0')}`,
+    text: s.text,
+    pause_after: Number(s.pause_after || 0),
+  }));
+
+  // 引擎旋钮透传：speed 固定语速、num_step 是模型的 documented 质量档（32）、
+  // guidance_scale 收紧对音色 profile 的贴合度。都不给就沿用引擎默认。
+  const engineOpts = {};
+  for (const [flag, keyName] of [['speed', 'speed'], ['numStep', 'num_step'], ['guidanceScale', 'guidance_scale']]) {
+    const v = opts[flag];
+    if (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) {
+      engineOpts[keyName] = Number(v);
+    }
+  }
+
+  const ctx = { opts, script, segments, voice, outDir, engineOpts, baseUrl, key, ffmpeg, ffprobe };
+
+  if (opts.take !== false) {
+    try {
+      const res = await runOneTake(ctx);
+      const takes = res.voice_synthesis.takes || [];
+      console.error('[narrate] 一条录音：',
+        `${takes.length} 条 take / ${res.segments} 句`,
+        takes.map((t) => `#${t.index} ${t.chars}字 ${t.duration}s 切句=${t.split}`).join(' | '));
+      return res;
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      console.error(`[narrate] 一条录音路径失败（${msg}）→ 回退到逐句合成 + 归一化`);
+      return await runPerSentence(ctx, msg);
+    }
+  }
+  return await runPerSentence(ctx, null);
 }
