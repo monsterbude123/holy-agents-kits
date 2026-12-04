@@ -1,5 +1,7 @@
 ---
 name: kit-release
+owns: [kit-release-flow]
+requires-optional: [session-distiller]
 description: "holy-agents-kits 仓库的发版与发布流程。核心语义：npm publish ≠ git push ≠ npx 更新，三者各自独立、互不触发。凡涉及「发布 / 发新版 / npm publish / npx 装的还是旧版 / install 没生效 / GitHub 上看不到」时先读本技能。触发词：发布、release、npm publish、npx 缓存、版本没生效、push。"
 ---
 

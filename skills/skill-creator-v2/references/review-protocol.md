@@ -48,7 +48,7 @@
 | 检查 | 归属 | 状态 |
 |---|---|---|
 | 行数 / frontmatter / 引用完整性 / 反馈入口 | `validate_skill.py` | 已有 |
-| README 门面 5 面对账（表格/mindmap/详解/仓库结构/标题计数） | `scripts/check-readme-sync.mjs` | 2026-11-26 新增，红测验证能拦 12/16 漂移 |
+| README 门面 6 面对账（表格/mindmap/详解/仓库结构/标题计数/导语数字） | `scripts/check-readme-sync.mjs` | 2026-11-26 新增，红测验证能拦 12/16 漂移 |
 | 命令语义 / 工具默认值 / 版本真伪 | 联网对账（人，第 2 层） | 无门禁可代——别试图用 grep 冒充 |
 | 专名脱敏 / 先验标注 / 照抄模拟 | 人（第 3 层） | 无门禁可代 |
 | 发版三通道（npm / GitHub / 本机全局） | kit-release 7 步 | 已有 |

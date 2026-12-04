@@ -85,4 +85,4 @@ if (problems.length) {
   for (const p of problems) console.error('  ✗ ' + p);
   process.exit(1);
 }
-console.log(`README 门面同步：${expected.length} 个技能 × 5 面全对账，标题「${headingCount}个」、导语数字相符`);
+console.log(`README 门面同步：${expected.length} 个技能 × 6 面全对账，标题「${headingCount}个」、导语数字相符`);

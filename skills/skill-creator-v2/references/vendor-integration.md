@@ -178,13 +178,13 @@ node "$TOOL" generate --vendor "$VENDOR"
 
 ## 5 门禁：不可变性下沉机器判定
 
-仓级门禁 `scripts/check-vendor.mjs`（已挂 `npm run check`）判八项：
+仓级门禁 `scripts/check-vendor.mjs`（已挂 `npm run check`）判九项：
 
 | 编号 | 判什么 | 命中说明 |
 |---|---|---|
 | V1 | 清单合规 | schema、必填字段；**双哈希齐全且格式合法**（sha256 64 位、blob_sha1 40 位、size 非负整数） |
 | V2 | 载荷只读 | 文件重算 sha256 与清单不符 = 上游原件被手改 |
-| V3 | 无未登记私货 | 包目录里出现清单外的文件；**vendor 根层只允许 MANIFEST.json / PROVENANCE.md 与清单登记的包目录**——根层的**文件与目录都要查**：只查文件的话，一个未登记目录连同里面全部内容对八项检查完全隐形 |
+| V3 | 无未登记私货 | 包目录里出现清单外的文件；**vendor 根层只允许 MANIFEST.json / PROVENANCE.md 与清单登记的包目录**——根层的**文件与目录都要查**：只查文件的话，一个未登记目录连同里面全部内容对九项检查完全隐形 |
 | V4 | 漏记有据 | `not_vendored` 每条都要写「为什么不 vendor」 |
 | V5 | 不被忽略 | 载荷文件命中 `.gitignore` → 克隆后缺件、本机却正常 |
 | V6 | 路径不逃逸 | `local_path` 必须落在 vendor 目录内 |

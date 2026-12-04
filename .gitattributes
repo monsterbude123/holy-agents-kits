@@ -39,3 +39,4 @@
 # -text 只关转换，diff 仍然可用（binary 宏会连 diff 一起关掉）。
 skills/*/vendor/** -text
 skills/*/references/vendor/** -text
+skills/*/assets/vendor/** -text

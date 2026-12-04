@@ -164,7 +164,7 @@ python .agents/skills/skill-creator-v2/scripts/split_skill.py skills/new-skill -
 改：[improving.md](references/improving.md)、[description-optimization.md](references/description-optimization.md)。审：[review-protocol.md](references/review-protocol.md)（三层评审、失败形状分级、检查项须挂历史案例）。
 **给已有技能加能力**（不是新建）：[extending-skills.md](references/extending-skills.md) —— 动手前先把「被它影响的不变式」列出来逐条核对，
 并把每条变成机器能判的检查；技能里已记过的坑不要在新能力里重犯。
-**技能要装别人的第三方技能包**（我们不维护的上游）：[vendor-integration.md](references/vendor-integration.md) —— 目录规范、清单契约、只读铁律、薄壳约定、六项门禁。
+**技能要装别人的第三方技能包**（我们不维护的上游）：[vendor-integration.md](references/vendor-integration.md) —— 目录规范、清单契约、只读铁律、薄壳约定、九项门禁（V1–V9）。
 **本机跑通的技能要搬进本仓**（母本化）：[hosting-into-repo.md](references/hosting-into-repo.md) —— 去本机化三类、登记五处、门禁分家、装机 sha256 核对、装完重跑端到端。
 宿主差异：[environments.md](references/environments.md)。CLI 产品工艺（§2.4 分叉命中时读）：[cli-product.md](references/cli-product.md)；Windows 专用坑（转义/编码/tar/MSYS 参数）：[windows-cli-pitfalls.md](references/windows-cli-pitfalls.md)。发版三通道走 `kit-release`。边界：本技能管「怎么造技能」的工艺，agent 配置层规则（AGENTS.md 铁律 / skill Constraints / 门禁）的归宿与治理归 `vibe-coding-standards`，从会话历史蒸馏技能包走 `session-distiller`。
 
