@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 
 import { loadEnv, traceKey, SKILL_DIR } from './lib/env.mjs';
 import { nodeAtLeast, resolveHyperframes, runHyperframes } from './lib/hf.mjs';
+import { ffmpegHasFilter } from './lib/audio.mjs';
 import { syncCjkFonts } from './lib/fonts.mjs';
 import { narrate, probeAudio, resolveBin } from './lib/narrate.mjs';
 import { applyCaptions, applyPoints, LAYOUTS, newProject } from './lib/project.mjs';
@@ -87,6 +88,16 @@ async function cmdDoctor() {
   const ff = resolveBin('ffmpeg', 'FFMPEG_BIN');
   const fp = resolveBin('ffprobe', 'FFPROBE_BIN');
   report.ffmpeg = { ffmpeg: ff, ffprobe: fp, ok: Boolean(ff && fp) };
+  // 音色归一化依赖这两个滤镜：缺 rubberband 只能修响度，缺 loudnorm 只能修基频
+  if (ff) {
+    report.ffmpeg.filters = {
+      rubberband: ffmpegHasFilter(ff, 'rubberband'),
+      loudnorm: ffmpegHasFilter(ff, 'loudnorm'),
+    };
+    report.ffmpeg.note = report.ffmpeg.filters.rubberband && report.ffmpeg.filters.loudnorm
+      ? null
+      : '缺滤镜 → 音色归一化会降级（rubberband 修基频 / loudnorm 修响度）';
+  }
 
   // 系统 Chrome 的常见安装位置随 ProgramFiles 走，不写死盘符
   const pf = process.env.ProgramFiles || process.env['ProgramFiles(x86)'] || '';
@@ -209,7 +220,7 @@ async function cmdPoints(args) {
 
 async function cmdNarrate(args) {
   if (!args.script || !args.out_dir) {
-    throw new Error('用法：narrate --script script.json --out-dir <工程>/assets/audio [--voice profile_id]');
+    throw new Error('用法：narrate --script script.json --out-dir <工程>/assets/audio [--voice profile_id] [--no-normalize]');
   }
   const keyInfo = voiceStudioKey();
   if (!keyInfo.value) {
@@ -221,8 +232,18 @@ async function cmdNarrate(args) {
     voice: typeof args.voice === 'string' ? args.voice : undefined,
     baseUrl: process.env.VOICESTUDIO_URL || 'http://127.0.0.1:3900',
     key: keyInfo.value,
+    // 归一化默认开：逐句独立合成会让基频与响度一路漂，耳朵听成「每句话换个人」
+    normalize: args.no_normalize ? false : true,
+    targetF0: typeof args.target_f0 === 'string' ? Number(args.target_f0) : undefined,
+    targetLufs: typeof args.target_lufs === 'string' ? Number(args.target_lufs) : undefined,
+    speed: typeof args.speed === 'string' ? Number(args.speed) : undefined,
+    numStep: typeof args.num_step === 'string' ? Number(args.num_step) : undefined,
+    guidanceScale: typeof args.guidance_scale === 'string' ? Number(args.guidance_scale) : undefined,
   });
-  log('配音完成：', `${result.segments} 句 / ${result.total_duration}s`);
+  log('配音完成：', `${result.segments} 句 / ${result.total_duration}s`,
+    result.voice_normalization.enabled
+      ? `（音色已归一：目标基频 ${result.voice_normalization.target_f0_hz} Hz / ${result.voice_normalization.target_lufs} LUFS）`
+      : '（未做音色归一）');
   return { ok: true, data: result };
 }
 
@@ -312,7 +333,10 @@ function usage() {
     '         [--captions captions.json] [--title T] [--eyebrow E] [--points "a|b|c"]',
     '                                         生成工程骨架（index.html + compositions/ + assets/）',
     '  narrate --script script.json --out-dir <dir> [--voice id]',
+    '         [--no-normalize] [--target-f0 Hz] [--target-lufs N]',
+    '         [--speed N] [--num-step N] [--guidance-scale N]',
     '                                         逐句配音，产出 narration.wav + captions.json + captions.srt',
+    '                                         默认做音色一致性归一化（基频+响度统一，不改时长）',
     '  fonts --project <dir> [--weight 400,700]',
     '                                         按工程实际字符拉中文字体分片 + 生成 @font-face',
     '  captions --captions captions.json --project <dir> [--aspect X]',

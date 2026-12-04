@@ -84,6 +84,29 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 
 `voice` 填的是 OpenAI 兼容别名（如 `alloy`）而不是音色 profile id。跑 `run.mjs doctor` 看 `voices` 列表，从中挑中文音色（男声/女声各一个）。
 
+## 音色每句话都在变（听着像换了个人）
+
+**原因**：不是音色 profile 失效，也不是随机抽说话人——profile 自带 seed，同一句重复合成逐字节相同（实测 sha256 一致）。真正的原因是**逐句独立合成**：每次调用的**表达**重新抽，基频与响度一路漂。
+
+实测同一段脚本三句（男声 profile `e9608a8d`）：
+
+| | s1 | s2 | s3 | 极差 |
+|---|---|---|---|---|
+| 基频 | 167.8 Hz | 183.2 Hz | 190.5 Hz | **22.6 Hz** |
+| 响度 | −16.65 LUFS | −14.02 LUFS | −13.51 LUFS | **3.14 LU** |
+
+基频一路往上飘 + 音量一路渐强，耳朵就判成「每句话换一个人」。
+
+**处置**：`narrate` **默认已经做音色一致性归一化**（基频对齐到批次中位数 + 响度对齐到 −16 LUFS），不用管。若还是听着不对：
+
+1. 看 `captions.json` 的 `voice_normalization` 段——`target_f0_hz` / `pitch_ratio` / `lufs_after` 都在里面
+2. 归一化后离散度应当是：基频极差 < 3 Hz、响度极差 < 0.5 LU。差距大说明归一化没生效
+3. 检查 `doctor` 的 `ffmpeg.filters`：`rubberband` 缺了改不了基频，`loudnorm` 缺了改不了响度（会降级并在 stderr 提示）
+4. 想要更强的基准音高：`narrate --target-f0 <Hz>`；想要更统一的响度：`--target-lufs <N>`
+5. 完全不要归一化：`--no-normalize`（会退回逐句原样，音色漂移问题重现）
+
+⚠️ 归一化**不改时长**（实测前后 duration 完全相同），所以字幕时间轴不受影响。
+
 ## 字幕条压住画面内容
 
 字幕宿主要挂 `data-track-kind="captions"`，并且内容层别占到底部 18% 的字幕区。`check` 的 `caption-zone` 会报。
