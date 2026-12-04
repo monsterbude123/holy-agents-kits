@@ -31,7 +31,10 @@ const EXCEPTIONS_FILE = join(ROOT, "scripts", "gates", "EXCEPTIONS.md");
 const GATE_ID = "gate-skill-graph";
 // 基线：2026-11-30 实测——25 个技能中 9 个已声明 owns（kb 五件套 + web-harvest + media-study
 // + doc-map-manager + skill-creator-v2 + vibe-coding-standards）⇒ 未声明 16。只减不增。
-const UNDECLARED_BASELINE = 16;
+// 2026-12-04 下调到 15：my-hyperframes-video-skills 入库并自带 owns（hyperframes-video-production）。
+// 注意这条是**计数棘轮**，不是「新增不声明即拦」：未声明数 <= 基线都放行，
+// 也就是说还剩 1 个空位；用完即锁死（要加新技能就把它声明上，或同批下调基线）。
+const UNDECLARED_BASELINE = 15;
 
 const SKIP_DIRS = new Set([
   "node_modules", ".venv", "__pycache__", ".git", "fixtures",

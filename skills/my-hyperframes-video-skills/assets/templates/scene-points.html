@@ -1,0 +1,39 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+    #pt1, #pt2, #pt3 {
+      position: absolute;
+      left: var(--margin);
+      width: var(--content-width);
+      color: var(--muted);
+      font-size: var(--point-size);
+      line-height: 1.5;
+      border-left: 6px solid var(--accent);
+      padding-left: 28px;
+    }
+    #pt1 { top: var(--point-top); }
+    #pt2 { top: calc(var(--point-top) + var(--point-gap)); }
+    #pt3 { top: calc(var(--point-top) + var(--point-gap) * 2); }
+    #pt1 strong, #pt2 strong, #pt3 strong {
+      color: var(--ink);
+      font-weight: 700;
+    }
+  </style>
+  <div id="root" data-composition-id="points" data-width="{{WIDTH}}" data-height="{{HEIGHT}}">
+    <!-- data-start 对齐配音时间轴：第 n 条要点在第 n 句念白开始时出现 -->
+    <div id="pt1" class="clip" data-start="{{PT1_START}}" data-duration="{{PT1_DURATION}}">{{PT1}}</div>
+    <div id="pt2" class="clip" data-start="{{PT2_START}}" data-duration="{{PT2_DURATION}}">{{PT2}}</div>
+    <div id="pt3" class="clip" data-start="{{PT3_START}}" data-duration="{{PT3_DURATION}}">{{PT3}}</div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // 场景内必须用 fromTo：宿主每次显示都会重新 seek，from 只记录一次起始态会漂
+    tl.fromTo("#pt1", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.5, ease: "power2.out" }, {{PT1_START}});
+    tl.fromTo("#pt2", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.5, ease: "power2.out" }, {{PT2_START}});
+    tl.fromTo("#pt3", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.5, ease: "power2.out" }, {{PT3_START}});
+    window.__timelines["points"] = tl;
+  </script>
+</template>
