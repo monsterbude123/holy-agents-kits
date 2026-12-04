@@ -598,6 +598,11 @@ export async function narrate(opts) {
 
   // 显式 --voice-mode 优先；没给时沿用老开关：--no-take 退回逐句
   const mode = opts.voiceMode || (opts.take === false ? 'sentence' : 'ref');
+  const VALID_MODES = ['ref', 'take', 'sentence'];
+  if (!VALID_MODES.includes(mode)) {
+    // 非法值必须报错，不能静默按 ref 跑 —— 静默换路径正是这个技能一直在防的事
+    throw new Error(`未知的合成路径：${mode}（可用：${VALID_MODES.join(' | ')}）`);
+  }
   const chain = mode === 'sentence' ? ['sentence']
     : mode === 'take' ? ['take', 'sentence']
       : ['ref', 'take', 'sentence'];
