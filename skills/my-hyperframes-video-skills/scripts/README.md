@@ -37,11 +37,17 @@
 1. `max_ref_seconds = 20` / `ref_strategy = "best_window"`：参考音频**超过 20s** 时引擎自己挑 15s 片段，此时**传 `ref_text` 会直接 400**（上游 400 正文 `clone_ref_too_long`，提示「裁到同一段 3–10 秒」；源码里的函数名是 `clone_ref_transcript_too_long_message`）。代码按锚点实测时长判断（`shouldSendRefText`），超了就不带转写并打日志
 2. 锚点长度有最优点，**不是越长越好**（实测 16.4s 锚点反而最差），默认 50 字 ≈ 8.9s
 
-**元数据必须与实际做的事一致**（这一条被独立审查点名过，已加机器门禁）：`note` 跟着 `ref_text_sent` 变（没带转写就不许宣称「精确转写」），并且**按真实成因说**——「压根没有转写可用」（`--ref-text` 没给且 ASR 不可用）与「超过 20s 上限」是两回事，不能混说；成因写进 `anchor.ref_text_omitted_reason`（`over_limit` / `no_text` / `null`）。`ref_text_source` 没发转写时写 `none`，`anchor.path` 只写文件名（这个 json 躺在用户工程目录里，常被提交进仓）。
+**元数据必须与实际做的事一致**（这一条被独立审查点名过，已加机器门禁）：`note` 跟着 `ref_text_sent` 变（没带转写就不许宣称「精确转写」），并且**按真实成因说**——「压根没有转写可用」（`--ref-text` 没给且 ASR 不可用）、「超过 20s 上限」、「锚点时长读不出来」（ffprobe 量不出）是三回事，不能混说；成因写进 `anchor.ref_text_omitted_reason`（`over_limit` / `no_text` / `duration_unknown` / `null`）。`ref_text_source` 没发转写时写 `none`，`anchor.path` 只写文件名（这个 json 躺在用户工程目录里，常被提交进仓）。
 
-**产物目录保持干净**：拼接用的 `_concat.txt`、停顿片段 `_silence-*.wav`、整段录音的 `_take-*.wav` 都是中间件，拼完即删；降级时失败尝试留下的锚点（`_ref-anchor.wav`）和半成品句音频也清掉 —— 不让中间产物混进用户工程。**只清本次运行自己写的那些**：用户 `--ref-audio` 即使恰好叫 `_anchor.wav` 且放在输出目录里，也不会被删。
+**产物目录保持干净**：拼接用的 `_concat.txt`、停顿片段 `_silence-*.wav`、整段录音的 `_take-*.wav` 都是中间件，拼完即删；降级时失败尝试留下的锚点（`_ref-anchor.wav`）和半成品句音频也清掉 —— 不让中间产物混进用户工程。
 
-**锚点文件名避开段 id**：句音频写 `${id}.wav`，所以段 id 叫 `_anchor` 或 `_ref-anchor` 时会和锚点撞名（锚点被句音频覆盖，`anchor.path` 就指向了一个不是锚点的文件）。锚点默认叫 `_ref-anchor.wav`，撞名时自动加序号。
+**不覆盖/不删除不是我写的文件**（这条也踩过：审查实测用户 `--ref-audio` 放在输出目录里、名字叫 `narration.wav` / `captions.json` / `_concat.txt` 时，文件会被覆盖甚至被删）。所以入口就拦：
+
+- `--ref-audio` **不能放在输出目录里** —— 输出目录是本次运行的地盘，工具会往里写 `narration.wav` / `captions.*` / `${id}.wav`，也会删 `_concat.txt` / `_take-*.wav` / `_silence-*.wav`。放在里面直接报错，让你换个目录
+- **段 id 不能叫 `narration`**（会撞拼接出来的整轨）或以 `_take-` 开头（会撞中间件）—— 直接报错让你改 id
+- 降级清理只清本次运行自己登记过的那些文件
+
+**锚点文件名避开段 id**：句音频写 `${id}.wav`，所以段 id 叫 `_anchor` 或 `_ref-anchor` 时会和锚点撞名（锚点被句音频覆盖，`anchor.path` 就指向了一个不是锚点的文件）。锚点默认叫 `_ref-anchor.wav`，撞名时自动加序号。比对**大小写不敏感** —— Windows / macOS 的文件系统不区分大小写，段 id 叫 `_REF-ANCHOR` 在磁盘上仍是同一个文件。
 
 **第二条：整段一条录音（`one-take`）**。整段文本交给引擎一次渲染，同一个人连续说。句界由 ASR 词级时间戳 + 字符级强制对齐定位，再吸附到真实静音、裁掉每句首尾静音，句间停顿由 `pause_after` 精确填上 —— 对外契约与逐句版完全一致。
 
@@ -61,7 +67,7 @@
 | `--voice-mode ref\|take\|sentence` | 显式选路径（默认 `ref`） |
 | `--anchor-chars <N>` | 锚点目标字数（默认 50，约 8.9s） |
 | `--anchor-text <T>` | 直接指定锚点文本（转写就是它） |
-| `--ref-audio <file>` / `--ref-text <T>` | 直接指定参考音频与转写，不自己合成锚点 |
+| `--ref-audio <file>` / `--ref-text <T>` | 直接指定参考音频与转写，不自己合成锚点。**参考音频不能放在输出目录里**（输出目录是产物目录，放进去会被覆盖） |
 | `--no-take` | 老开关，等价 `--voice-mode sentence` |
 | `--take-chars <N>` | 一条录音路径一次合成的字符上限（默认 500） |
 | `--no-asr` | 不用 ASR（一条录音路径改用静音间隙切句） |

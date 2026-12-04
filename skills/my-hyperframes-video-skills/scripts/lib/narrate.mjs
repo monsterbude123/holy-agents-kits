@@ -25,7 +25,7 @@
 // 音轨被渲染器按 media 长度截断，字幕与配音整体错位（本机实测 8.47s 时间轴 vs 7.27s 音轨）。
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { encodeWav, ffmpegHasFilter, measureLoudness, normalizeBatch, normalizeSegment, readWav } from './audio.mjs';
 import { MAX_REF_TEXT_SECONDS, estimateSeconds, planAnchorText, shouldSendRefText } from './anchor.mjs';
@@ -40,16 +40,66 @@ import { planTakes, splitTake } from './take.mjs';
  */
 export const ANCHOR_BASENAME = '_ref-anchor';
 
-/** 挑一个不与任何段 id 撞名的锚点文件名。 */
+/**
+ * 挑一个不与任何段 id 撞名的锚点文件名。
+ *
+ * 比对**大小写不敏感** —— Windows / macOS 的文件系统不区分大小写，
+ * 段 id 叫 `_REF-ANCHOR` 时，写出来的 `_ref-anchor.wav` 在磁盘上是同一个文件，
+ * 句音频会把锚点覆盖掉（大小写敏感的比对挡不住这一种）。
+ */
 export function pickAnchorFileName(segments) {
-  const ids = new Set((segments || []).map((s) => String((s && s.id) || '')));
+  const ids = new Set((segments || []).map((s) => String((s && s.id) || '').toLowerCase()));
   let base = ANCHOR_BASENAME;
   let n = 1;
-  while (ids.has(base)) {
+  while (ids.has(base.toLowerCase())) {
     n += 1;
     base = `${ANCHOR_BASENAME}-${n}`;
   }
   return `${base}.wav`;
+}
+
+/**
+ * 段 id 与内部产物同名时会互相覆盖（句音频写 `${id}.wav`）。
+ * 返回冲突说明，null 表示不冲突。
+ */
+export function conflictingSegmentId(id) {
+  const lower = String(id || '').toLowerCase();
+  if (lower === 'narration') return 'narration.wav（拼接出来的整轨）';
+  if (lower.startsWith('_take-')) return '_take-*.wav（整段录音的中间件）';
+  return null;
+}
+
+/**
+ * 入口校验：**在写任何东西之前**挡住会互相覆盖 / 删除的名字。
+ *
+ * 输出目录是本次运行的地盘 —— 工具往里写 `narration.wav` / `captions.*` / `${id}.wav`，
+ * 也会删 `_concat.txt` / `_take-*.wav` / `_silence-*.wav`。两种冲突会让用户的数据静默消失：
+ *
+ *   ① 用户把 `--ref-audio` 放进了输出目录 —— 工具会覆盖同名文件（实测 `narration.wav`
+ *      被覆盖、`captions.json` 被覆盖、`_concat.txt` 被**删除**）
+ *   ② 段 id 与内部产物同名 —— 句音频把拼接出来的整轨覆盖掉，产物自相矛盾
+ *
+ * 两种都**直接报错**：宁可报错，也不毁用户文件。
+ */
+export function assertSafeNames({ segments, opts, outDir }) {
+  const problems = [];
+
+  if (opts && opts.refAudio) {
+    const refDir = dirname(resolve(opts.refAudio)).toLowerCase();
+    const outAbs = resolve(outDir).toLowerCase();
+    if (refDir === outAbs) {
+      problems.push(`--ref-audio 放在了输出目录里（${resolve(outDir)}）`
+        + ' —— 输出目录是本次运行的产物目录，工具会往里写文件并删除同名文件，可能覆盖你的参考音频。'
+        + '请把参考音频放到别的目录。');
+    }
+  }
+
+  for (const s of segments || []) {
+    const hit = conflictingSegmentId(s.id);
+    if (hit) problems.push(`段 id "${s.id}" 与内部产物同名（${hit}）—— 请换个段 id。`);
+  }
+
+  if (problems.length) throw new Error(problems.join('；'));
 }
 
 export function resolveBin(name, envKey) {
@@ -386,16 +436,22 @@ async function runRefAnchor(ctx) {
 
   const anchor = await resolveAnchor(ctx);
   const anchorInfo = probeAudio(ffprobe, anchor.path);
+  const dur = Number(anchorInfo.duration);
   // 上游硬约束：参考音频 > max_ref_seconds 时引擎自己挑窗口，此时传 ref_text 会被 400 拒
   const hasText = Boolean(anchor.text);
-  const overLimit = hasText && !shouldSendRefText(anchorInfo.duration, MAX_REF_TEXT_SECONDS);
-  const sendRefText = hasText && !overLimit;
-  // 没带转写有**两种**成因，理由必须按真实成因写 —— 不能一律说「超过 20s 上限」
-  const omittedReason = sendRefText ? null : (hasText ? 'over_limit' : 'no_text');
+  // **时长读不出来**（ffprobe 量不出 → 0 / NaN）也是一种「没带转写」的成因，
+  // 不能一律说成「超过 20s 上限」—— 那句话在 0.00s 时是自相矛盾的
+  const durKnown = Number.isFinite(dur) && dur > 0;
+  const overLimit = durKnown && dur > MAX_REF_TEXT_SECONDS;
+  const sendRefText = hasText && shouldSendRefText(dur, MAX_REF_TEXT_SECONDS);
+  const omittedReason = sendRefText ? null
+    : (!hasText ? 'no_text' : (overLimit ? 'over_limit' : 'duration_unknown'));
   if (overLimit) {
-    console.error(`[narrate] 锚点 ${anchorInfo.duration.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限 → 不传 ref_text，由引擎自挑片段`);
+    console.error(`[narrate] 锚点 ${dur.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限 → 不传 ref_text，由引擎自挑片段`);
   } else if (!hasText) {
     console.error('[narrate] 没有可用的转写（--ref-text 未给且 ASR 不可用）→ 只带锚点音频，服务端会自行转写锚点（结果可能不稳定）');
+  } else if (!durKnown) {
+    console.error(`[narrate] 锚点时长读不出来（${dur}）→ 不传 ref_text，服务端会自行转写锚点（结果可能不稳定）`);
   }
   const instruct = await fetchProfileInstruct(baseUrl, key, ctx.voice);
 
@@ -422,22 +478,28 @@ async function runRefAnchor(ctx) {
     // 只写文件名，不写绝对路径 —— captions.json 躺在用户工程目录里，常被提交进仓
     path: basename(anchor.path),
     chars: anchor.text.length,
-    duration: Number(anchorInfo.duration.toFixed(3)),
+    duration: durKnown ? Number(dur.toFixed(3)) : null,
     ref_text_sent: sendRefText,
     // 没真的把转写发出去时不能说成 'script'（那会让人以为转写已生效）
     ref_text_source: sendRefText ? anchor.textSource : 'none',
-    // 没带转写的真实成因：'over_limit'（转写超上游 20s 上限）| 'no_text'（压根没有转写可用）| null
+    // 没带转写的真实成因：
+    //   'over_limit'      = 锚点超过上游 20s 上限（传转写会被 400 拒）
+    //   'no_text'         = 压根没有转写可用（--ref-text 没给且 ASR 不可用）
+    //   'duration_unknown'= 锚点时长读不出来（ffprobe 量不出）
+    //   null              = 带了转写
     ref_text_omitted_reason: omittedReason,
     instruct_used: Boolean(instruct),
   };
 
   // note 必须跟着实际做的事走：没带转写就不能宣称「精确转写」，
-  // 而且没带转写的**理由**要说对 —— 「压根没有转写」和「转写超 20s 上限」是两回事
+  // 而且没带转写的**理由**要说对 —— 「压根没有转写」「超 20s 上限」「时长读不出来」是三回事
   const note = sendRefText
     ? '参考音色法：每句都带同一段锚点音频 + 精确转写，说话人由锚点钉死；句界天然精确，不需要 ASR 对齐'
     : overLimit
-      ? `参考音色法：每句都带同一段锚点音频（锚点 ${anchorInfo.duration.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限，未带转写，由引擎自挑片段）；句界天然精确，不需要 ASR 对齐`
-      : '参考音色法：每句都带同一段锚点音频（没有可用的转写：--ref-text 未给且 ASR 不可用，服务端会自行转写锚点，结果可能不稳定）；说话人由锚点钉死，句界天然精确，不需要 ASR 对齐';
+      ? `参考音色法：每句都带同一段锚点音频（锚点 ${dur.toFixed(2)}s 超过上游 ${MAX_REF_TEXT_SECONDS}s 上限，未带转写，由引擎自挑片段）；句界天然精确，不需要 ASR 对齐`
+      : !hasText
+        ? '参考音色法：每句都带同一段锚点音频（没有可用的转写：--ref-text 未给且 ASR 不可用，服务端会自行转写锚点，结果可能不稳定）；说话人由锚点钉死，句界天然精确，不需要 ASR 对齐'
+        : `参考音色法：每句都带同一段锚点音频（锚点时长读不出来（${dur}），未带转写，服务端会自行转写锚点，结果可能不稳定）；说话人由锚点钉死，句界天然精确，不需要 ASR 对齐`;
 
   const res = assemble(ctx, parts, {
     voice_synthesis: {
@@ -650,13 +712,17 @@ export async function narrate(opts) {
   if (!voice) throw new Error('没指定音色：script.voice 或 --voice');
 
   const outDir = opts.outDir;
-  mkdirSync(outDir, { recursive: true });
 
   const segments = rawSegments.map((s, i) => ({
     id: s.id || `s${String(i + 1).padStart(3, '0')}`,
     text: s.text,
     pause_after: Number(s.pause_after || 0),
   }));
+
+  // 入口校验：**必须在写任何东西之前**挡住会互相覆盖 / 删除的名字
+  assertSafeNames({ segments, opts, outDir });
+
+  mkdirSync(outDir, { recursive: true });
 
   // 引擎旋钮透传：speed 固定语速、num_step 是模型的 documented 质量档（32）、
   // guidance_scale 收紧对音色 profile 的贴合度。都不给就沿用引擎默认。

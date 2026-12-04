@@ -84,7 +84,7 @@
 | `anchor.path` | 锚点文件名（**只写文件名，不写绝对路径** —— 这个 json 躺在用户工程目录里，常被提交进仓）。默认 `_ref-anchor.wav`；段 id 恰好撞名时自动加序号 |
 | `anchor.ref_text_sent` | 是否真的带了转写。锚点超过上游 `max_ref_seconds`（20s）时为 `false` —— 那种情况传转写会被 400 拒 |
 | `anchor.ref_text_source` | `script` = 转写就是那段脚本文本（精确）；`given` = `--ref-text`；`asr` = ASR 转写；**`none` = 没把转写发出去**（不是「转写来自脚本」） |
-| `anchor.ref_text_omitted_reason` | 没带转写的**真实成因**：`over_limit` = 转写/音频超过上游 20s 上限；`no_text` = 压根没有转写可用（`--ref-text` 没给且 ASR 不可用）；带了转写时为 `null`。这两个成因不同，不能混说 |
+| `anchor.ref_text_omitted_reason` | 没带转写的**真实成因**：`over_limit` = 锚点超过上游 20s 上限；`no_text` = 压根没有转写可用（`--ref-text` 没给且 ASR 不可用）；`duration_unknown` = 锚点时长读不出来（ffprobe 量不出）；带了转写时为 `null`。**这四种成因不同，不能混说** —— 尤其 `duration_unknown` 不是「超上限」 |
 | `takes[]` | 只在 `one-take` 出现：每条 take 的句数、字符数、时长、切句方式 |
 | `takes[].split` | `asr-align` = ASR 词级时间戳对齐切句；`gap-fallback` = ASR 不可用/不可信，退回静音间隙切句 |
 | `takes[].align_ratio` | 脚本与 ASR 字符的对齐一致率（低于 0.6 判为不可信，不采用） |

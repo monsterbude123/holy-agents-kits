@@ -361,6 +361,7 @@ function usage() {
     '                                         --voice-mode sentence 逐句合成 + 基频/响度归一化',
     '                                         --anchor-chars N 锚点目标字数（默认 50，约 8.9s）',
     '                                         --ref-audio/--ref-text 直接指定参考音频与它的转写',
+    '                                         （参考音频不能放在输出目录里：那是产物目录，会被覆盖）',
     '                                         参考音色配音（默认），产出 narration.wav + captions.json + captions.srt',
     '                                         失败自动降级，降级原因写进 captions.json 的 fallback_reason',
     '  fonts --project <dir> [--weight 400,700]',

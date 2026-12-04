@@ -129,7 +129,7 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 | `anchor.source` | `bootstrap` = 自己用 profile 合成脚本开头若干句；`file` = 调用方给了 `--ref-audio` |
 | `anchor.ref_text_sent` | 是否真的带了转写（锚点 >20s 时为 false） |
 | `anchor.ref_text_source` | `script` = 转写就是那段脚本文本（精确）；`given` = `--ref-text`；`asr` = ASR 转写；`none` = **没把转写发出去** |
-| `anchor.ref_text_omitted_reason` | 没带转写的**真实成因**：`over_limit` = 超过上游 20s 上限；`no_text` = 压根没有转写可用（`--ref-text` 没给且 ASR 不可用）；带了转写时为 `null`。**这两个成因不同，别混说** —— `no_text` 意味着服务端会调自己的 ASR 转写锚点，那份转写跨容器重启不稳定 |
+| `anchor.ref_text_omitted_reason` | 没带转写的**真实成因**：`over_limit` = 超过上游 20s 上限；`no_text` = 压根没有转写可用（`--ref-text` 没给且 ASR 不可用）；`duration_unknown` = 锚点时长读不出来（ffprobe 量不出）；带了转写时为 `null`。**这四种成因不同，别混说** —— `duration_unknown` 意味着服务端会调自己的 ASR 转写锚点，那份转写跨容器重启不稳定 |
 | `anchor.instruct_used` | 是否带了 profile 的 instruct |
 | `anchor.path` | 锚点**文件名**（只写文件名，不写绝对路径 —— 这个 json 常被提交进仓）。默认 `_ref-anchor.wav`，段 id 撞名时自动加序号 |
 | `takes[]` | 只在 `one-take` 出现：每条 take 的句数 / 字符数 / 时长 / 切句方式 |
@@ -143,7 +143,7 @@ OmniVoice 的许可状态：`run.mjs doctor` 的 `voicestudio.tts_ready`。
 | `--voice-mode ref\|take\|sentence` | 显式选路径（默认 `ref`） |
 | `--anchor-chars <N>` | 锚点目标字数（默认 50，约 8.9s） |
 | `--anchor-text <T>` | 直接指定锚点文本（用它合成锚点，转写就是它） |
-| `--ref-audio <file>` / `--ref-text <T>` | 直接指定参考音频与转写，不自己合成锚点 |
+| `--ref-audio <file>` / `--ref-text <T>` | 直接指定参考音频与转写，不自己合成锚点。**参考音频不能放在输出目录里** —— 输出目录是本次运行的产物目录，工具会往里写文件并删除同名文件，放进去会被覆盖（直接报错拦住） |
 | `--no-take` | 老开关，等价 `--voice-mode sentence` |
 | `--take-chars <N>` | 一条录音路径一次合成的字符上限（默认 500；上游 800 字分片、1000+ 字会退化） |
 | `--no-asr` | 不用 ASR（一条录音路径改用静音间隙切句；`--ref-audio` 不带 `--ref-text` 时也不转写） |
