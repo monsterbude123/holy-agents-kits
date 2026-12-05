@@ -73,3 +73,20 @@ p.waitFor()
 
 - **不要** `p.text + p.err.text`：两个流要先于 `waitFor()` 读完，否则抛 `java.io.IOException: Stream closed`。
 - Groovy 双引号字符串里的 `$` 必须转义（`\$`）或改单引号，否则被当作 Groovy 插值，命令语义被静默改写。
+
+### 4.3 Script Console 自动化可用性判定与兜底（2026-12-03 实测，Jenkins 2.541.3 经 nginx 入口）
+
+1. **crumb 绑定 web 会话**：GET crumbIssuer 与 POST scriptText 必须同一 cookie jar（§4.1 标准动作的
+   `-c jar -b jar` 两侧都不能省）——只带 `-u` basic auth 不带会话 cookie，crumb 签发成功但 POST 仍
+   403 `No valid crumb`。
+2. **GET 豁免不覆盖执行**：`GET /scriptText?script=…` 返回的是表单页，**不执行**；执行必须 POST + crumb。
+3. **CLI-over-HTTP 的前提**：报 `X-CLI-Error: Jenkins URL is not configured` = 控制器未配置 Jenkins
+   Location（URL）；未配置前 CLI 路彻底不可用，即便 `-auth` 正确——先去系统配置补 URL，别在命令行反复试。
+4. **浏览器 UI 兜底（无 CLI/无 token 时）**：登录表单 → `/manage/script`；脚本输入框是 **CodeMirror**
+   （底层 textarea 隐藏，fill 报 'not visible'）→ 正解 eval
+   `document.querySelector('.CodeMirror').CodeMirror.setValue(script)` 后**点击 Run 按钮**——
+   `form.submit()` 会跳过 CodeMirror 同步钩子，提交空脚本。
+5. **受限环境 groovy**：`println` 可能报 MissingPropertyException → 改用 `return ...` 返回值，从结果 `<pre>` 读。
+6. **读宿主文件**（jenkins 容器看不到宿主 /data）：groovy 里
+   `["bash","-c","docker run --rm -v /data:/mnt alpine cat /mnt/…"].execute().text`
+   （需 docker.sock，jenkins-190 形态自带）。
