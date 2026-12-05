@@ -28,7 +28,9 @@ class FakeCollection:
         rows = list(self.records)
         if where:
             allowed = where.get("domain", {}).get("$in", [])
-            rows = [r for r in rows if (r[2].get("domain") or DOMAIN_DEFAULT) in allowed]
+            # #82：不回填默认值——真 chroma 的 $in 对**缺字段记录不命中**（存了什么过滤什么），
+            # 旧替身把缺字段回填成「通用」再放行，方向与真实引擎相反。
+            rows = [r for r in rows if r[2].get("domain") in allowed]
         rows.sort(key=lambda r: r[3])
         rows = rows[:n_results]
         return {
@@ -160,3 +162,34 @@ def test_title_hits_filters_by_domain():
     all_titles = title_hits(col2, FakeEmbedder(), "标题", 5)
     assert [h["path"] for h in all_titles] == ["a.md", "b.md"]
     assert col2.calls[0]["where"] is None   # 不传 domain 时不传 where
+
+
+def test_query_once_domain_filter_excludes_missing_field_records():
+    """#82：真 chroma 语义——缺 domain 字段的记录**不命中 $in**，替身不得回填默认值放行。
+
+    旧替身把缺字段回填成「通用」再过 $in，方向与真实引擎相反：旧索引（无 domain 字段）
+    在真实库会被 $in 排除，替身却绿——替身语义失真，测试反而锁错了行为。
+    """
+    col = FakeCollection([
+        _rec("有域.md", "通用", 0.10),
+        # 手造缺 domain 字段的记录（模拟旧索引）：距离更优也必须被排除
+        ("缺域.md::0", "缺域.md 的正文 0", {"relpath": "缺域.md", "title": "缺域.md", "doc_type": "article"}, 0.05),
+    ])
+    hits = query_once(col, FakeEmbedder(), "向量", 5, ["通用"])
+    assert [h["path"] for h in hits] == ["有域.md"]
+
+
+def test_title_hits_no_domain_overfetches_for_dedupe():
+    """#83：标题腿不传 domain 也得过取 max(top*4,20)——条目级去重吃掉坑位后仍够 top。
+
+    旧实现 min(top, count)：top=3 时只取 3 条，若头部有同条目重复（note+transcript），
+    去重后只剩 2 条，--nav 被砍不足 top。
+    """
+    recs = [_rec("某来源/某条目/note.md", "通用", 0.00),
+            _rec("某来源/某条目/transcript.md", "通用", 0.001)]
+    recs += [_rec(f"独苗{i}.md", "通用", 0.01 + 0.01 * i) for i in range(19)]   # count=21
+    col = FakeCollection(recs)
+    titles = title_hits(col, FakeEmbedder(), "标题", 3)
+    assert col.calls[0]["n_results"] == 20      # max(3*4,20)——旧实现这里是 3
+    assert len(titles) == 3
+    assert titles[0]["path"] == "某来源/某条目/note.md"

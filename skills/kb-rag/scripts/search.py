@@ -216,7 +216,10 @@ def title_hits(titles_col, embedder, query: str, top: int, domains: list[str] | 
                                n_results=min(max(top * OVERFETCH, OVERFETCH_MIN), titles_col.count()),
                                where=domain_where(domains), include=["metadatas", "distances"])
     else:
-        res = titles_col.query(query_embeddings=[embedder.encode([query])[0]], n_results=min(top, titles_col.count()),
+        # #83：同块级分支的过取口径——候选池留 max(top*4,20) 供条目级去重消耗，
+        # 否则去重会把 --nav 砍到不足 top（旧实现 min(top,count)）。
+        res = titles_col.query(query_embeddings=[embedder.encode([query])[0]],
+                               n_results=min(max(top * OVERFETCH, OVERFETCH_MIN), titles_col.count()),
                                include=["metadatas", "distances"])
     out = []
     seen = set()
