@@ -9,6 +9,7 @@
 ---
 schema: kb-entry/1
 doc_type: study-note
+domain: <内容领域，受控枚举>      # 全表与选取判据见 kb-distill references/collection-entry-contract.md；拿不准落「通用」——空缺/缺字段会被 kb-rag --domain 过滤排除
 name: <标题，与 note.md H1 一致>
 description: <一句话总结，与 H1 下方引用块一致>
 tags:
@@ -31,6 +32,7 @@ provenance:
 ---
 schema: kb-entry/1
 doc_type: transcript
+domain: <同 note.md>
 name: <同标题> · 转写
 collection_entry: <同 note.md>
 source_type: video
