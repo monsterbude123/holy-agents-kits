@@ -65,10 +65,15 @@ function blobSha1(buf) {
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX40 = /^[0-9a-f]{40}$/;
 
-/** 列出目录下所有文件（相对路径，posix 分隔符），跳过 .git / node_modules */
+/** 列出目录下所有文件（相对路径，posix 分隔符），跳过 .git / node_modules。
+ * #87：递归扫描显式设界（同仓规则，参照 check-skill-graph 自设 6 层/500 文件）——
+ * 正常 vendor 载荷（百量级/浅层级）远够用；异常 payload（深嵌套/海量文件）报错而非慢死。 */
+const SCAN_MAX_DEPTH = 8, SCAN_MAX_FILES = 20000;
 function listFiles(dir) {
   const out = [];
-  const walk = (d, rel) => {
+  const walk = (d, rel, depth) => {
+    if (depth > SCAN_MAX_DEPTH) throw new Error(`扫描超限：目录深度超过 ${SCAN_MAX_DEPTH} 层（${rel || dir}）——若为正常载荷请提 issue 调界`);
+    if (out.length >= SCAN_MAX_FILES) throw new Error(`扫描超限：文件数超过 ${SCAN_MAX_FILES}（${rel || dir}）——若为正常载荷请提 issue 调界`);
     let entries;
     try {
       entries = readdirSync(d, { withFileTypes: true });
@@ -79,11 +84,11 @@ function listFiles(dir) {
       if (e.name === ".git" || e.name === "node_modules") continue;
       const full = join(d, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(full, r);
+      if (e.isDirectory()) walk(full, r, depth + 1);
       else if (e.isFile()) out.push(r);
     }
   };
-  walk(dir, "");
+  walk(dir, "", 1);
   return out.sort();
 }
 

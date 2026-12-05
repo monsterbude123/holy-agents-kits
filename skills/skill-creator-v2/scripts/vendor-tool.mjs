@@ -102,19 +102,23 @@ function hashFile(p) {
   return { size: buf.length, sha256: sha256(buf), blob_sha1: blobSha1(buf) };
 }
 
-/** 列出目录下所有文件（相对路径，posix 分隔符），跳过 .git / node_modules */
+/** 列出目录下所有文件（相对路径，posix 分隔符），跳过 .git / node_modules。
+ * #87：递归扫描显式设界（同仓规则）——异常 payload 报错而非慢死；正常载荷远够用。 */
+const SCAN_MAX_DEPTH = 8, SCAN_MAX_FILES = 20000;
 function listFiles(dir) {
   const out = [];
-  const walk = (d, rel) => {
+  const walk = (d, rel, depth) => {
+    if (depth > SCAN_MAX_DEPTH) throw new Error(`扫描超限：目录深度超过 ${SCAN_MAX_DEPTH} 层（${rel || dir}）——若为正常载荷请提 issue 调界`);
+    if (out.length >= SCAN_MAX_FILES) throw new Error(`扫描超限：文件数超过 ${SCAN_MAX_FILES}（${rel || dir}）——若为正常载荷请提 issue 调界`);
     for (const e of readdirSync(d, { withFileTypes: true })) {
       if (e.name === '.git' || e.name === 'node_modules') continue;
       const full = join(d, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(full, r);
+      if (e.isDirectory()) walk(full, r, depth + 1);
       else if (e.isFile()) out.push(r);
     }
   };
-  walk(dir, '');
+  walk(dir, '', 1);
   return out.sort();
 }
 
