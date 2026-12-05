@@ -62,6 +62,15 @@ else {
     problems.push(`标题写「${headingCount}个」（=${claimed}）但 skills/ 实际 ${expected.length} 个`);
 }
 
+// ── ⑥ 导语行「N 个可直接加载」裸数字 ────────────────────────────────
+// 缘起（第二起同类事故）：标题计数有门禁盯着，导语裸数字漏网——「24 个」漂移至少
+// 一个发版周期才被发现（实数 25）。同类缺口在相邻行复发，说明只补流程不补门禁挡不住。
+const intro = md.slice(0, md.indexOf('\n## '));
+const introMatch = intro.match(/(\d+)\s*个可直接加载/);
+if (!introMatch) problems.push('导语找不到「N 个可直接加载」数字行');
+else if (Number(introMatch[1]) !== expected.length)
+  problems.push(`导语写「${introMatch[1]} 个」但 skills/ 实际 ${expected.length} 个`);
+
 // ── 对账 ───────────────────────────────────────────────────────────
 const norm = (a) => [...new Set(a)].sort();
 const surfaces = [['技能表', table], ['mindmap', mindmap], ['详解', detail], ['仓库结构', tree]];
@@ -76,4 +85,4 @@ if (problems.length) {
   for (const p of problems) console.error('  ✗ ' + p);
   process.exit(1);
 }
-console.log(`README 门面同步：${expected.length} 个技能 × 4 面全对账，标题「${headingCount}个」相符`);
+console.log(`README 门面同步：${expected.length} 个技能 × 6 面全对账，标题「${headingCount}个」、导语数字相符`);

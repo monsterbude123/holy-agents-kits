@@ -1,6 +1,6 @@
 ---
 name: github-issue-loop
-description: 把一个 GitHub 仓库的 open issues 跑成幂等闭环：检测（res n/res 0）→ 逐 issue 修复→commit→push→评论并关闭→记账，并对上次记账 commit 以来的新增提交做增量审核（首次审最新 20 条）。当用户要「定时巡检 GitHub issue」「拉 issue 修复闭环」「幂等修 issue」「新增提交审核」「res n」时使用。触发词：GitHub issue、闭环、巡检、幂等、记账、res n、提交审核。
+description: 把一个 GitHub 仓库的 open issues 跑成幂等闭环：检测（res n/res 0）→ 逐 issue 修复→commit→push→评论并关闭→记账，并对上次记账 commit 以来的新增提交做增量审核（首次审最新 20 条）。当用户要「定时巡检 GitHub issue」「拉 issue 修复闭环」「幂等修 issue」「新增提交审核」「res n」时使用。触发词：GitHub issue、闭环、巡检、幂等、记账、res n、提交审核、轮内操作手册、竞争让位、non-fast-forward。
 owns: [github-issue-closed-loop]
 requires-skills: []
 requires-optional: [github-kownledge-helper]
@@ -68,5 +68,7 @@ node <skill-dir>/scripts/check-new-issues.mjs --state-dir <dir>  # 状态目录�
 
 - `references/state.md` —— 状态文件 schema、幂等语义、失败判据与迁移；**接手已有状态目录或对账时读**
 - `references/scheduled-task.md` —— 接线成定时巡检任务（调度参数 + 提示词模板）；**要挂定时日常任务时读**
+- `references/INDEX.md` —— references 索引
+- `references/loop-playbook.md` —— 轮内操作手册：轮初双向对账、push non-fast-forward 三叉处置、issue 示例实测校验、记账时序契约、审核 dispatch 降级；**每轮执行中卡住或复盘时读**
 
 > 反馈：本技能来自 https://github.com/monsterbude123/holy-agents-kits/issues/new。发现错误、缺步骤或命令跑不通，请到该渠道反馈。

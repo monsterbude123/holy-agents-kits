@@ -67,3 +67,6 @@ media-study ──note.md/transcript.md（doc_type frontmatter）─────
 - 引擎：百度=baidu-netdisk-mcp 的 `transfer.mjs`（原生分片/服务端驱动续传/SVIP 自动 32MB 切片，
   凭据走 `~/.zcode/cli/config.json`）；剪枝=`bdpan rm -f --auth-confirmed`。ssh/local 任务 schema 已预留未实现。
 - 上传中途失败不动 state（下次全量补齐），已传对象留桶内无害。
+- **备份 exit 0 ≠ 备份有效**：只写不读的备份未经验证——定期做恢复演练（从桶回读抽样文件、
+  对 sha 与本地一致方为验收完成）。周期与抽检口径待首次演练后回填。
+  （出处：2026-11-29~12-04 运维链连续多日 exit 0 且零恢复演练的空白观测）

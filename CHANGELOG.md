@@ -4,7 +4,7 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
-## 0.28.0
+## 0.28.3
 
 > **Everything 索引数据源层进 kit** —— `everything-filesys-index`：把 Everything 的 HTTP 索引
 > 变成可编程的**只读数据源** —— 健康闸门（服务可达 / 认证生效 / 目录体积可算 / 索引新鲜度 /
@@ -37,6 +37,313 @@
   - **单元测试 16 例**（`scripts/test/`）：把踩过的坑固化成回归断言 ——
     漏引号静默返回 0 行、批次 total 是字符串（带「在」即被截断）、尾反斜杠是严格前缀
     （不误命中兄弟目录）、逐项舍入把 21,893 个小文件的 13.77 GB 抹掉
+## 0.28.2
+
+> **修「音色每句话都在变」** —— 教学片原本逐句独立合成，**每次调用重抽一次说话人**，
+> 十句话就是十种说法，耳朵判成换了个人。
+> 本版把默认合成路径换成**参考音色法**：先合成一段锚点音频，之后每一句都把这段锚点
+> 连同它的精确转写一起传回去（`POST /generate` 的 `ref_audio` + `ref_text`），
+> 说话人由锚点钉死，句界天然精确 —— 不需要 ASR 对齐、不需要切句。
+
+### 变更
+
+- **默认合成路径：参考音色法（`ref-anchor`）**
+  - 新增 `scripts/lib/anchor.mjs`：锚点文本规划（取脚本开头若干句，**至少一句**）+
+    上游阈值判定（`shouldSendRefText`）
+  - 锚点**自己合成**，不用 profile 自带的样本：design profile 的样本 `ref_text` 是空的，
+    服务端会调 ASR 自动转写并缓存，而那份转写**跨容器重启不稳定**
+    （实测同一请求在重启前后产出不同字节，sha256 不同）。自己合成时文本已知 → 转写精确 → 条件可复现
+  - **踩坑入册①**：OmniVoice 的 `max_ref_seconds = 20` / `ref_strategy = "best_window"` ——
+    参考音频**超过 20s** 时引擎自己挑 15s 片段，此时**传 `ref_text` 会直接 400**
+    （`clone_ref_transcript_too_long_message`）。代码按锚点实测时长自动判断，超了就不带转写
+  - **踩坑入册②**：锚点**不是越长越好**。同场扫描：2.6s / 7.8s / 16.4s 三档，
+    16.4s 那档两两余弦均值 0.871（7.8s 是 0.907）、基频 std 18.5（7.8s 是 11.3）—— 默认取 50 字 ≈ 8.9s
+  - **踩坑入册③**：兼容口 `/v1/audio/speech` **没有** `ref_audio` 字段，参考音色法只能走 `/generate`；
+    而且**故意不传 `profile_id`** —— 传了服务端会把 profile 的参考音频 / `instruct` / `seed`
+    重新解析一遍（实测 `/generate` + `profile_id` 的产物与兼容口不同，组内一致性也更差）
+  - **踩坑入册④**：`instruct` 只用 profile 自己存的那份（`GET /profiles/{id}`），拿不到就不传，
+    **绝不自己编** —— 对克隆来的真人音色凭空加描述会改掉那个人的声音。
+    实测丢掉 instruct 会让组内一致性从 0.929 掉到 0.903
+  - **踩坑入册⑤**：**`seed` 与 `preprocess_prompt` 在 0.5.8 镜像里都是空操作** ——
+    profile 自带 seed 会自动生效，显式传 `seed=42` 与不传产出**字节完全相同**（sha256 一致）；
+    `preprocess_prompt` 在 API 文档里有、请求也接受，但镜像**静默忽略**（`false` 与 `true` 字节相同）。
+    上游仓库 `tts_backend.py` 已修（注释写明 "used to be dropped on the floor"），发布镜像还没带上
+- **独立审查后的加固**（冷上下文对抗审查判定 FAIL，两个高危全部修掉）
+  - **高危①**：降级到 `one-take` 时 `fallback_reason` **整字段缺失**，而且根因在整条链上被覆盖
+    —— 与 4 处文档 + 1 处代码注释的明文承诺直接冲突。现在**每一级降级的原因都留痕**：
+    `fallback_reason` 给整条链（` → ` 连接），`fallback_reasons` 给数组形态；
+    最后一档也失败时，错误信息里带上整条降级链，最初的根因不被最后一环覆盖
+  - **高危②**：`narrate.mjs` **零测试覆盖** —— 把降级链、20s 门槛接线、时间轴契约逐个破坏，
+    旧 47 条用例全绿（**6/6 变异逃逸**）。新增 `scripts/test/narrate-fallback.test.mjs`
+    （7 条，stub fetch，零 GPU 零网络），补完后同一批变异 **9/9 全部被抓住**
+  - **中危**：`note` 在**没传转写**时仍宣称「精确转写」→ 改成跟着 `ref_text_sent` 走；
+    `ref_text_source` 没发转写时写 `none`（原来写 `script`，会让人以为转写已生效）
+  - **中危**：锚点长度的文档口径与代码常量对不上（文档写「默认 60 字 = 7.8s」，
+    按实测语速 60 字 ≈ 10.7s，还顶到上游建议的 3–10 秒窗口上沿之外）
+    → 默认降到 **50 字 ≈ 8.9s**，文档一律按实测时长标注
+  - **中危**：产物里留下本机绝对路径与中间件（`captions.json` 的 `anchor.path` 是绝对路径，
+    `_concat.txt` / `_silence-*.wav` / 降级残留的锚点音频留在用户工程目录里）
+    → `anchor.path` 只写文件名，中间件拼完即删，降级时清掉残留锚点
+  - **低危**：上游 400 的真实错误码是 `clone_ref_too_long`（源码里的函数名是
+    `clone_ref_transcript_too_long_message`）→ 文档两个都写；`--ref-audio` 配长转写时先警告；
+    stdout 的 `total_duration` 取整到毫秒（原来与 `captions.json` 精度不同）
+  - **顺带抓到一个我自己引入的真 bug**：写 `assemble` 清理逻辑时把 ffmpeg 的 `anullsrc`
+    打成了 `annullsrc` —— 所有带句间停顿的路径都会在生成静音时炸掉。新加的门禁第一次跑就抓住了
+- **修后复审判 FAIL → 第二轮加固**（独立审查在修完后复审，判 FAIL「收窄」：上一轮两个高危
+  确已修掉，但**这一轮自身**又留下 1 个相对 main 的回归 + 3 个中低危，且恰好落在新门禁的
+  盲区里 —— 所以这一轮补的重点是**门禁本身的盲区**）
+  - **中危**：兜底路径（`per-sentence`）的 stdout 时长**没取整**，相对 main 是回归：
+    `stdout.total_duration` 报 `4.86275`，`captions.json` 写 `4.863`，两者不等
+    （stdout 是机器可读契约，差在精度上也是不等）。取整只改了 ref-anchor / one-take 两档，
+    漏了第三档 → 三档统一取整到毫秒，并把取整断言**挪进兜底用例**（原来只在默认路径断言）
+  - **中危**：`_take-*.wav` 留在产物目录 —— 正是本轮承诺「产物目录保持干净」的那类中间件
+    → take 登记进中间件清单，拼完即删；门禁断言也从「逐项排除」改成**精确集合**（多一个文件就算红）
+  - **中危**：`note` 的理由子句被硬编码成「超过 20s 上限」，而没带转写有**两种**成因 ——
+    转写超上限 / **压根没有转写可用**（`--ref-text` 没给且 ASR 不可用）。
+    后者说成「超上限」是假话，而且此时服务端会调自己的 ASR（正是跨重启不稳定的那条路）
+    → `note` 按真实成因写；成因写进新增的 `anchor.ref_text_omitted_reason`
+    （第三轮补齐到四种：`over_limit` / `no_text` / `duration_unknown` / `null`）
+  - **低危**：降级清理会删掉**用户自己的** `--ref-audio`（文件恰好叫 `_anchor.wav`
+    且放在输出目录里时命中）→ 只清本次运行自己写的那个锚点，用户输入一个字节都不动
+  - **低危**：段 id `_anchor` / `_ref-anchor` 与锚点文件名撞车 → 句音频覆盖锚点，
+    `anchor.path` / `duration` 从此指向一个不是锚点的文件 → 锚点改名 `_ref-anchor.wav`，
+    与段 id 撞名时自动加序号
+  - **低危**：文档口径残留（`CHANGELOG` 还写「默认 60 字」、`script-format.md` 的示例 JSON
+    还写绝对路径）→ 全部按实际常量与实际输出对齐
+  - **门禁**：新增 3 条用例（note 三态 / 用户参考音频不被删 / 锚点不撞名），
+    并做**独立变异测试**验证门禁有牙：把每个修复点逐一改回坏行为，确认对应断言都会失败
+  - **踩坑入册⑪（门禁自身的坑）**：断言「stdout 时长取整到毫秒」**只在数值带小数尾巴时才咬得住** ——
+    stub 里用整数时长（3s / 1.2s）时，浮点误差恰好为 0，取整与否输出完全一样，
+    断言成了**空断言**：变异测试把 `per-sentence` 路径的取整删掉，stub 下竟然全绿。
+    → stub 时长改用 `1.234567` 这类带小数的值，变异立刻被抓住
+    （**通用教训**：验证「精度/取整」类断言前，先确认样本本身带小数，否则门禁是假的）
+- **第二次修后复审仍判 FAIL（收窄很多）→ 第三轮加固**：7 项里 **5 项真修好、2 项只修一半**，
+  挖出的是**元数据还在说假话**和**用户输入文件仍可能被吃掉**（主路径经真实合成验证没有退化）
+  - **中危**：`ref_text_omitted_reason` 少了**第 4 种成因** —— 锚点**时长读不出来**
+    （ffprobe 量不出 → 0 / NaN）时，代码把它归成 `over_limit`，note 写成
+    「锚点 0.00s 超过上游 20s 上限」（**自相矛盾**），而文档刚写的字段契约只列了 3 个取值
+    → **代码违反了自己刚写的契约**。该状态下工具静默丢掉精确转写、改走服务端 ASR
+    （跨重启不稳定那条路），却对外说是因为「超上限」
+    → 增 `duration_unknown` 档，note 与文档同步（`over_limit` / `no_text` / `duration_unknown` / `null`）
+  - **中危**：用户的 `--ref-audio` 放在输出目录里、名字与工具自己的产物重名时会被**覆盖甚至删除**
+    （实测 `narration.wav` 被覆盖、`captions.json` 被覆盖、`_concat.txt` 被**删除**），
+    而上一轮的代码注释与 CHANGELOG 都写着「用户输入一个字节都不动」→ **承诺不成立**
+    → 入口校验（在写任何东西之前）：`--ref-audio` 落在输出目录里直接报错
+    （输出目录是本次运行的地盘，工具往里写也往里删）；段 id 与内部产物同名
+    （`narration` 撞整轨 / `_take-*` 撞中间件）直接报错。
+    **宁可报错，也不毁用户文件**
+  - **低危**：锚点撞名比对**大小写敏感** —— Windows / macOS 文件系统不区分大小写，
+    段 id 叫 `_REF-ANCHOR` 时磁盘上仍是同一个文件 → 比对统一小写
+  - **低危（门禁）**：`over_limit` 分支**没有任何断言覆盖**，「精确集合」断言是**单向**的
+    （只拦多余不拦缺失），也没有断言检查 `anchor.path` 指向的文件真的存在
+    → `toolong` 用例断言 `ref_text_omitted_reason === 'over_limit'` 与 note 含「20s 上限」；
+    精确集合改**双向**；`ref` 用例断言锚点文件真的在目录里
+- **第四次修后复审判 FAIL（**护栏自身**不完整且可绕过）→ 第四轮加固**：
+  N1~N4 这次是真修好了（复审员逐条独立核过，主路径真实合成无退化），但新加的护栏自己有洞
+  - **中危**：段 id 撞 `_silence-*` 族 → **那句话在成片里变成静音，退出码 0，没有任何异常信号**。
+    停顿中间件叫 `_silence-${id}.wav`，与段 id `_silence-<另一段 id>` 撞名 → 那句的音频被当中间件删掉；
+    而时间轴与音轨长度**仍然自洽**（`total_duration == narration_duration`），
+    `captions.json` 里还留下一个指向不存在文件的**悬空引用**
+    → `conflictingSegmentId` 补 `_silence-` 前缀判断（删除/覆盖三个族现在都拦）
+  - **中危**：护栏只做**词法**路径比较 → **symlink / junction 能绕过，用户文件照样被整轨覆盖**
+    （实测：junction 绕过护栏，`<outDir>/narration.wav` 被工具的整轨覆盖）
+    → 两侧改用 `realpathSync`（路径不存在时回退词法解析）
+  - **低危**：`!hasText && overLimit` 时 `reason` 说「压根没转写」而 `note` 说「超过 20s 上限」——
+    两处判定顺序不一致 → `reason` 与 `note` 共用同一个判定函数 `omittedCause()`
+  - **低危**：`anchor.duration = null` 时日志打印 `nulls` → 日志改显式文案
+  - **门禁**：补 3 条断言（段 id `_take-*` 必须报错 / 路径大小写不同也必须拦住 /
+    `!hasText && overLimit` 时 reason 与 note 必须说同一件事）+ 1 条 symlink 绕过用例；
+    变异测试扩到 **14 个**
+- **降级链：参考音色法 → 整段一条录音（`one-take`）→ 逐句合成 + 归一化**
+  - 一条录音 = 整段文本交给引擎一次渲染，同一个人连续说。上游自己的长旁白模式也是这么做的
+    （`/generate` 的 one take；兼容口 `/v1/audio/speech` 同样把整段文本交给一次引擎调用）
+  - **踩坑入册⑥**：**不要用 `[pause]` 标记切句** —— 上游把带 `[pause]` 的文本拆成 span，
+    **每个 span 一次引擎调用**（上游 `generation.py` 的 `_render_with_pauses`）。那还是逐句，
+    只是换了个端点；而且兼容口会把标签当文字念出来（实测整段多 14.1s）
+  - **踩坑入册⑦**：原生采样旋钮（`position_temperature` 贪心解码）**没用甚至更差**
+    （实测基频极差 72.5 Hz vs 默认 5.0 时的 37.9 Hz），不采用
+- **一条录音路径的句界从 ASR 对齐来，不用 ASR 自己的分段**（只在降级到 `one-take` 时用到）
+  - 新增 `scripts/lib/align.mjs`：ASR 词级时间戳（`/v1/audio/transcriptions` + `verbose_json` +
+    `timestamp_granularities=word`，中文是**字级**）× 脚本字符流 → 字符级 Needleman-Wunsch
+    强制对齐（容忍 ASR 错字：「递归地排」被听成「递归递排」不影响对齐）
+  - 新增 `scripts/lib/take.mjs`：分组（一次调用多少字）、切点**吸附到真实静音**（包络法）、
+    切完**裁掉每句首尾静音** —— 精确边界由音频自己给，不依赖 ASR 的时间精度
+    - 吸附**只允许向前**（切点挪进紧跟在它后面的停顿）：ASR 收尾常常比真实停顿起点早几十毫秒
+      （实测 ≤ 0.12s），往回吸则会把上一句逗号后的词划给下一句
+    - **不用间隙长度当判别**：实测同一段录音里句间停顿最短 280ms、句内逗号停顿最长 340ms，
+      两者重叠，长度分不开
+  - 句间停顿仍由脚本的 `pause_after` 精确填上 → **对外契约与逐句版完全一致**
+    （时间轴逐毫秒对齐、narration.wav 长度 = 时间轴总长）
+  - ASR 不可用、或一致率 < 0.6（判定「ASR 念的不是这段文本」）→ 降级到「取最长的 N−1 个静音间隙」切句；
+    再不行整条降级到逐句合成
+- **新增 `scripts/lib/audio.mjs`**：WAV 读写、静音间隙检测、首尾静音裁剪、基频估计、EBU R128 响度测量、
+  `rubberband` 移调（`formant=preserved`：只移基频不动共振峰，听感仍是同一个人）、
+  `volume` + `alimiter` 响度链（天花板 −1 dBFS）
+  - 逐句路径（兜底）继续用它做基频 + 响度归一化；参考音色法与一条录音路径只对齐**整条音轨**的响度（不碰基频）
+  - **踩坑入册⑧**：WAV 解析器要同时认 plain PCM（`audioFormat=1`，VoiceStudio 返回的片段与
+    ffmpeg 滤镜链重编码的片段都是它）和 WAVE_FORMAT_EXTENSIBLE（`65534`，`anullsrc` 造的静音片段是它）
+  - **踩坑入册⑨**：不能用 `loudnorm` 的 `linear` 模式——TTS 输出是真峰归一化的
+    （实测三句真峰都在 −1.7~−1.9 dBFS），linear 模式会被真峰天花板**提前卡死增益**
+    （实测需要 +1.4 dB 只拿到 +0.2 dB，停在 −17.03 LUFS，离目标差 1 dB）。正确链是「先补增益、再限幅」
+  - **踩坑入册⑩**：次谐波判定不能用「自相关主峰到两倍周期之间有没有谷」——周期信号在 T 与 2T
+    之间本来就过零（实测 150 Hz 正弦会因此被判成 75 Hz，基频腰斩）。改用**波形差**判定：
+    比较 x[k] 与 x[k+L]、x[k+2L] 的平均绝对差
+- **`narrate` 新选项**：`--voice-mode ref|take|sentence`（显式选路径，默认 `ref`）、
+  `--anchor-chars <N>`（锚点目标字数，默认 50）、`--anchor-text <T>`（直接指定锚点文本）、
+  `--ref-audio <file>` / `--ref-text <T>`（直接指定参考音频与转写）；`--no-take`（老开关，等价
+  `--voice-mode sentence`）、`--take-chars <N>`、`--no-asr` 沿用；`--no-normalize` / `--target-f0` /
+  `--target-lufs` / `--max-pitch-ratio` / `--speed` / `--num-step` / `--guidance-scale` 沿用
+- **`captions.json` 新增 `voice_synthesis` 段**：走哪条路径（`mode`）、锚点记录（`anchor.source` /
+  `chars` / `duration` / `ref_text_sent` / `ref_text_source` / `ref_text_omitted_reason` / `instruct_used`）、每条 take 的
+  句数 / 字符数 / 时长 / 切句方式（`split`）、对齐一致率（`align_ratio`）、降级原因（`fallback_reason`）
+- **`doctor` 增加 ffmpeg 滤镜可用性检查**：缺 `rubberband` 只能修基频、缺 `loudnorm` 只能修响度，
+  缺了就降级并在 stderr 点名，不静默放过
+- **新增 21 条单测**（`scripts/test/voice-take.test.mjs`）：ASR 对齐抗错字、文本对不上就不信任（不猜边界）、
+  切点吸附到静音、无 ASR 时降级到间隙切句、切出来的句子裁掉首尾静音、WAV 往返一致；
+  **新增 8 条**（`scripts/test/voice-anchor.test.mjs`）：锚点取脚本开头且至少一句、累加到目标字数就停、
+  空句子跳过、参考音频超 20s 不带转写（带了会被上游 400 拒）、时长未知时保守地不带转写；
+  **新增 7 条**（`scripts/test/narrate-fallback.test.mjs`）：默认路径带锚点 + 精确转写 + profile 的 instruct、
+  `total_duration` == `narration_duration`、句间停顿真的进轨、降级时 mode 如实变化且写明原因、
+  连续降级时根因不被覆盖、锚点超 20s 时请求里确实没有 `ref_text` 且元数据不说谎、
+  产物里不留绝对路径与拼接中间件、未知路径直接报错；
+  另有 18 条（`scripts/test/audio.test.mjs`）守着归一化不变量：基频估计准（含八度错误）、
+  归一化不改时长、离散度收敛、滤镜缺失如实降级（不谎称已归一）、单句失败不拖垮整批、
+  残留 tmp 不变成粘性故障；ffmpeg 缺失时显式 skip 而不是静默通过
+
+### 实测（机器实测非估算）
+
+十句教学脚本（男声 profile `e9608a8d`），**全部变体在同一场内生成**（跨容器重启输出不稳定，
+跨场比较无效 —— 这条本身是上面「锚点自己合成」那条的来源）：
+
+| 路径 | 说话人两两余弦均值 | **最差一句** | 基频 std | 响度极差 |
+|---|---|---|---|---|
+| 现状基线（兼容口 + profile） | 0.931 | 0.843 | 14.9 | 3.25 LU |
+| **参考音色 + 保留 instruct（默认）** | 0.929 | **0.884** | **12.2** | 2.75 LU |
+| 参考音色（丢掉 instruct） | 0.903 | 0.808 | 19.8 | 2.08 LU |
+
+均值与基线持平，但**最差一句最好**、基频最稳、**可复现**（自带精确转写，不依赖服务端 ASR 缓存）、
+且免掉 ASR 切句这一整类失败。「每句话都在变」本来就是被最差那句暴露的，所以看最低值比看均值更贴题。
+
+端到端（参考音色法，锚点 48 字 / 7.76s，带精确转写 + profile instruct）：
+
+- 10 句；时间轴 29.68s == 音轨 29.68s（`total_duration` == `narration_duration`）
+- 逐句 ASR 反查：8/10 与脚本**逐字**一致，另 2 句是 ASR 写成同音繁体（「递归」→「地歸」，读音相同），音频本身没念错
+- 出片 1.3 MB / 32.0s；闸门 **0 error**（1 条 `timeline_track_too_dense` 风格建议，字幕子合成 10 句即触发）、
+  26/26 WCAG AA；9s 抽帧字幕与时间轴对齐（显示 s4 念白）、中文字形正常
+
+⚠️ **别拿基频极差当验收指标**：一条录音的谐波分布会让自相关估计器把二次谐波当基频
+（实测报成 320 Hz，长时平均频谱显示真实基频约 170 Hz）。判断「像不像同一个人」用耳朵和连续性；
+要看数字就用**说话人嵌入的余弦相似度**（WavLM x-vector），别用 F0 极差。
+
+独立对抗审查（冷上下文）判定 FAIL 后修完的复验：
+
+- 54 条单测全过（`narrate-fallback` 7 + `voice-anchor` 8 + `voice-take` 21 + `audio` 18）
+- 变异测试：降级链不给原因 / 忽略 20s 门槛 / 不降级 / 谎报 mode / 停顿不进轨 /
+  `ref_text_source` 谎报 / `note` 谎报 / `anchor.path` 写绝对路径 / 不清残留锚点 ——
+  **9/9 全部被新门禁抓住**（补门禁前是 6/6 全部逃逸）
+- 活体复核：`/generate` 传 18.97s 参考 + 转写 → 200；传 25s 参考 + 转写 → **400**
+  `clone_ref_too_long`；传 25s 参考**不带**转写 → 200（阈值方向与上游逐条对上）
+- 端到端：10 句、`total_duration` 29.68s == `narration_duration` 29.68s、闸门 0 error、
+  出片 1.3 MB / 32.0s、9s 抽帧字幕与时间轴对齐且中文字形正常
+
+### 最终复验（第五轮独立审查判 PASS 之后）
+
+- **63 条单测全绿**（`narrate-fallback` 16 + `voice-anchor` 8 + `voice-take` 21 + `audio` 18，**0 skipped** —— 大小写与 junction 两条用例在 Windows 上真跑）
+- **独立变异测试 14/14 全部被抓住**（0 逃逸）；审查方另写的 12 个变异 10 抓（2 个逃逸均非产品行为）
+- **37 组组合矩阵**（用户输入名 × 位置 in/out/sub/junction × 9 种段 id）→ **0 个问题**
+- `npm test` exit 0（pytest 121 passed、node 37 个测试文件、打包清单 1095 文件干净）
+- 装机核对：291 个文件逐文件 sha256 **零差异**
+- 真实服务端到端（VoiceStudio 0.5.8 / OmniVoice / CUDA 3090 Ti）：`mode=ref-anchor`、
+  锚点 43 字 / 6.841s、`ref_text_omitted_reason=null`、`instruct_used=true`、
+  stdout `total_duration == narration_duration`、产物目录恰好 7 个文件、`captions.json` 无盘符绝对路径
+
+### 已知边界（下版处理，不阻塞本版发版）
+
+1. **段 id 含路径分隔符会写到输出目录外**（`../escaped` → 文件落在 outDir 外面）。
+   **预存在**（自 main 就有 `join(outDir, \`${id}.wav\`)`），本版未引入也未修；触发需要用户自己写出带 `../` 的段 id。
+   修法一行：入口拒含 `/` 或 `\` 的段 id
+2. symlink / junction 用例**建不起来时是静默通过**（不是 `t.skip()`），换台机器可能变假绿
+3. **过度拦截**：名字安全（如 `voice.wav`）的 `--ref-audio` 放在输出目录里也硬拦，无逃生口 —— 取舍，文档已写明
+4. `--ref-audio` 指向一个**目录**时不拦，报 `EISDIR` 后诚实降级，但报错不直观
+5. 日志文案「时长未知」无断言锁定（观感级）
+6. 入口校验在 `mkdirSync` 之后 —— 被拒时多建一个空目录，无害
+7. **8.3 短名绕过未实测**（本机不生成 8.3 名；代码层由 `realpathSync` 覆盖）
+
+## 0.28.1
+
+> **修一个装机缺件** —— 0.28.0 首次发布 `my-hyperframes-video-skills` 时，vendor 载荷里
+> 上游 `media-use` 包的 `.gitignore` 被 npm 发包**强制剥离**了：它在仓内（git）完整，
+> 但装到用户机器上会缺 → 清单说它在、磁盘上没有 → `verify` 报漂移、`check` 报 `added`
+> → 「装完即用 + 与上游一致」两条承诺同时失真，而且失效的样子是"一切照跑，只是那个文件不见了"。
+> 本版把这类文件改为**清单内联内容声明 + 装机还原**，并加一条机器门禁把这类问题挡住。
+
+### 变更
+
+- **vendor 载荷的 npm 剥离文件：清单内联声明 + 装机还原**
+  - 清单新增 `npm_stripped_files` 段：记录 npm 发包会剥掉的文件名（实测 `.gitignore` / `.npmrc` /
+    `.npmignore` / `.DS_Store`，`package.json` 的 `files` 点名也没用）的 `path` / `size` / 双哈希 /
+    **内联 base64 内容** / `reason`
+  - 安装器 `bin/cli.js` 装完技能后按声明**还原**这些文件 —— 内容即上游原件，sha256 与清单一致；
+    还原目标做真包含判定（清单可被手改，不给它越界的机会）
+  - 引擎 `update --yes` 自动维护这段声明：上游改了内容就重算内联内容，上游新出现这类文件就自动补声明
+  - **门禁 V9**（新增）：载荷里出现会被剥掉的文件名而没声明、或声明的内联内容与载荷不一致 → 命中；
+    自检补 4 条用例（未声明 / 内容不符 / 声明了但载荷里没有 / 正确声明放行）
+  - **教训入册**：「仓内 verify 通过」≠「装机后 verify 通过」—— npm 通道与 git 通道的文件剥离规则不同，
+    **两条通道都要验**（本条是装机核对时才暴露的：仓内门禁全绿，装机副本 verify 报缺件）
+- **仓根 `.gitignore` 补 `*.tgz`**：`npm pack` 的产物落在仓根（含 3.9MB 载荷），绝不能入库
+- **顺带修 `jenkins-cli` 一条跨平台测试红**（不是本版引入的，是本版发版前门禁才暴露的）：
+  `tests/test_validate_jenkinsfile.py` 的 `subprocess.run(..., text=True)` 没指定编码，
+  Windows 上按 cp1252 解码脚本的 UTF-8 中文输出 → `UnicodeDecodeError` → `r.stdout` 变 `None`
+  → `r.stdout + r.stderr` 抛 `TypeError`（Linux/macOS 默认 UTF-8，永远不会暴露）。
+  补 `encoding="utf-8"` + `errors="replace"` 后两条用例在 Windows 上也绿
+
+## 0.28.0
+
+> **教学视频生产进 kit + 仓级第三方技能 vendor 机制** —— `my-hyperframes-video-skills`：
+> 用 HyperFrames（HTML 原生、确定性渲染，同一份输入永远出同一帧，可进 CI）做视频，
+> agent 全程可操作。教学片走「脚本 → 逐句配音 → 字幕轨 → 三子合成 → 中文字体分片 → 闸门 → 本地渲染 MP4」
+> 快路径；通用视频（片头 / 竖屏 / 图表动画）走 vendor 进来的官方技能包，自己写 `index.html` + `compositions/`。
+>
+> 本版同时给仓库装上一套**第三方技能 vendor 机制**（`skill-creator-v2` 的 `vendor-tool.mjs`
+> 引擎 + `references/vendor-integration.md` 约定 + `scripts/check-vendor.mjs` 八项门禁）——
+> 把「我们不维护的上游技能包」逐字 vendor 进仓内、记清单、跟着上游更新，
+> 且**只读**：上游有错去上游提 issue，不在本机改副本。
+
+### 变更
+
+- **新技能 `my-hyperframes-video-skills`（教学视频生产）**
+  - **教学片快路径**：一句一个知识点（同时给念白与画面要点）→ 逐句配音 → 时长由此得出、字幕天然帧级对齐
+    → 生成标题层/要点层/字幕层三子合成工程 → 中文字体按实际字符拉分片 → 过闸门 → 本地渲染出 MP4
+  - **通用视频**：片头 / 竖屏 / 图表动画 / 照现有视频复刻，走 vendor 进来的官方技能包
+  - **上游自包含**：HyperFrames 官方技能包（Apache-2.0）已逐字 vendor 进技能内，装完即用、离线可用
+  - **只读铁律**：vendor 里是上游原件副本。发现错误去上游提 issue，不在本机改副本——
+    改了就变成「上游缺陷私有化」：上游修复永远到不了这里，失效的样子是「守卫不拦了、统计归零」
+  - 验收判据：`render` 成功 **且** 抽帧看过、中文字形正常、字幕与配音对齐（`check` 过了不代表画面好看）
+- **仓级 vendor 机制（`skill-creator-v2`）**
+  - **通用引擎 `scripts/vendor-tool.mjs`**：`init` / `update` / `check` / `generate` / `verify`，
+    清单驱动、零依赖、任何技能都能用。清单 schema `vendor-manifest@1`，每文件记双哈希
+    （本地 sha256 + git blob sha1；`blob_sha1` **永远取自上游 tree API**，本地算的能被篡改洗白）
+  - **约定正文 `references/vendor-integration.md`**：适用/不适用边界、目录规范、清单契约、只读铁律、
+    八项门禁表、前置依赖表、三层分工（门禁 V2/V7 管载荷↔清单，引擎 generate/check 管清单↔上游 pinned commit）
+  - **仓级门禁 `scripts/check-vendor.mjs`（V1–V8）**：清单合规 / 载荷只读 / 无未登记私货 / 漏记有据 /
+    不被 gitignore / 路径不逃逸 / 入库字节不变 / 人类视图在场（PROVENANCE.md），
+    已挂进 `npm run check`，自检含**真 git 仓**端到端子用例
+  - **母本化流水线 `references/hosting-into-repo.md`**：去本机化三类、登记五处、门禁分家归因、装机 sha256 核对
+  - **三层合起来才是「载荷 == 上游」**：少一层就退化成自证（篡改载荷 → 重算清单 → 只读门禁全绿）
+- **修 vendor 引擎与门禁的五处洞**
+  - **`update` 半更新缺陷（高）**：落盘后回调 `generate` 重算清单，而 `generate` 的第一道闸正是
+    「载荷 vs 现有清单」的漂移检查——载荷已换新版、清单还是旧的，必然误报并拒绝写盘，
+    留下「载荷新 + 清单旧」的自相矛盾状态，且文档指向的补救命令同样失败。改为直调 `buildPackages`
+    （与 generate 共用同一份合成逻辑，只是不含那道漂移闸），并一次性刷新清单里所有带 commit 的链接
+  - **V3 根层只管文件（中）**：往 vendor 根层塞一个目录（连同里面的私货）对八项检查完全隐形，
+    门禁仍宣称「无未登记私货」= **文档口径强于实现**。现在文件与目录都查
+  - **`check` 把「没问到」报成「已是最新」（低）**：取不到上游 release 时 `up_to_date` 置 `null`（未知），
+    版本比较改按 commit 判定（用 sha 锁定时不再误报「上游有新版」）
+  - **`resolveRef` 死代码（低）**：原先只认 tag，`update --ref <commit sha>` 恒 404，
+    tarball 的 sha 分支永远走不到。现在认裸 commit sha
+  - **退出码与 `ok` 字段不一致**：原先 verify/check 发现问题却退 0，调用方一 `&&` 就把失败串过去了
+    ——现在 ok=false 一律退非零
+- **README / package.json 门面同步**：技能数 29 → 33（导语、mindmap、技能表、详解、仓库结构五面全对账）
 
 ## 0.27.0
 

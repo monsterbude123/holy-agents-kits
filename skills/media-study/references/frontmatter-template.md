@@ -19,7 +19,8 @@ source_type: video            # video / audio / image-set
 platform: douyin              # douyin / bilibili / youtube / local …
 content_id: <平台内容 id>      # 如 7667416314029411594；无平台 id 用文件名
 provenance:
-  - path: transcript.md
+  - doc_type: transcript
+    file: transcript.md
     sha256: <transcript.md 的 sha256>
 ---
 ```
@@ -42,8 +43,11 @@ content_id: <同 note.md>
 
 1. **sha 顺序**：`provenance` 回指的 sha256 必须在 `transcript.md` **写完之后**计算
    （`sha256sum transcript.md`）——先算后写，provenance 就是错的。
-2. **`tags` 必填且用块列表**：doc-map-manager 的 `build-index.py` 会把 frontmatter tags
+2. **`tags` 必填且用块列表（新建一律）**：doc-map-manager 的 `build-index.py` 会把 frontmatter tags
    抽进 SQLite tags 表（issue #41 起支持 `key:` + 缩进 `- item` 块列表），入库检索靠它。
-   标签从笔记内容归纳（技术领域/主题/方案名），3–8 条为宜。
-3. **`provenance` 回指同目录产物**：study-note 回指 `transcript.md`；
-   媒体实体本身的路径写 `collection_entry`（采集树相对路径），别混进 provenance。
+   标签从笔记内容归纳（技术领域/主题/方案名），8–15 条为宜（既有语料实态 11–17 条，检索靠它，别为凑数裁到失真）。
+   **与历史条目的关系**：早期条目用内联逗号串（`tags: "a, b, c"`），两种形态 `build-index.py`
+   都能解析——历史条目**保持原样不强制迁移**，本模板只约束新建；不要新建条目再用逗号串。
+3. **`provenance` 回指同目录产物，key 名以本模板为准**：条目形态是 `doc_type` + `file` + `sha256`
+   （与知识库已入库条目一致；早期模板写的 `path:` 是纸面形态，无消费者，已废弃）。
+   study-note 回指 `transcript.md`；媒体实体本身的路径写 `collection_entry`（采集树相对路径），别混进 provenance。

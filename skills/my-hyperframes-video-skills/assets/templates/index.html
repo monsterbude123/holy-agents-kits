@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={{WIDTH}}, height={{HEIGHT}}" />
+    <link rel="stylesheet" href="assets/fonts/cjk-font-faces.css" />
+    <script src="assets/gsap.min.js"></script>
+    <style>
+      :root {
+        /* 版式常量：切画幅只改这一组，不用动 compositions/ 里的模板 */
+        --ground: #0b1020;
+        --ink: #f2f5ff;
+        --muted: #9aa6c8;
+        --accent: #6ee7ff;
+        --panel: rgba(6, 10, 24, 0.82);
+        --panel-line: #2c3a5e;
+        --font-display: "Noto Sans SC", sans-serif;
+
+        --margin: {{MARGIN}};
+        --content-width: {{CONTENT_WIDTH}};
+        --eyebrow-size: {{EYEBROW_SIZE}};
+        --title-size: {{TITLE_SIZE}};
+        --title-top: {{TITLE_TOP}};
+        --point-size: {{POINT_SIZE}};
+        --point-top: {{POINT_TOP}};
+        --point-gap: {{POINT_GAP}};
+        --caption-size: {{CAPTION_SIZE}};
+        --caption-bottom: {{CAPTION_BOTTOM}};
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        width: {{WIDTH}}px;
+        height: {{HEIGHT}}px;
+        overflow: hidden;
+        background: var(--ground);
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        font-family: var(--font-display);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="{{DURATION}}"
+      data-width="{{WIDTH}}"
+      data-height="{{HEIGHT}}"
+    >
+      <!-- 每个场景一个宿主：id、场景 id、时间轴 key 三者同名，否则渲染会空等 45s/场景 -->
+      <div
+        id="title"
+        data-composition-id="title"
+        data-composition-src="compositions/title.html"
+        data-start="0"
+        data-duration="{{DURATION}}"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="{{WIDTH}}"
+        data-height="{{HEIGHT}}"
+      ></div>
+
+      <div
+        id="points"
+        data-composition-id="points"
+        data-composition-src="compositions/points.html"
+        data-start="0"
+        data-duration="{{DURATION}}"
+        data-track-index="2"
+        data-track-kind="graphics"
+        data-width="{{WIDTH}}"
+        data-height="{{HEIGHT}}"
+      ></div>
+
+      <div
+        id="caps"
+        data-composition-id="caps"
+        data-composition-src="compositions/captions.html"
+        data-start="0"
+        data-duration="{{DURATION}}"
+        data-track-index="3"
+        data-track-kind="captions"
+        data-width="{{WIDTH}}"
+        data-height="{{HEIGHT}}"
+      ></div>
+
+      <!-- 配音走独立 <audio>，id 必填（没有 id 就不进混音）；data-duration 用实际音轨长度 -->
+      <audio
+        id="narration"
+        src="assets/audio/narration.wav"
+        data-start="0"
+        data-duration="{{AUDIO_DURATION}}"
+        data-track-index="9"
+      ></audio>
+    </div>
+    <script>
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

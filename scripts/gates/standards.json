@@ -57,6 +57,7 @@
   "doc_hygiene": {
     "exclude_globs": [
       "skills/*/references/vendor/*",
+      "skills/*/vendor/*",
       "skills/*/fixtures/*"
     ]
   }

@@ -101,7 +101,10 @@ def check_structure(text: str, rep: Report) -> None:
             rep.add(ERROR, 1, "structure.steps", "声明式缺 steps 块")
 
         stages_start, stages_end = find_block(text, "stages")
-        post_pos = text.find("post")
+        # post 定位必须锚行首块关键字：裸 find("post") 会命中注释/小写 URL（postgres://）等
+        # 普通词，落在 stages 区间内被误报 structure.post_in_stages（issue #64）
+        m = re.search(r"^[ \t]*post[ \t]*\{", text, re.M)
+        post_pos = m.start() if m else -1
         if stages_start >= 0 and stages_start < post_pos < stages_end:
             rep.add(ERROR, line_of(text, post_pos), "structure.post_in_stages",
                     "post 写在了 stages 内，应移到 pipeline 层")

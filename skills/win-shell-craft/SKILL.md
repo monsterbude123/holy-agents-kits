@@ -1,6 +1,6 @@
 ---
 name: win-shell-craft
-description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住。
+description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符、grep 壳函数、MSYS /tmp、python -c、模块顶层副作用。
 owns: [win-shell-craft]
 requires-skills: []
 requires-optional: []
@@ -17,19 +17,24 @@ requires-optional: []
 |---|---|
 | 后台/子进程跑 npm、git-bash 测试链 | **MUST** 显式 `< /dev/null` 喂 EOF 并加 `timeout` 限时（如 480）；前台跑也要限时 |
 | 写正则扫描/检查脚本 | **NEVER** 假定 `grep` 是 GNU grep——机器可能装 ugrep，`-P` 等旗标行为不同且**静默假阴性**；**MUST** 用 node/python 原生正则并把引擎独立成脚本文件 |
+| 复杂模式/JSON 解析走 `grep` | **NEVER** 假定 `grep` 是盘上某个二进制——agent 宿主可能注入 `grep()` **壳函数**按参数路由自带引擎，`/usr/bin/grep` 实测也可能是 ugrep 链接（含引号模式仍报 `invalid argument`）；同一命令换调用形态结果不同。**MUST** 复杂模式写独立脚本；JSON 解析走管道喂 `node -e`（仅数据流经 stdin，脚本无正则），简单行过滤用 `/usr/bin/grep` 且模式避开引号类字符 |
 | 内联 `node -e '…正则…'` | **NEVER** 传含 `\` 的正则——MSYS 参数折叠会把 `\\` 吃成 `\` 直接语法错；引擎写 `.mjs` 文件，不经 bash 参数传递 |
 | printf 输出含 `\U` `\x` 等序列的文本 | **MUST** 用 `printf '%s\n' '数据'` 格式化形态；格式串里混数据会把 `\U` 当 unicode 转义吃掉 |
 | bash 里调原生 git / node 操作 `/tmp` 等虚拟路径 | **MUST** 先 `cygpath -m`（或 `-w`）换真实路径；环境可能设了 `MSYS_NO_PATHCONV=1`，原生程序不认 `/tmp/…` |
+| Windows 原生二进制消费 MSYS `/tmp` 落盘产物 | **NEVER** 假定 `curl -o /tmp/x.json` 落盘成功 node 就能读——MSYS `/tmp` 映射宿主 Temp，node 拿字面 `/tmp/…` 按当前盘根解析报 MODULE_NOT_FOUND；**MUST** 管道喂 stdin（零临时文件）或 `cygpath -w` 转形后再传 |
 | Windows 原生程序（ffmpeg/ffprobe 等）吃 `/d/…` 型路径 | **NEVER** 把 MSYS 前缀 `/d/…` 直接喂给 Windows 程序——报 `No such file or directory` 而文件明明在；**MUST** 过 `cygpath -w` 或改相对路径；「路径相对清单所在目录解析」的场景（如 ffmpeg `concat` 清单）最稳是**清单同目录的相对文件名** |
+| 健康探活用 `curl -o /dev/null` | **NEVER** 用 rc 判成败——mingw64 curl 把 `/dev/null` 当当前盘根下字面路径，写失败 rc=23 而 HTTP 已成功；**MUST** 用 `-o NUL` 或 `-w '%{http_code}'` 看响应码，rc 只反映写侧 |
 | 脚本里用 `$0` 定位自己 | **MUST** 先 `cd "$(dirname "$0")" && pwd` 绝对化——调用方传相对路径时，cd 进别的目录后 `$0` 即失效 |
 | 脚本 usage 靠 `sed -n '2,20p' "$0"` 切头注释 | **MUST** 增删头注释行时同步改切片区间——碰坏的先是 `--help` 不是业务逻辑 |
 | 找 python 解释器 | 依次 `python` → `python3` → `py -3`（Windows 常见裸 `python` 不在 PATH）；脚本里写降级序列而不是赌某一个 |
 | 临时夹具/验证目录 | **MUST** `mktemp -d` + `trap 'rm -rf' EXIT`；git 类夹具注意上面的路径形态问题 |
 | 命令挂住/超时不明 | 先静态排查（`grep -nE "process.stdin|readline|while" `+ 网络调用），再带 `< /dev/null` 限时复现——**不要盲目重跑等它自己好** |
 | 批处理清理进程（pkill/kill 配 pattern） | **NEVER** 让 pattern 匹配到执行它的 shell 自身命令行——`bash -lc "… pkill -f '<标记串>' …"` 会连自己一起 SIGTERM（退出码 143）；**MUST** 用 `[j]ava` 括号技巧断自匹配，或先落 PID 再 kill |
-| 复跑/重建长驻服务（演练/冒烟/批跑） | **MUST** 起新代前 `ps -eo pid,cmd` 清点并清掉旧代进程——残留旧进程占端口、继续消费/写库，与新代互扰，表现为「改了行为不变」；清理按 pkill 行防自匹配 |
+| 复跑/重建长驻服务（演练/冒烟/批跑） | **MUST** 起新代前 `ps -eo pid,cmd` 清点并清掉旧代进程——残留旧进程占端口、继续消费/写库，与新代互扰，表现为「改了行为不变」；清理按 pkill 行防自匹配。成因常见是**工具层停止后台任务 ≠ 进程树终止**——Git Bash 下 node --test 孙进程孤儿化，与新代互等 >600s 实测（2026-12），清点是唯一保险 |
 | 宿主侧 SQL 断言用 psql 变量（`-v` + `:var`） | **NEVER** 依赖 psql 变量插值配合 `-c`——`-c` 参数不做变量替换，`:var` 原样进服务端报 `syntax error at ":"`；宿主侧先算好值拼入，或 SQL 落文件走 `-f` |
 | SQL/断言文本经多层引号传 `bash -lc` | **NEVER** 把含引号 SQL 塞进外层单引号串——内层引号被剥，SQL 语义静默改变（双写 `''` 经 eval 同被剥）；**MUST** 宿主侧先算数值、脚本只比数字，复杂 SQL 落文件 `-f` |
+| PowerShell 拿 `-replace` 往命令串里填占位符 | **NEVER** 用短占位符（如 `TS`）——`-replace` 默认**大小写不敏感**且替换整条命令串里的全部命中，会把参数名一起改坏（实测把 ffmpeg `fontsize=22` 改成 `fon56ize=22` → `Error applying option 'fon56ize'`）；**MUST** 用 `-creplace`、`.Replace()`（.NET 方法，区分大小写），或占位符用 `__TS__`/`%%TS%%` 这种不会与参数名撞车的形式 |
+| PowerShell 跑内联 python（`python -c`） | **NEVER** 内联代码含正则字符类/嵌套同种引号/`$` 变量/`%` 环境变量——PS 解析层先吃掉，Python 收到的不是原码，SyntaxError 与真实病因错位；**MUST** 落 `%TEMP%\<name>.py` 再跑，或只用「单层双引号包裹+内层单引号+`r''` 原始路径」的简单形态 |
 | 长任务输出走 `cmd | tail -N` 管道 | **NEVER** 把 tail 的中间沉默当「挂死」——管道攥着输出到 EOF 才吐，任务在正常跑也表现为 0 字节（实测假死 111 分钟）；**MUST** 后台长任务输出**直接重定向到文件**、不接管道（汇报给该文件绝对路径、逐轮读尾部；真要过滤先落盘再筛），并巡查**真状态源**（容器内进程/DB 计数/端口），不是被缓冲的日志 |
 | 前台 `sleep ≥25s` 的等待 | **NEVER** 用一串短 sleep 拼出长等待绕拦截——执行环境/工具层会拦（不是 OS 行为）；**MUST** 轮询循环（`until <check>; do sleep 2; done`）放后台任务，或把等待写进被验证脚本内部 |
 | 容器编排调试（docker exec 断言） | **MUST** 先探测再分工：默认**业务容器里没有 docker/psql 等运维 CLI**，docker 断言/SQL 查询在宿主侧执行，业务 curl 在容器内执行——先 `docker exec <容器> which docker psql` 实测再写脚本 |

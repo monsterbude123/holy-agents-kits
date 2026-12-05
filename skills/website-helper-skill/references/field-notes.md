@@ -1,7 +1,8 @@
 # 实战踩坑笔记（部署前先读这张）
 
 > 来源：2026-08-20 一次真实首次部署（阿里云 + 宝塔 nginx + 反向代理）、
-> 2026-11-29 一次宝塔机挂子域名反代实测（§6）。只留可复用的坑，
+> 2026-11-29 一次宝塔机挂子域名反代实测（§6）、
+> 2026-12-03 一次「只有云 API 凭据、无任何 SSH 凭据/控制台」的静态站部署实测（§8–§10）。只留可复用的坑，
 > 项目专属内容不入库（真实域名一律脱敏）。排查具体报错时配合 [troubleshooting.md](troubleshooting.md) 读。
 
 ## 1 代理后端之前：先确认 nginx 的 include 目录
@@ -147,3 +148,76 @@ RAM 子账号挂自定义策略时，策略的 `Resource` 往往只列了**一�
 `scripts/dns-add.py` 按这套逻辑实现：逐把候选钥匙用域级 API 自证，403 就换下一把，
 全部不覆盖就报错，绝不跨账号动域名。
 
+
+## 8 只有云 API 凭据时：用密钥对 API 换到 SSH 权限（2026-12-03 实测）
+
+场景：只有云 API 凭据（AccessKey），没有任何 SSH 凭据（本机密钥全被拒、无实例密码、
+无控制台登录态）。主流云厂商都有「密钥对」API 链路，纯 API 就能换到 SSH：
+
+```
+ImportKeyPair(KeyPairName, PublicKeyBody)    # 导入本机公钥
+AttachKeyPair(InstanceIds.1, KeyPairName)    # 绑到实例
+RebootInstance(InstanceId, RegionId)         # 必须重启才生效
+→ ssh -i <私钥> root@<ip>                    # 之后免密
+```
+
+- 绑定前先查实例已绑密钥对，有旧的先确认可否覆盖（Attach 会覆盖）。
+- 绑定后**必须重启**才生效，否则 SSH 仍 Permission denied；重启有业务中断，先与用户确认。
+- 密钥对名已存在时 `ImportKeyPair` 报 `KeyPairNameAlreadyExist`——不要重复导入，直接 Attach。
+
+### 8.1 轻量应用服务器 OpenAPI 调用坑（实测五连）
+
+| 坑 | 现象 | 正解 |
+|---|---|---|
+| endpoint 域名 | `lighthouse.aliyuncs.com` DNS NXDOMAIN | 轻量是 **`swas.<region>.aliyuncs.com`**（区域制），产品代码 `SWAS-OPEN`，版本 `2020-06-01` |
+| Action 名 | `InvalidAction.NotFound` | 取实例列表是 **`ListInstances`**（不是 `DescribeInstances`） |
+| RPC 签名 | `SignatureDoesNotMatch` | StringToSign = `POST` + `&` + **percent-encode 的 `/`**（`POST&%2F&...`）+ `&` + encode(qs)；写字面 `&/&` 必败 |
+| 数组参数 | `InvalidInstanceId` / `MissingInstanceIds` | 数组型参数用 `InstanceIds.1=xxx` 形式；`InstanceId=xxx` 只对单值 Action 有效 |
+| HTTP 方法 | `UnsupportedHTTPMethod` | 某些只读 Action（如 `ListKeyPairs`）**只吃 GET**——换 GET + query string 重试 |
+
+### 8.2 云助手（RunCommand）当备选，不当首选
+
+预装的云助手能免 SSH 执行命令，但实测不稳：`DescribeCloudAssistantStatus` 用
+`InstanceIds.1` 仍报 `InvalidInstanceId`；`RunCommand` 拿到的是 **`InvokeId`（不是 CommandId）**，
+执行状态 `Failed` 且无 Output。优先走 §8 密钥对路径，别在这里浪费轮次。
+
+## 9 DNS-01 签证书：绕开 80 端口、不动现网证书
+
+机器已有 certbot（**常在 `/opt/certbot/bin/certbot`，不在 PATH**）+ `dns-aliyun` 插件时，
+给新子域签证书完全绕开 80 端口验证，也不动现有 vhost：
+
+```bash
+/opt/certbot/bin/certbot certonly \
+  --authenticator dns-aliyun \
+  --dns-aliyun-credentials /etc/letsencrypt/credentials/<provider>-<domain>.ini \
+  --dns-aliyun-propagation-seconds 60 \
+  -d <子域> --cert-name <子域> \
+  --agree-tos --register-unsafely-without-email --non-interactive
+```
+
+- 独立 `--cert-name` = 独立证书，**不动现网证书**（现网多域共用一张时尤其重要）。
+- `--dns-aliyun-propagation-seconds 60` 意味着运行 **>60 秒**：SSH 会话超时是正常现象 →
+  `setsid nohup ... > /tmp/certbot.log 2>&1 < /dev/null &` 后台跑，再轮询日志。
+- 报 `Another instance of Certbot is already running` 是上次超时留下的锁：删
+  `/var/run/letsencrypt.pid` 再跑，别一直重试。
+- 凭据 ini 里的 key 不回显、不外传（同 §4）。
+
+## 10 TLS 握手失败：先分「部署问题」还是「链路问题」（2026-12-03 实测）
+
+现象：`SSLEOFError: UNEXPECTED_EOF_WHILE_READING`、curl 报 `schannel: failed to receive handshake`，
+但服务器本地完全正常。判定顺序写死：
+
+```bash
+# 服务器侧自测（唯一可信的「服务是否正常」判据）
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve <域名>:443:127.0.0.1 https://<域名>/
+```
+
+- 服务器本地通 + 本机**所有**域名（现网域名一起）都不通 → 本机到该服务器的 TLS 被中间设备
+  干扰（跨境/需代理）。用浏览器（走代理路径）实测往往正常；交付时如实说明
+  「服务器侧 200，客户端验证用浏览器」——**别去改 nginx**。
+- 只有新域名失败、现网正常 → 才是 vhost/证书问题，回去查 nginx（§6）。
+
+### 10.1 静态站中文文件名改 ASCII
+
+中文文件名（如 `02-路演Deck.html`）会在 URL 编码与 `index` 指令上踩坑。部署前改
+`index.html` / `roadshow-material.md` 这类 ASCII 名，中文标题留在页面内容里。

@@ -28,3 +28,14 @@
 - 机械对账不靠自觉，由门禁强制（owns/requires 登记唯一、提及即声明、硬依赖无环、未登记棘轮）：
   `node scripts/check-skill-graph.mjs`（已接 `npm run check`，提交即拦）。
 
+# 第三方技能集成（vendor）
+- 只对**我们维护之外**的第三方技能/工具适用；自产能力直接写进 `skills/`，没有「上游/本地」之分。
+- 按 `skills/skill-creator-v2/references/vendor-integration.md` 集成：上游原件逐字放进 `<技能>/vendor/`，
+  机器可读清单 `vendor/MANIFEST.json`（schema: `vendor-manifest@1`），自产侧只放薄壳
+  `skills/<技能名>/scripts/sync-vendor.mjs`，通用引擎只有一份、住 skill-creator-v2 的 `vendor-tool.mjs`（不许抄）。
+- `vendor/` 里的文件**只读**：上游有错去上游提 issue，不在本机改副本——改了就变成「上游缺陷私有化」，
+  上游的修复永远到不了本机，本机副本还是旧的。
+- 机械对账由门禁强制（清单合规 / 载荷只读 / 无未登记私货 / 漏记有据 / 不被 gitignore / 路径不逃逸 /
+  入库字节不变）：
+  `node scripts/check-vendor.mjs`（已接 `npm run check`，提交即拦）。
+

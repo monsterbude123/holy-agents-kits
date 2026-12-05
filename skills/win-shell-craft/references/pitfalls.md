@@ -108,3 +108,84 @@
   ③ **看错了**：管道缓冲造成「没输出」的假象 → 长链输出直接重定向到文件，再轮询读文件尾部。
   仓库侧已把①②做成机器判定（仓根 `run-tests.mjs`：两级看门狗 + 隔离复跑 + 退出码三态
   0 全过 / 1 用例失败 / 2 环境错误）。
+
+## 13 mingw64 curl `-o /dev/null` 假失败 rc=23（2026-12-02 实战）
+
+- **当时以为**：`curl -o /dev/null` 健康探活 rc=23 = 服务挂了，去排查服务。
+- **实际是**：mingw64 构建 curl（8.12.1 x86_64-w64-mingw32）把 `/dev/null` 当**当前盘根下的字面路径**
+  `\dev\null` 去打开，写失败 → CURLE_WRITE_ERROR(rc=23)；请求本身已成功（`-w '%{http_code}'` 打 200）。
+- **根因**：MSYS 假路径改写只发生在 **bash → 程序的参数层**；`/dev/null` 不是 MSYS 挂载点形态，
+  bash 原样传给 curl，curl 内部按 Windows 语义解析 → 打不开 → 写回调失败。
+- **复现三连**（Git Bash）：
+
+  ```bash
+  curl -s -m 8 -o /dev/null http://localhost:9090/-/healthy; echo $?   # → rc=23（HTTP 实际成功）
+  curl -s -m 8 -o NUL      http://localhost:9090/-/healthy; echo $?   # → rc=0 正确
+  curl -s -m 8 http://localhost:9090/-/healthy >/dev/null; echo $?     # → rc=0 正确（重定向由 bash 完成，不经 curl）
+  ```
+
+- **教训**：探活断言看响应码（`-w '%{http_code}'`），不看 curl rc；rc=23 在 mingw64 curl + `/dev/null`
+  组合是写侧噪声。要丢弃响应体就 `-o NUL`（Windows 空设备）或 `>/dev/null`（bash 层重定向）。
+
+## 14 PowerShell `-replace` 大小写不敏感，把命令串参数名一起改坏（2026-12-02 实战）
+
+- **当时以为**：ffmpeg 报 `Error applying option 'fon56ize' to filter 'drawtext': Option not found`
+  是滤镜语法写错了，往 ffmpeg 侧排查。
+- **实际是**：PowerShell 的 `-replace` **默认不区分大小写**（等价 `-ireplace`）。占位符 `TS`
+  连带命中命令串里的参数名：`-replace 'TS','56'` 把 `fontsize=22` 改成 `fon56ize=22`；
+  `fontfile` 路径里含 `ts` 也会被改。
+- **复现**：`'x=6:y=3:fontsize=22' -replace 'TS','56'` → `x=6:y=3:fonsze...`（`fon56ize`）。
+- **对策**（三种，实测都有效）：
+  ① `-creplace`（区分大小写）；② 占位符用 `__TS__` / `%%TS%%` 这类不会与参数名撞车的形式；
+  ③ `.Replace('__TS__', "$t")`（.NET 方法，恒区分大小写）。
+- **教训**：所有「PowerShell 里拼好命令串再替换占位符」的场景都会中招，不限于 ffmpeg
+  （curl 请求头、docker run 参数、commit message 模板）；报错指向「工具不认识的选项」时，
+  先怀疑占位符替换把参数名改了，别往工具自身 bug 方向排查。
+
+## 15 grep 可能是壳函数：三种引擎并存，别赌调用形态（2026-12-03 实战）
+
+- **当时以为**：`grep` 不行就用 `/usr/bin/grep` 绕开——后者总该是真 GNU grep。
+- **实际是**：ZCode 等 agent 宿主会向 bash 注入 `grep()` **shell 函数**（内部按参数路由到自带
+  ugrep.exe），而 `/usr/bin/grep` 实测**也是 ugrep 链接**——含引号的模式 `[^\"]` 两种形态都报
+  `invalid argument -d ACTION` 类错。同一命令带不带绝对路径，命中的是**第三种引擎**。
+- **正解**：复杂模式/JSON 解析**不经任何 grep**——独立脚本文件，或管道喂
+  `node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{...JSON.parse(s)...})'`；
+  简单行过滤用 `/usr/bin/grep` 且模式避开引号类字符。检查器脚本跨宿主迁移时，grep 语义会漂移。
+- **教训**：`which grep` 只能看到二进制/别名，看不到 shell 函数——`type grep`（bash 内建）才照得全。
+
+## 16 Windows 原生二进制读不了 MSYS /tmp 落盘产物（2026-12-03 实战）
+
+- **当时以为**：`curl -o /tmp/x.json` 落盘成功（MSYS /tmp 映射宿主 Temp），随后
+  `node -e "require('/tmp/x.json')"` 能读。
+- **实际是**：MODULE_NOT_FOUND——node 是 Windows 二进制，拿到字面 `/tmp/…` 按当前盘根解析；
+  MSYS 的路径改写只发生在 **bash → 程序的参数层**，curl 收到什么写什么，node 读到字面路径。
+- **正解**：①管道喂 stdin，零临时文件：
+  `curl -s URL | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{console.log(JSON.parse(s).field)})'`；
+  ②或 `cygpath -w /tmp/x.json` 转成 Windows 形态再传给 node。
+- **教训**：与案例 5 同根（MSYS 虚拟路径），本条是它的**数据流形态**——「写成功」不等于「读得到」，
+  生产者与消费者有一边是 Windows 原生二进制时，临时文件路径要么 cygpath 转形、要么不过文件。
+
+## 17 PowerShell 内联 python：转义坑的禁/可判据（2026-12-03 实战）
+
+- **当时以为**：`python -c` 里的正则报 `SyntaxError: (value error) invalid syntax` 是代码写错，
+  反复改 Python 代码。
+- **实际是**：PowerShell 解析层先吃掉了 `r"(?:src|href)=["\x27]…"` 里的引号/反斜杠组合，
+  Python 收到的根本不是原码——报错位置与真实病因错位，第二次排查成本高于第一次。
+- **禁**（出现任一就别内联）：正则字符类、嵌套同种引号、`$` 变量展开目标、`%` 环境变量。
+- **可**（实测安全形态）：单层双引号包裹 + 内层单引号 + `r''` 原始路径，代码只有简单调用：
+  ```powershell
+  python -c "import hashlib,pathlib;print(hashlib.sha256(pathlib.Path(r'某目录/文件.html').read_bytes()).hexdigest())"
+  ```
+- **正解**：含转义敏感内容的代码一律落 `%TEMP%\<name>.py` 再 `python <path>`；批量临时脚本
+  （10+ 个签名/部署/校验）也全落 `%TEMP%` 单一职责逐个跑，失败只重跑那一个，stderr 完整保留，
+  收尾批量删除——同名前缀残骸会让下次误读旧内容，排查极具误导性。
+- **教训**：转义问题的报错永远「看起来像语法错」，先怀疑参数层被改写（同案例 3），再怀疑代码。
+
+## 18 可复用模块的顶层不许有副作用（2026-12-03 实战）
+
+- **当时以为**：想复用某脚本里的 `call()` 函数，`import` 它就好。
+- **实际是**：import 即执行——该文件顶层有 `print(...)` 和签名请求，导入瞬间打印、发请求、
+  报错误栈，只想借函数却跑了整个脚本。
+- **正解**：需要被 import 的文件，执行逻辑放函数、顶层只留常量与定义、入口包
+  `if __name__ == '__main__':`。临时脚本与可复用模块是两种形态，别混用。
+- **教训**：报错栈指向的行是「模块顶层」时，先看是不是 import 副作用，不是那行代码本身的错。

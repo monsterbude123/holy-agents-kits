@@ -34,6 +34,9 @@ ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)
 QUOTE_LEN = 240
 OVERFETCH = 4      # 过取倍数：过滤前多取 top*4 倍
 OVERFETCH_MIN = 20  # 过取下限：top 小时也保证候选池够大
+# 两腿边界：关键词腿的目录跳过集，必须与 ingest.SKIP_DIRS 同集（tests/test_leg_parity.py 机械对账）。
+# 曾因单边多跳 "study/" 造成 media-study 产物只进向量腿的静默不一致（2026-12 实测）。
+LEG_SKIP_DIRS = {".kb", ".docmap", ".git", "node_modules", "images"}
 
 
 def load_env_file(path: Path) -> None:
@@ -298,11 +301,10 @@ def docmap_hits(kb_root: Path, query: str) -> list[dict]:
 def corpus_headings(kb_root: Path) -> list[dict]:
     """扫 KB 树的 md 文件取标题（含行号）——关键词腿的数据源；上限 2000 文件防无界扫描。"""
     out: list[dict] = []
-    # 不跳 study/：向量腿（ingest）索引全树，关键词腿同边界——两腿对同一棵树给一致的覆盖，
-    # 任何一边多跳一个目录都会造成「向量腿能中、关键词腿无命中」的静默不一致
-    skip = {".kb", ".docmap", ".git", "node_modules", "images"}
+    # LEG_SKIP_DIRS 必须与 ingest.SKIP_DIRS 同集（tests/test_leg_parity.py 机械对账）——
+    # 两腿对同一棵树给一致的覆盖，任何一边多跳一个目录都会造成「向量腿能中、关键词腿无命中」的静默不一致
     for path in sorted(kb_root.rglob("*.md")):
-        if any(part in skip for part in path.parts):
+        if any(part in LEG_SKIP_DIRS for part in path.parts):
             continue
         if len(out) >= 2000:
             break

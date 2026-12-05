@@ -27,7 +27,9 @@
 3) 审核新增提交：读 <状态目录>/last-reviewed-commit.txt；不存在（首次启动）→ 审核最新 20 条 commit；
    存在 → git log <该commit id>..HEAD --oneline，有输出才审。审核用 ponytail-review（读 diff 及其触及的
    全部代码），报告写入 <状态目录>/review-reports/<日期>-<HEAD短hash>.md；报告 Must fix 属于本轮自己修的
-   issue 立即按第 2 步闭环，不属于的只记录不改。审核完成后把当前 HEAD 完整 commit id 覆写写入
+   issue 立即按第 2 步闭环；不属于的 Must/Should 当轮逐条自动开 GitHub issue（gh issue create，正文带
+   来源报告路径、发现摘要、最小修复建议与不修后果），由后续轮次闭环——不再只记录不改；Nice 留报告。
+   审核完成后把当前 HEAD 完整 commit id 覆写写入
    last-reviewed-commit.txt；无新提交则不动该文件。
 
 铁律：禁止 release/发版（须用户确认收敛后手动做）；禁止改写 git 历史、禁止 force push；
