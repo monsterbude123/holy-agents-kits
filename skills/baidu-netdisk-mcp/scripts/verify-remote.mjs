@@ -7,7 +7,7 @@
 //
 // 用法：
 //   node scripts/verify-remote.mjs [--dir=<台账目录>] [--root=/apps/bdpan/model-backup]
-//   退出码：0 = 逐条对得上；1 = 有缺失或大小不符；2 = 台账/远端读不到
+//   退出码：0 = 逐条对得上；1 = 有缺失/大小不符/没扫全；2 = 台账/远端读不到
 //
 // 删本地原件之前，这一关必须过。
 
@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from './args.mjs';
 import { resolveToken, listDir } from './xpan-api.mjs';
+import { base, groupEntries, pickRepresentative, matchExpect } from './ledger.mjs';
 
 const opt = parseArgs(process.argv.slice(2));
 const ROOT = opt.root || '/apps/bdpan/model-backup';
@@ -27,23 +28,27 @@ if (!existsSync(ledgerFile)) {
   process.exit(2);
 }
 
-const base = (p) => String(p || '').replace(/\.\d{3}$/, '');
-
 // ---- 远端整棵树（有界：深度 4、每目录 ≤ 4000 项、全局 ≤ 5000 文件） ----
+// #78：listDir 带 start **真翻页**——旧实现每轮重拉第一页，>100 项目录只会看到前 100 项、
+// 其余全报「缺失」（verify 永假失败、prune 被误拦）。任何上限被撞到都**明报「未扫全」**，
+// 不许静默截断装成「缺失」。
 const remote = new Map();
 const MAX_DEPTH = 4, MAX_PER_DIR = 4000, MAX_FILES = 5000;
+const truncated = [];
 async function walk(dirPath, depth, rel) {
-  if (depth > MAX_DEPTH || remote.size >= MAX_FILES) return;
-  let items = [], page = 1;
+  if (depth > MAX_DEPTH) { truncated.push(`深度超限未下钻：${rel || dirPath}`); return; }
+  if (remote.size >= MAX_FILES) { truncated.push(`全局文件数超上限：${rel || dirPath} 起未扫`); return; }
+  let items = [], start = 0;
   while (true) {
-    const batch = await listDir(token, dirPath, 100);
+    const batch = await listDir(token, dirPath, 100, start);
     if (!batch.length) break;
     items.push(...batch);
     if (batch.length < 100) break;
-    if (++page * 100 > MAX_PER_DIR) break;
+    start += batch.length;
+    if (items.length >= MAX_PER_DIR) { truncated.push(`单目录超 ${MAX_PER_DIR} 项：${rel || dirPath}（其后未扫）`); break; }
   }
   for (const it of items) {
-    if (remote.size >= MAX_FILES) break;
+    if (remote.size >= MAX_FILES) { truncated.push(`全局文件数超上限：${rel || dirPath} 其余未记`); break; }
     const p = it.path || `${dirPath}/${it.server_filename}`;
     const r = rel ? `${rel}/${it.server_filename}` : it.server_filename;
     // openapi 的 list 用 isdir（0/1）标目录 —— 用错字段就不会下钻（实测踩过）
@@ -57,41 +62,28 @@ let token;
 try { token = resolveToken(); } catch (e) { say(`拿不到 token: ${e.message}`); process.exit(2); }
 try { await walk(ROOT, 1, ''); } catch (e) { say(`读远端失败: ${e.message}`); process.exit(2); }
 
-// ---- 台账期望（同一 base 的多条取「真传过字节」的那条） ----
+// ---- 台账期望（选代表与 sync-table / prune-local 共用 ledger.mjs 同一把尺子） ----
+const { groups, bad } = groupEntries(readFileSync(ledgerFile, 'utf8').split('\n'), (e) => (e && e.remote) ? base(e.remote) : null);
 const expect = new Map();
-let bad = 0;
-for (const line of readFileSync(ledgerFile, 'utf8').split('\n')) {
-  if (!line.trim()) continue;
-  let e; try { e = JSON.parse(line.replace(/^﻿/, '')); } catch { bad++; continue; }
-  if (!e || !e.remote) continue;
-  const k = base(e.remote);
-  const real = (e.upload_speed_bps || 0) > 0 && !e.upload_skipped;
-  const cur = expect.get(k);
-  if (!cur || (real && !(cur.upload_speed_bps > 0 && !cur.upload_skipped))) expect.set(k, e);
-}
+for (const [k, list] of groups) expect.set(k, pickRepresentative(list));
 if (bad) say(`[warn] 台账有 ${bad} 行解析失败（已跳过）`);
 
 const totalRemote = [...remote.values()].reduce((a, b) => a + b, 0);
 say(`远端 ${ROOT}：${remote.size} 个文件，合计 ${(totalRemote / 1073741824).toFixed(2)} GiB`);
 
-let expectBytes = 0;
-const missing = [], mismatch = [];
-for (const [k, e] of expect) {
-  expectBytes += e.bytes || 0;
-  const rel = k.startsWith(ROOT + '/') ? k.slice(ROOT.length + 1) : k;
-  const parts = [...remote.keys()].filter((r) => r === rel || (r.startsWith(rel + '.') && /^\.\d{3}$/.test(r.slice(rel.length))));
-  if (!parts.length) { missing.push(k); continue; }
-  const got = parts.reduce((a, p) => a + remote.get(p), 0);
-  if (got !== e.bytes) mismatch.push({ k, want: e.bytes, got });
+const { missing, mismatch, expectBytes } = matchExpect(remote, expect, ROOT);
+if (truncated.length) {
+  say(`[warn] 远端没扫全（${truncated.length} 处截断）——以下结论只覆盖扫到的部分：`);
+  for (const t of truncated) say(`  ${t}`);
 }
 say(`台账期望：${expect.size} 个模型，合计 ${(expectBytes / 1073741824).toFixed(2)} GiB`);
 say(`缺失：${missing.length}` + (missing.length ? ' → ' + missing.map((m) => m.split('/').pop()).join(', ') : ' ✓'));
 say(`大小不符：${mismatch.length}` + (mismatch.length ? ' → ' + mismatch.map((m) => m.k.split('/').pop() + `(${m.want}≠${m.got})`).join(', ') : ' ✓'));
 
-const ok = missing.length === 0 && mismatch.length === 0;
+const ok = missing.length === 0 && mismatch.length === 0 && truncated.length === 0;
 say(ok ? '✅ 远端与台账逐条对得上' : '❌ 有出入 —— 先别删本地');
 process.stdout.write(JSON.stringify({
   ok, command: 'verify-remote',
-  data: { root: ROOT, remote_files: remote.size, remote_bytes: totalRemote, expected: expect.size, expected_bytes: expectBytes, missing, mismatch },
+  data: { root: ROOT, remote_files: remote.size, remote_bytes: totalRemote, expected: expect.size, expected_bytes: expectBytes, missing, mismatch, truncated },
 }) + '\n');
 process.exit(ok ? 0 : 1);

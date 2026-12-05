@@ -155,9 +155,12 @@ export async function downloadLink(token, fsid) {
   return { dlink: d.toString(), size: Number(item.size || 0), netdiskMd5: item.md5, path: item.path, name: item.server_filename };
 }
 
-// 列目录
-export async function listDir(token, dir, limit = 100) {
-  const r = await xpanGet(token, '/xpan/file?method=list', { dir, order: 'name', limit: String(limit) });
+// 列目录。#78：limit 之外还要支持 start 偏移——旧调用只拉第一页，>limit 的目录
+// 调用方拿不到后续页（verify-remote 曾因此把 >100 项目录的后台项全报成「缺失」）。
+export async function listDir(token, dir, limit = 100, start = 0) {
+  const params = { dir, order: 'name', limit: String(limit) };
+  if (start > 0) params.start = String(start);
+  const r = await xpanGet(token, '/xpan/file?method=list', params);
   return r.list || [];
 }
 

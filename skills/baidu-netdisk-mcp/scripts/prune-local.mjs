@@ -16,15 +16,22 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync, unlinkSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { parseArgs, human } from './args.mjs';
+import { pickRepresentative, isRealTransfer, groupEntries, collectPruneTargets } from './ledger.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const opt = parseArgs(process.argv.slice(2));
-const yes = !!opt.yes;
+// #81：--yes 只认裸写。parseArgs 会把 --yes=false 收成字符串 'false'（truthy），
+// 旧实现 !!opt.yes 直接真删——「想关确认」变成「开删除」，破坏性开关不许这种歧义。
+if (opt.yes !== undefined && opt.yes !== true) {
+  say('用法错误：--yes 只能裸写（不接受 --yes=false/--yes=true 等带值形态）');
+  process.exit(2);
+}
+const yes = opt.yes === true;
 const dir = resolve(opt.dir || process.env.MODEL_BACKUP_WORK || '.');
 const ledgerFile = join(dir, 'ledger.jsonl');
 const say = (...a) => process.stderr.write(a.map(String).join(' ') + '\n');
@@ -48,26 +55,17 @@ if (v.stderr) process.stderr.write(v.stderr);
 let vp = null; try { vp = JSON.parse((v.stdout || '').trim().split('\n').pop() || '{}'); } catch {}
 if (!vp || vp.ok !== true) { say('❌ 远端与台账对不上 —— 一个都不删'); process.exit(1); }
 
-// ---- 收集待删对象：台账里「真传过字节」的模型的**全部文件**（本体 + 同名附件） ----
+// ---- 收集待删对象：代表记录（真传过的最后一条，与 verify/sync-table 同一把尺子，#79）----
+// 的**全部文件**（本体 + 同名附件）。代表没真传过 = 第③关不过，这个模型不许删。
+const { groups, bad } = groupEntries(readFileSync(ledgerFile, 'utf8').split('\n'), (e) => (e && e.model && e.files) ? e.model : null);
 const models = new Map();
-let bad = 0;
-for (const line of readFileSync(ledgerFile, 'utf8').split('\n')) {
-  if (!line.trim()) continue;
-  let e; try { e = JSON.parse(line.replace(/^﻿/, '')); } catch { bad++; continue; }
-  if (!e || !e.model || !e.files) continue;
-  if ((e.upload_speed_bps || 0) <= 0 && !e.upload_skipped) continue;  // 没真传过的记录不算
-  models.set(e.model, e);
+for (const [k, list] of groups) {
+  const rep = pickRepresentative(list);
+  if (rep && isRealTransfer(rep)) models.set(k, rep);
 }
 if (bad) say(`[warn] 台账有 ${bad} 行解析失败（已跳过）`);
 
-const targets = [];
-for (const [model, e] of models) {
-  if (opt.model && resolve(model) !== resolve(opt.model)) continue;
-  for (const rec of e.files) {
-    const p = join(dirname(model), rec.original);
-    if (existsSync(p)) targets.push({ p, rec, model });
-  }
-}
+const targets = collectPruneTargets(models, opt.model, existsSync);
 if (!targets.length) { say('没有可删的本地文件（模型可能已经清过了）'); process.exit(0); }
 
 // ---- ②③ 逐个核对 sha256 ----

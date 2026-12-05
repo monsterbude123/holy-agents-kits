@@ -36,6 +36,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, num, human } from './args.mjs';
 import { sha256File } from './hashes.mjs';
+import { pickRepresentative } from './ledger.mjs';
 
 // 解析可执行文件：Windows 上 Node 的 spawn 不走 shell，PATH 里的 shell 包装脚本
 // （如用户主目录下的 bin/zip 包装脚本）无法被 spawnSync 执行 —— 必须指向真实的 .exe。
@@ -765,19 +766,21 @@ function cmdSyncTable() {
   // 选哪条要看**远端现在到底是什么字节**：
   //   真传过的（upload_speed_bps > 0）才是远端那份；
   //   速度为 0 = 传输层发现远端已有同尺寸文件、**根本没传** → 远端还是上次那份字节。
-  // 所以优先选「真传过」的记录，而不是单纯取最后一条。
+  // 所以选「真传过」的记录；多次真传取最后一条（远端字节 = 最近一次真实上传）。
+  // 选代表统一走 ledger.mjs 的 pickRepresentative —— 与 verify-remote / prune-local 同一把尺子（#79）。
   const base = (p) => String(p || '').replace(/\.\d{3}$/, '');
-  const best = new Map();
+  const groups = new Map();
   let bad = 0;
   for (const line of readFileSync(f, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     const e = parseLedgerLine(line, () => bad++);
     if (!e || !e.remote) continue;
     const key = base(e.remote);
-    const real = (e.upload_speed_bps || 0) > 0 && !e.upload_skipped;
-    const cur = best.get(key);
-    if (!cur || (real && !(cur.upload_speed_bps > 0 && !cur.upload_skipped))) best.set(key, e);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
   }
+  const best = new Map();
+  for (const [key, list] of groups) best.set(key, pickRepresentative(list));
   // 解析失败的行 = 台账里那一条记录没被看见 → 必须报出来，不能静默
   if (bad) say(`[warn] 台账有 ${bad} 行解析失败（已跳过）—— 这几条记录没进表，检查一下台账文件`);
   const rows = [...best.values()].map((e) => ({

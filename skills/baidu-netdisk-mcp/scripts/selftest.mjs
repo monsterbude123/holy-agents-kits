@@ -481,5 +481,34 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   rmSync(dir, { recursive: true, force: true });
 }
 
+// ---- ledger.mjs：三道关共用的台账纯函数（#79 选代表统一 / #80 纯函数回归） ----
+{
+  const { pickRepresentative, isRealTransfer, groupEntries, matchExpect, collectPruneTargets } = await import('./ledger.mjs');
+  const mk = (over) => ({ ts: 't0', remote: '/r/m.zip', model: 'D:\\m\\m.safetensors', files: [{ original: 'm.safetensors', sha256: 's1' }], bytes: 100, upload_speed_bps: 10, ...over });
+
+  eq('代表：单条真传', pickRepresentative([mk({})]).ts, 't0');
+  eq('代表：真传后再跳过（重迁同尺寸没传）→ 仍选真传那条', pickRepresentative([mk({ ts: 't0' }), mk({ ts: 't1', upload_speed_bps: 0, upload_skipped: true })]).ts, 't0');
+  eq('代表：两次真传 → 取最后一条（远端 = 最近一次上传）', pickRepresentative([mk({ ts: 't0' }), mk({ ts: 't1' })]).ts, 't1');
+  eq('代表：全是 skipped → 取最后一条', pickRepresentative([mk({ ts: 't0', upload_speed_bps: 0, upload_skipped: true }), mk({ ts: 't1', upload_speed_bps: 0, upload_skipped: true })]).ts, 't1');
+  eq('代表：空组 → null', pickRepresentative([]), null);
+  eq('isRealTransfer：skipped 不算真传', isRealTransfer(mk({ upload_speed_bps: 0, upload_skipped: true })), false);
+
+  const { groups, bad } = groupEntries(['{"model":"m","files":[]}', '{broken', '', '   ', '{"remote":"/r/x.zip"}'], (e) => (e && e.model) ? e.model : null);
+  eq('分组：坏行计数不静默', bad, 1);
+  eq('分组：缺键行不进组', groups.size, 1);
+
+  const expect = new Map([['/r/m.zip', mk({ bytes: 100 })]]);
+  const r1 = matchExpect(new Map([['m.zip', 60], ['m.zip.001', 40]]), expect, '/r');
+  eq('匹配：本体+分片求和 → 无缺失', r1.missing.length, 0);
+  eq('匹配：本体+分片求和 → 无不符', r1.mismatch.length, 0);
+  eq('匹配：缺分片 → 大小不符', matchExpect(new Map([['m.zip', 50]]), expect, '/r').mismatch.length, 1);
+  eq('匹配：整键缺失 → missing', matchExpect(new Map(), expect, '/r').missing.length, 1);
+
+  const models = new Map([['D:\\m\\m.safetensors', mk({})]]);
+  eq('prune 清单：存在即入列', collectPruneTargets(models, null, () => true).length, 1);
+  eq('prune 清单：模型过滤', collectPruneTargets(models, 'D:\\other\\x.safetensors', () => true).length, 0);
+  eq('prune 清单：文件不存在不入列', collectPruneTargets(models, null, () => false).length, 0);
+}
+
 console.log(`${failed ? 'FAIL' : 'OK'}：${passed} 通过，${failed} 失败`);
 process.exit(failed ? 1 : 0);
