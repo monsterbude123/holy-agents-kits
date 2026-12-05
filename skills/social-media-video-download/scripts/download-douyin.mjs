@@ -218,27 +218,37 @@ async function streamToFile(url, filePath, headers = {}, label = "") {
   if (!res.ok) throw new Error(`下载失败：HTTP ${res.status}`);
   if (!res.body) throw new Error("下载失败：响应无内容流");
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const out = fs.createWriteStream(filePath);
-  const writer = res.body.getReader();
-  const hash = createHash("sha256");
-  let bytes = 0;
-  let nextReport = 10 * 1024 * 1024;
-  while (true) {
-    const { done, value } = await writer.read();
-    if (done) break;
-    bytes += value.byteLength;
-    hash.update(Buffer.from(value));
-    if (label && bytes >= nextReport) {
-      log(`${label} 已下 ${Math.round(bytes / 1024 / 1024)} MB`);
-      nextReport += 10 * 1024 * 1024;
+  // #85：先写 .part，成功后 rename——中断残留的是 .part 半截文件，
+  // 不会被「已存在跳过」误当完整产物，sidecar 也不会记到截断文件的 sha256。
+  const partPath = `${filePath}.part`;
+  try {
+    const out = fs.createWriteStream(partPath);
+    const writer = res.body.getReader();
+    const hash = createHash("sha256");
+    let bytes = 0;
+    let nextReport = 10 * 1024 * 1024;
+    while (true) {
+      const { done, value } = await writer.read();
+      if (done) break;
+      bytes += value.byteLength;
+      hash.update(Buffer.from(value));
+      if (label && bytes >= nextReport) {
+        log(`${label} 已下 ${Math.round(bytes / 1024 / 1024)} MB`);
+        nextReport += 10 * 1024 * 1024;
+      }
+      if (!out.write(Buffer.from(value))) {
+        await new Promise((r) => out.once("drain", r));
+      }
     }
-    if (!out.write(Buffer.from(value))) {
-      await new Promise((r) => out.once("drain", r));
-    }
+    out.end();
+    await new Promise((r) => out.on("close", r));
+    const sha256 = hash.digest("hex");
+    fs.renameSync(partPath, filePath);
+    return { bytes, sha256 };
+  } catch (e) {
+    try { fs.rmSync(partPath, { force: true }); } catch { /* 清理失败不掩埋原错 */ }
+    throw e;
   }
-  out.end();
-  await new Promise((r) => out.on("close", r));
-  return { bytes, sha256: hash.digest("hex") };
 }
 
 // 清理同 profile 的残留 Chrome 实例：上一次 --keep-browser 或异常退出留下的
