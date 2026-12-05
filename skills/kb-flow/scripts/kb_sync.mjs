@@ -115,3 +115,12 @@ export function pruneBuckets(buckets, keep = 10) {
 export function bucketDirFor(remoteBase, bucket) {
   return `/apps/bdpan/${remoteBase}/${bucket}`;
 }
+
+/** 同日桶覆盖裁决：桶语义=当日可变快照（每天至多一桶），同日重同步应把桶带到当日最终态。
+ *  transfer.mjs 拒绝覆盖（同名不同大小直接抛错）是**引擎层安全属性**，桶语义归编排层——
+ *  只对「今天自己的桶」+「同名文件但大小不同」这一类护栏错误放行删后重传；
+ *  历史桶（过往日期）与其它错误一律不覆盖。
+ *  出处：2026-12-06 首次同日二次同步，_manifest.json 撞早晨已传中间态（远端 3899B ≠ 本地 4262B）。 */
+export function shouldSameDayOverwrite(bucket, errText, today = bucketId()) {
+  return bucket === today && /同名文件但大小不同/.test(String(errText));
+}

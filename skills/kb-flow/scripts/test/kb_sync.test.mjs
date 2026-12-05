@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   validateTask, parseTasks, bucketId, scanBackupFiles, diffState,
-  remotePathFor, pruneBuckets, bucketDirFor,
+  remotePathFor, pruneBuckets, bucketDirFor, shouldSameDayOverwrite,
 } from '../kb_sync.mjs';
 
 describe('kb_sync 任务层', () => {
@@ -66,5 +66,20 @@ describe('kb_sync 任务层', () => {
     assert.equal(remotePathFor('kb-backup/Web采集', '2026-11-29', 'a/b.zip'), '/apps/bdpan/kb-backup/Web采集/2026-11-29/a/b.zip');
     assert.equal(bucketDirFor('kb-backup/知识库', '2026-11-29'), '/apps/bdpan/kb-backup/知识库/2026-11-29');
     assert.match(bucketId(), /^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('同日桶覆盖裁决：只对今天桶 + 同名不同大小护栏错误放行，其余一律不放', () => {
+    const guardErr = '远端已存在同名文件但大小不同（远端 3899B ≠ 本地 4262B）——直接上传会被网盘改名';
+    const today = bucketId();
+    // 今天桶 + 护栏错误 → 放行（删后重传一次）
+    assert.equal(shouldSameDayOverwrite(today, guardErr), true);
+    assert.equal(shouldSameDayOverwrite(today, guardErr, '2026-12-06'), true);
+    // 其它错误（网络/配额/路径）不放
+    assert.equal(shouldSameDayOverwrite(today, '上传失败: 网络超时'), false);
+    assert.equal(shouldSameDayOverwrite(today, ''), false);
+    // 历史桶不放（过往桶是不可变快照）
+    assert.equal(shouldSameDayOverwrite('2026-12-05', guardErr, '2026-12-06'), false);
+    // 错误文本非字符串也不崩
+    assert.equal(shouldSameDayOverwrite(today, null), false);
   });
 });

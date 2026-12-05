@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { scanCorpus, readManifest, buildStatus, buildList, verifyCorpus, assembleDoctor } from './kb_ops.mjs';
-import { validateTask, parseTasks, scanBackupFiles, diffState, remotePathFor, pruneBuckets, bucketDirFor, bucketId } from './kb_sync.mjs';
+import { validateTask, parseTasks, scanBackupFiles, diffState, remotePathFor, pruneBuckets, bucketDirFor, bucketId, shouldSameDayOverwrite } from './kb_sync.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = dirname(SCRIPTS_DIR);
@@ -245,27 +245,50 @@ async function runSyncTask(task, dry) {
 
   // 上传（baidu-netdisk-mcp transfer.mjs：分片/续传/sha256；stdout 单行 JSON 信封）
   const { spawnSync } = await import('node:child_process');
+  const { writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
   let ok = 0;
   const uploads = [...changed.map((f) => ({ ...f, abs: f.abs })), { rel: '_manifest.json', content: manifest }];
-  for (const f of uploads) {
-    const remote = remotePathFor(task.remote_base, bucket, f.rel);
-    let r;
+  const uploadOnce = (f, remote) => {
+    let file = f.abs;
+    let tmp;
     if (f.content) {
-      const { writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
-      const { tmpdir } = await import('node:os');
-      const tmp = mkdtempSync(join(tmpdir(), 'kb-sync-'));
-      const tmpFile = join(tmp, '_manifest.json');
-      writeFileSync(tmpFile, JSON.stringify(f.content, null, 1), 'utf8');
-      r = spawnSync(process.execPath, [TRANSFER_MJS(), 'upload', `--file=${tmpFile}`, `--remote=${remote}`, '--retry=2'], { encoding: 'utf8', timeout: 300_000, windowsHide: true });
-      rmSync(tmp, { recursive: true, force: true });
-    } else {
-      r = spawnSync(process.execPath, [TRANSFER_MJS(), 'upload', `--file=${f.abs}`, `--remote=${remote}`, '--retry=2'], { encoding: 'utf8', timeout: 300_000, windowsHide: true });
+      tmp = mkdtempSync(join(tmpdir(), 'kb-sync-'));
+      file = join(tmp, '_manifest.json');
+      writeFileSync(file, JSON.stringify(f.content, null, 1), 'utf8');
     }
+    const r = spawnSync(process.execPath, [TRANSFER_MJS(), 'upload', `--file=${file}`, `--remote=${remote}`, '--retry=2'], { encoding: 'utf8', timeout: 300_000, windowsHide: true });
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
+    return r;
+  };
+  const envelopeOf = (r) => {
     const line = (r.stdout || '').split('\n').filter((l) => l.trim().startsWith('{')).pop();
     let parsed = null;
     try { parsed = line && JSON.parse(line); } catch { /* 信封解析失败按原始退出码判定 */ }
-    if (r.status !== 0 || !parsed || parsed.ok === false) {
-      log(`✗ 上传失败: ${f.rel} — ${(parsed && parsed.error) || (r.stderr || '').trim().split('\n').slice(-2).join(' ')}`);
+    return {
+      failed: r.status !== 0 || !parsed || parsed.ok === false,
+      errText: (parsed && parsed.error) || (r.stderr || '').trim().split('\n').slice(-2).join(' '),
+    };
+  };
+  for (const f of uploads) {
+    const remote = remotePathFor(task.remote_base, bucket, f.rel);
+    let r = uploadOnce(f, remote);
+    let env = envelopeOf(r);
+    if (env.failed && shouldSameDayOverwrite(bucket, env.errText)) {
+      // 同日桶=当日可变快照（每天至多一桶）：重同步应把桶带到当日最终态。
+      // transfer.mjs 拒绝覆盖是引擎层安全属性（防网盘静默改名），桶语义归本层——
+      // 删掉当天早前上传的中间态再重传一次（只对今天桶、只对这一类护栏错误、只补一次）。
+      log(`  · 同日桶覆盖: ${f.rel} 删远端中间态后重传`);
+      const rm = spawnSync('bdpan', ['rm', `${task.remote_base}/${bucket}/${f.rel}`, '-f', '--json', '--auth-confirmed'], { encoding: 'utf8', timeout: 120_000, windowsHide: true, shell: true });
+      if (rm.status === 0) {
+        r = uploadOnce(f, remote);
+        env = envelopeOf(r);
+      } else {
+        env.errText = `同日桶删远端中间态失败（bdpan rm exit=${rm.status}）：${env.errText}`;
+      }
+    }
+    if (env.failed) {
+      log(`✗ 上传失败: ${f.rel} — ${env.errText}`);
       return false; // 中途失败：不动 state（下次全量补齐），已传对象留在桶内无害
     }
     ok++;
