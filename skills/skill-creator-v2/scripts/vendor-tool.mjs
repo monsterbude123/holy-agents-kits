@@ -568,11 +568,22 @@ async function update(vendorDir, ref, apply) {
     }
   } catch (e) {
     const restore = current ? [...synced, current] : synced;
+    // #86：还原本身也要二次保护——还原时 cpSync 再失败不能中断剩余包还原、更不能报「已还原」
+    const failed = [];
     for (const { p, bak, hadOld } of restore) {
-      rmSync(p.dst, { recursive: true, force: true });
-      if (hadOld && existsSync(bak)) cpSync(bak, p.dst, { recursive: true });
+      try {
+        rmSync(p.dst, { recursive: true, force: true });
+        if (hadOld && existsSync(bak)) cpSync(bak, p.dst, { recursive: true });
+      } catch (re) {
+        failed.push(`${p.name}: ${re.message}`);
+      }
     }
-    throw new Error(`载荷同步失败，已还原 ${restore.length} 个包到更新前状态：${e.message}`);
+    throw new Error(
+      `载荷同步失败：${e.message}` +
+      (failed.length
+        ? `；还原时 ${failed.length} 个包二次失败（装机副本需手工处理）：\n  ` + failed.join('\n  ')
+        : `；已还原 ${restore.length} 个包到更新前状态`),
+    );
   }
 
   // 上游 tree 是 blob_sha1 的**权威来源**（本地算的不能自证）
