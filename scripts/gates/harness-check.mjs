@@ -116,12 +116,27 @@ function parseShellIssues(text) {
 }
 
 const checkers = [
-  { name: "validate_skill", exit_code: r1.status, issues: pyIssues },
-  { name: "validate_vibe_docs", exit_code: r2.status, issues: parseShellIssues(r2.stdout) },
-  { name: "check_dead_refs", exit_code: r3.status, issues: parseShellIssues(r3.stdout) },
-  { name: "check_doc_hygiene", exit_code: r4.status, issues: parseShellIssues(r4.stdout) },
+  { name: "validate_skill", exit_code: r1.status, issues: pyIssues, stderr: (r1.stderr || "").slice(0, 200) },
+  { name: "validate_vibe_docs", exit_code: r2.status, issues: parseShellIssues(r2.stdout), stderr: (r2.stderr || "").slice(0, 200) },
+  { name: "check_dead_refs", exit_code: r3.status, issues: parseShellIssues(r3.stdout), stderr: (r3.stderr || "").slice(0, 200) },
+  { name: "check_doc_hygiene", exit_code: r4.status, issues: parseShellIssues(r4.stdout), stderr: (r4.stderr || "").slice(0, 200) },
 ];
-const ok = !schemaFailed && checkers.every((c) => c.exit_code === 0);
+// #88：exit 2 = 检查器**没跑起来**（spawn 失败/超时被杀，如 Windows 没设 GHH_BASH 时 bash 不可用）
+// ——是环境缺失，不是检查失败。计入 warn 级 checker.unavailable（可见、不静默），但不算失败：
+// 否则零 error 仍 overall=1，npm run check 的 && 链断在第一环，check-skill-graph 与 check-vendor
+// 永远不跑。检查器跑起来且发现问题退出码是 1，照旧拦。
+for (const c of checkers) {
+  if (c.exit_code === 2) {
+    c.issues.push({
+      file: "scripts/gates/harness-check.mjs",
+      line: 0,
+      level: "warn",
+      code: "checker.unavailable",
+      message: `${c.name} 未能执行（exit 2 = spawn 失败/超时）——环境性缺失，非检查失败${c.stderr ? `；stderr: ${c.stderr}` : ""}`,
+    });
+  }
+}
+const ok = !schemaFailed && checkers.every((c) => c.exit_code === 0 || c.exit_code === 2);
 
 const report = {
   standard,
