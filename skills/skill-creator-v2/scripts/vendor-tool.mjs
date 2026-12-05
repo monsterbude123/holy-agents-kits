@@ -42,7 +42,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  rmSync, writeFileSync,
+  renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -546,12 +546,33 @@ async function update(vendorDir, ref, apply) {
     return { applied: false, target_ref: targetRef, target_commit: commit, plan };
   }
 
-  for (const p of plan) {
-    if (p.status === 'missing_upstream') continue;
-    const src = join(skillsRoot, p.pkg_name);
-    rmSync(p.dst, { recursive: true, force: true });
-    cpSync(src, p.dst, { recursive: true });
-    log('已同步：', p.name);
+  // #86：逐包**先备份再换**——旧实现 rmSync 先删后拷、无备份回滚，中途失败
+  // 载荷半新半旧（可检测不可回滚）；装机副本无 git，只能整包重装。
+  // 任何一包拷贝失败：把已同步的包（含失败中的那包）从备份整体还原后抛错，不留半成品。
+  const backupDir = join(tmp, 'backup');
+  mkdirSync(backupDir, { recursive: true });
+  const synced = [];
+  let current = null;
+  try {
+    for (const p of plan) {
+      if (p.status === 'missing_upstream') continue;
+      const src = join(skillsRoot, p.pkg_name);
+      const bak = join(backupDir, `${synced.length}_${p.name.replace(/[^a-z0-9._-]/gi, '_')}`);
+      if (existsSync(p.dst)) cpSync(p.dst, bak, { recursive: true });
+      current = { p, bak, hadOld: existsSync(p.dst) };
+      rmSync(p.dst, { recursive: true, force: true });
+      cpSync(src, p.dst, { recursive: true });
+      synced.push(current);
+      current = null;
+      log('已同步：', p.name);
+    }
+  } catch (e) {
+    const restore = current ? [...synced, current] : synced;
+    for (const { p, bak, hadOld } of restore) {
+      rmSync(p.dst, { recursive: true, force: true });
+      if (hadOld && existsSync(bak)) cpSync(bak, p.dst, { recursive: true });
+    }
+    throw new Error(`载荷同步失败，已还原 ${restore.length} 个包到更新前状态：${e.message}`);
   }
 
   // 上游 tree 是 blob_sha1 的**权威来源**（本地算的不能自证）
@@ -602,7 +623,11 @@ async function update(vendorDir, ref, apply) {
 
   const { packages, mismatches } = buildPackages(vendorDir, prev, tree);
   const fresh = { ...prev, generated_at: new Date().toISOString(), packages };
-  writeFileSync(manifestPath(vendorDir), JSON.stringify(fresh, null, 2), 'utf8');
+  // #86：清单 tmp+rename 原子写——writeFileSync 被 kill 曾把 MANIFEST 截断，
+  // readManifest 失败后连 update 都无法自愈（装机副本无 git，只能手工修 JSON）。
+  const manifestTmp = `${manifestPath(vendorDir)}.tmp`;
+  writeFileSync(manifestTmp, JSON.stringify(fresh, null, 2), 'utf8');
+  renameSync(manifestTmp, manifestPath(vendorDir));
   rmSync(tmp, { recursive: true, force: true });
 
   if (mismatches.length) {
