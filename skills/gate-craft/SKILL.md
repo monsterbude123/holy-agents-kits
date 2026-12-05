@@ -63,6 +63,16 @@ requires-optional: [win-shell-craft]
 工作改坏（实测：技能计数门禁报「实际比权威表多 1、缺 <外来技能>」，纯提交树复跑全绿；
 用完 `git worktree remove <tmp> --force` 清场，不留副本）。
 
+第三类噪声源是**并发/环境噪声**：并行跑全量套件（`-n auto`）会自己造出成百上千个 fixture 级 error
+（实测 329 个 error，隔离单跑全绿）。两把判据（红先分家的并发版）：
+
+- **隔离单跑**：把红的用例缩到出错文件、`-n 4` 或 `-p no:randomly` 再跑——全绿 = 噪声，不是目标错。
+- **base commit 对照**：`git worktree add <tmp> <base>` 在未改动提交上跑**同一条命令**，比**失败集合**而不是
+  计数——passed 差值恰好等于新增测试数、skipped 也漂移，计数不能当判据；集合相同 = 既有失败，
+  集合多出几条才归因本次改动，且多出的要单跑复核（并行红、单跑绿 = 并发产物）。
+- 顺带分清 **error ≠ failed**：error 是 fixture/收集阶段炸，failed 是断言不通过——base 上 0 error
+  而你满屏 error，先怀疑并发，不怀疑自己。
+
 案例全集（每条：当时以为 / 实际是 / 教训）→ [references/casebook.md](references/casebook.md)。
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new
