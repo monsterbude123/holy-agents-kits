@@ -32,6 +32,20 @@ export function resolveBash() {
   return "bash";
 }
 
+/** 探测一个 bash 是否合格（Git Bash：uname 报 MINGW/MSYS）。WSL bash 能 spawn 也跑不了
+ * 仓内 .sh（没有 node、盘符挂载不同），必须用 uname 特征区分——只看 status 会误收 WSL。 */
+export function probeBash(bashPath) {
+  const probe = spawnSync(bashPath, ["-c", "uname -s"], { encoding: "utf8" });
+  if (probe.error || probe.status !== 0) {
+    return { ok: false, reason: `bash 探测失败（${bashPath}）：${probe.error ? probe.error.message : "exit " + probe.status}` };
+  }
+  const sys = String(probe.stdout || "").trim();
+  if (!/MINGW|MSYS/i.test(sys)) {
+    return { ok: false, reason: `bash 不合格（uname=${sys || "空"}，疑似 WSL/其它）——仓内 .sh 需要 Git for Windows 工具链；设 GHH_BASH 指向 Git Bash 的 bash.exe，或安装 Git for Windows` };
+  }
+  return { ok: true, sys };
+}
+
 const [script, ...args] = process.argv.slice(2);
 
 // 直接执行时才跑；被 import 时只导出 resolveBash。
