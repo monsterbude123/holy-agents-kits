@@ -43,7 +43,7 @@ requires-optional: [git-selective-branch-sync]
      标记，能卡死后续所有门禁）；此时 WIP 已完整在 stash（git 明示 changes safe in stash），
      **只有这种场景**才可 `git checkout HEAD -- <涉及文件>` 还原工作区交还主人；**别的场景**
      他人 WIP 躺在工作区时 NEVER checkout——那会真丢。（实测 →
-     [real-cases.md](references/real-cases.md) 案例五）
+     [real-cases.md](references/real-cases.md) 案例五；主人侧收尾 → 案例六）
    - 合并前预演（需 git ≥ 2.38）：`git merge-tree --write-tree --name-only HEAD <other>`
      **只给冲突清单**——干净自动合并的文件在输出里零痕迹（git 2.48.1 实测：两侧改同文件相邻不同行时
      带/不带 `--name-only` 都只输出树 OID），别指望它拿「自动合并成功」面。
