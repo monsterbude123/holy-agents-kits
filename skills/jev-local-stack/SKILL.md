@@ -28,10 +28,20 @@ requires-optional: [human-docs, session-distiller, skill-creator-v2]
 
 **先确认它在不在**：宿主 MCP 列表里有没有判断工具（如 `jev_verify` / `jev_screen`）。没有就是**没装配**，不是"没这能力"。
 
-**去哪儿取**（两样，分开拿）：
+**去哪儿取**（两样，分开拿，**别混为一谈**）：
 
-- **MCP 本体**：`npm i -g @jkudish/jev-mcp`（上游 0.15.0，MCP 本体**未改**）。
-- **适配层（shim）与工具链**：<https://github.com/monsterbude123/jev-mcp> 的 `local-shim/`——**魔改都在这里**：System One ↔ chat-completions 的翻译层、门禁、评测、探针。
+- **MCP 本体**：npm 全局包 `@jkudish/jev-mcp`（上游 0.15.0 的发布物，MCP 本体**零改动**）。
+- **适配层（shim）与工具链**：<https://github.com/monsterbude123/jev-mcp> 的 `local-shim/`——**魔改都在这里**。
+
+**「我们自己的 fork 呢？」——fork 了**：`monsterbude123/jev-mcp`（upstream=`jkudish/jev-mcp`，local-shim 已进其 main）。分工是刻意的：MCP 本体与上游 `src/` 逐字一致，所以本体直接装上游 npm 包（升级跟着上游走）；行为差异全部来自 fork 的 shim。**「装 @jkudish/jev-mcp」不等于「用别人的方案」**——它只是未改动的内核。
+
+**判装别靠 `npm list` / `which` 猜**——不同环境的全局目录不同，猜经常错。以 launcher 实际解析为准（本栈跑的就是它找到的那个文件）：
+
+```bash
+node "$HOME/.agents/skills/jev-local-stack/scripts/jev-local-launcher.mjs" --print-entry
+# entry=<路径>  exists=true|false  shim=running|not-running
+# exists=false 才需要 npm i -g @jkudish/jev-mcp，或用 JEV_MCP_ENTRY 指到 dist/index.js
+```
 
 **不提供一键安装脚本**——装配要改宿主配置与全局目录，按下面的三步来，每步都能人眼核对。
 
