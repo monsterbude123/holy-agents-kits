@@ -115,7 +115,9 @@ requires-optional: [human-docs, session-distiller, skill-creator-v2]
 不适用 → 代码对错 / 查事实 / 思维链 / 高基数选项 / 实时高并发
 ```
 
-详细的横向对比（三个候选 × 十个维度）、逐条证据与分项数据见 `references/decision-model-guide.md` 与 `references/decision-model-evidence.md`；适配层契约、门禁语义与坑案见 `references/operations.md`；候选生态与榜单快照见 `references/jev-ecosystem.md`。
+详细的横向对比（三个候选 × 十个维度）、逐条证据与分项数据见 `references/decision-model-guide.md` 与 `references/decision-model-evidence.md`；适配层契约与门禁语义见 `references/operations.md`；候选池怎么查见 `references/jev-ecosystem.md`。
+
+> **本机私有附录**：在真实环境里跑过之后，可以把实际翻过的车（坑案、盘点表）单独放在 `references/local-notes.md` ——它不进本仓母本、不随技能分发，但会在本机被读到。
 
 安装位置：`~/.agents/skills/jev-local-stack/`（本仓 `skills/jev-local-stack/` 逐字节一致）。
 
