@@ -45,6 +45,15 @@ node "$HOME/.agents/skills/jev-local-stack/scripts/jev-local-launcher.mjs" --pri
 # exists=false 才需要安装；resolver 顺序：env → 包内 → 全局 @monsterbude → 全局 @jkudish（旧装法）
 ```
 
+**「会话里看不到工具」≠「没装」**——那是会话级问题（宿主在会话启动时连接失败、或改过配置后没重开会话）。
+用这条命令判断「工具到底在不在」（走与宿主同一套 MCP 协议，不看宿主 UI）：
+
+```bash
+python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --tool tools
+# tools/list returned in 0.4 s | 12 个工具  ← 12 个都在 = 本机没问题
+# serverInfo 会报内核版本（本机是 0.15.0-fork.2 = 自有 fork 包）
+```
+
 **不提供一键安装脚本**——装配要改宿主配置与全局目录，按下面的三步来，每步都能人眼核对。
 
 **① 注册 MCP**（`~/.zcode/cli/config.json` → `mcp.servers`，**先备份该文件**）：
