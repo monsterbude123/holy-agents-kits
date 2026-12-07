@@ -4,6 +4,56 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.29.0
+
+> **决策模型（decision model / Jev 类）选型与接入进 kit** —— 新技能 `jev-local-stack`：
+> 判断引擎给的是**带校准概率的类型化答案**，但「分数高」≠「能接」≠「能做门禁」。
+> 这个技能把选型拆成四个可判定的关口——**读出方式**（只有生成式能接进 chat-completions 工具层）、
+> **分布形状**（连续分布顶不到 0.75 阈值，双峰才设得了）、**题型区分度**（二值陈述题常常零区分度，
+> 得用二选一）、**校准**（ECE 决定阈值能不能照着用）——外加一套可执行的适配层/门禁/评测脚本。
+>
+> 附一条实测警告：**代码正确性判断这一类，主流 4B–35B 判断模型普遍接近瞎猜**（基线 50%），
+> 别拿它们判代码对错。
+
+### 新增
+
+- **新技能 `jev-local-stack`（决策模型选型与接入）**
+  - **`SKILL.md`**：13 条 MUST / 5 条 NEVER / 2 条 ROLLBACK + 三步自检 + 达标门槛 + 一页速查；
+    核心判据一句话——**同一批评测题上，它的概率分布能不能支撑你要的阈值**（分布糊的模型做不了门禁，
+    分布漂亮但准确率低的做不了判断）
+  - **`references/decision-model-guide.md`**：三个候选 × 十个维度的横向对比（读出方式 / 准确率 / ECE /
+    注入筛查的命中+误拦+**漏放** / 分布形状 / 编码题 / 代码判断 / 隐私边界），附「何时用与何时别用」
+  - **`references/decision-model-evidence.md`**：六个对照点的逐条证据 + 13 个来源分项表（**数字的唯一出处**）
+  - **`references/operations.md`**：适配层契约（System One 请求/响应、答案格式与规范化、语境模式判定、
+    门禁语义与退出码、loopback 绕代理、限上下文路径）
+  - **`references/jev-ecosystem.md`**：候选池怎么查（检索命令、模型卡读出方式判据、榜怎么读、数据集怎么用）
+  - **`scripts/`**（16 文件 / 2 种语言）：适配层 shim（System One ↔ chat-completions）、MCP 入口、
+    抓取安检 hook、生产门禁（`--restore` / `--gpu`）、适配层零 GPU 自测、评测（`jev-bench.py smoke/ds200`）、
+    实验端口起停与逐工具探针（`jev-exp-shim.py start/stop/status/probe`）、遥测与诊断（`jev-telemetry.py audit/diag`）、
+    共享宿主模块（`jev_hostops.py`）
+  - **公共层与私有层分开**：方法与判据进仓；本机会话里翻过的车（坑案、盘点表）作为**本机私有附录**
+    `references/local-notes.md` 留在安装目录，不随技能分发
+  - **同口径实测对照**（200 题公开数据集、同一并发）：35B 网关模型 76.5%（ECE 0.209）>
+    4B 本地模型 73.0%（ECE 0.239）> 开源决策引擎 65.0%（ECE 0.431）；注入筛查在 0.75 阈值上
+    三者分别为命中 12/15·误拦 3/15·漏放 3/15、7/15·1/15·**8/15**、**0/15**（连续分布一条都拦不到）
+
+### 变更
+
+- **脚本瘦身**：21 文件 / 3 种语言（py+ps1+mjs）→ 16 文件 / 2 种语言（py+mjs）
+  - 合并：bench+ds200 → `jev-bench.py smoke/ds200`；exp-shim+probe → `jev-exp-shim.py start/stop/status/probe`；
+    audit+diag → `jev-telemetry.py audit/diag`
+  - 删：`install.ps1`（Windows-only）与 `hooks/pre-commit`（Unix-only）——**装配改成指针**：
+    SKILL.md 给出 MCP 本体（`npm i -g @jkudish/jev-mcp`）、适配层所在仓库与两份配置片段，先给人看再写
+  - 删：`jev_gpuinfo.py`（并入共享模块）、`README.local-shim.md`（与 `scripts/README.md` 事实重复）
+- **跨平台**：宿主相关逻辑抽到 `scripts/jev_hostops.py`（端口监听 / 进程名 / 结束进程 / 显存读数）——
+  Windows 走 `netstat`·`tasklist`+CIM·`taskkill`→`Stop-Process`，POSIX 走 `ss`→`lsof`·`ps`·`kill -TERM`→`-KILL`；
+  `--restore` 不再限定 Windows。**唯一的平台限定**：每进程显存计数器只有 Windows 有，
+  别的平台返回「不可核对」而不是假数
+- **协议门禁白名单 +1 条**：零依赖探针（stdio 上的 MCP server，只能手写 JSON-RPC）进
+  `scripts/protocol-allowlist.txt`，理由沿用仓内 `idea-backend/mcp-call.sh` 的同一条取舍——
+  迁移官方 MCP SDK 要给技能加 Python 运行时依赖，另立项。改前这条门禁在更早的提交上就已红
+  （当时命中 `jev-probe.py` 同 3 处），本版转绿
+
 ## 0.28.3
 
 > **Everything 索引数据源层进 kit** —— `everything-filesys-index`：把 Everything 的 HTTP 索引
