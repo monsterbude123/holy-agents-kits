@@ -4,6 +4,37 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.29.3
+
+> **安装源收归自己的 fork** —— `npm i -g @monsterbude/jev-mcp` 一包全含：内核（上游 0.15.0 零改动，MIT）+
+> `local-shim/` 适配层，不再需要分开装上游包再另取 shim。agent 问「装没装 / 为什么装上游包」的两类困惑就此消除。
+
+### 变更
+
+- **fork 发布为 npm 包 `@monsterbude/jev-mcp@0.15.0-fork.1`**（jev-mcp 仓 PR #3 合入 main 后发布，tag `v0.15.0-fork.1`）：
+  内核与上游 `src/` 逐字一致（MIT 归属保留），`local-shim/` 随包分发；本地实验件与仓库门禁逻辑经
+  子目录 `.npmignore` 不进包（干跑清单 33 文件已核）
+- **launcher 解析链升级**：`env → 包内自举（dist 在上一级）→ 全局 @monsterbude → 全局 @jkudish（旧装法）`，
+  取第一个存在的候选——npm 安装与 git checkout 两种装法都成立；`--print-entry` 增加 `source=` 字段标明
+  解析来源，找不到时列出全部候选与安装命令
+- **SKILL.md 安装章改写**：一包安装 + 配置片段指向包内 launcher（`npm root -g` 查全局目录），
+  判装输出带 `source=`；operations.md 架构图同步
+
+### 已验
+
+- npm 包：干跑清单 33 文件（local-shim 11 件 + 内核 dist），实验残留零混入；发布后 `npm view` 可见
+- 安装验证：`npm i -g @monsterbude/jev-mcp@0.15.0-fork.2` 后包内 launcher `--print-entry` 自举解析
+  `source=package-self`、包内 `jev-shim.mjs` 与生产批准版 sha256 逐字节一致（77f08b…）
+- 三道门禁全绿
+
+### 顺带修掉的一个字节事故（值得单独记）
+
+**`git checkout` 会改写运行文件字节**：Windows 的 `core.autocrlf` 在切分支时把 `jev-shim.mjs` 从 LF 写成 CRLF，
+字节门禁立刻报两条 FAIL（`代码新旧` / `代码版本`）——**运行中的进程仍是批准字节，功能没变**，但门禁按字节判，
+如实红了。处置：工作树恢复 LF + 仓内加 `.gitattributes`（`local-shim/** text eol=lf`）防复发 + npm 包重发
+`0.15.0-fork.2`（fork.1 里那份是 CRLF 的）。**教训**：字节敏感的工具链文件，仓里必须钉 eol；
+「换分支就重发」是正确反应，不是「门禁误报」。
+
 ## 0.29.2
 
 > **其他 agent 一直误报「@jkudish/jev-mcp 全局包未装」**——它们拿自己 shell 的 `npm list` / `which` 去判，

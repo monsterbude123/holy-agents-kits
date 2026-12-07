@@ -21,7 +21,8 @@
 ZCode 会话
  └─ jev-local (MCP stdio, config.json → launcher)
      ├─ jev-shim.mjs  http://127.0.0.1:8917   System One 契约 ↔ OpenAI chat-completions（端口是本栈约定，可用 JEV_SHIM_PORT 改）
-     └─ jev-mcp 0.15.0（npm -g 安装，官方原版；入口由 launcher 按运行中的 node 解析，可用 JEV_MCP_ENTRY 覆盖）
+     └─ jev-mcp 内核（安装源 @monsterbude/jev-mcp，本地 local-shim 随包；内核与上游 jkudish/jev-mcp 0.15.0 逐字一致；
+         入口由 launcher 解析：env → 包内 dist → 全局 @monsterbude → 全局 @jkudish，可用 JEV_MCP_ENTRY 覆盖）
          └─ 12 工具：verify/screen/noul/find/rerank/classify/decide/compare/extract/review/gate/audit
 后端：由 config.json → mcp.servers.jev-local.env 决定（本文档不记录"谁是生产"，见 SKILL 铁律「单一真相源」）。两类上游的接法：
   网关      <config 的 JEV_SHIM_UPSTREAM>（key 文件与变量名由 config 的 JEV_SHIM_TOKEN_FILE / JEV_SHIM_TOKEN_VAR 指定；**带思考的模型要加 JEV_SHIM_REASONING_EFFORT=none**——JEV_SHIM_NO_THINK=1 只往 system 注入 /no_think，不是通用开关）
