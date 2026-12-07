@@ -213,19 +213,20 @@ mindmap
 装好适配层与门禁后，下面三条命令覆盖"冒烟 → 全量 → 逐工具"（`$SHIM` 取适配层脚本所在目录）：
 
 ```bash
-# 0. 拿到脚本目录：从「ZCode 用户目录」下的配置解析，不写死路径
-#    ZCode 用户目录 = 用户主目录下的 .zcode（Windows 上是 %USERPROFILE%\.zcode）
-SHIM=$(python -c "import json,os;print(os.path.dirname(json.load(open(os.path.join(os.environ['USERPROFILE'] if os.name=='nt' else os.path.expanduser('~'),'.zcode','cli','config.json'),encoding='utf-8'))['mcp']['servers']['jev-local']['args'][0]))")
+# 脚本在本技能安装目录的 scripts/ 下（已展开的真实路径）
+S="$HOME/.agents/skills/jev-local-stack/scripts"
+M="<模型名>"                      # 被测裁判的模型名，作为 label
+ENDPOINT="http://127.0.0.1:8917/" # 生产端口；换裁判时指向实验端口
 
-# 1. 冒烟：13 题，看链路通不通（生产端口需显式允许）
-python "$SHIM/jev-bench.py" --endpoint http://127.0.0.1:<生产端口>/ --allow-production-port --label "$M"   # 必须带 --label：基线只认"同 label"的记录
+# 1. 冒烟：13 题，看链路通不通（打生产端口需显式允许）
+python "$S/jev-bench.py" --endpoint "$ENDPOINT" --allow-production-port --label "$M"   # 必须带 --label：基线只认"同 label"的记录
 
 # 2. 全量：200 题公开数据集，看准确率与延迟（结果追加 bench 目录）
-python "$SHIM/jev-ds200.py" --endpoint http://127.0.0.1:<生产端口>/ --allow-production-port --concurrency 2 --label "$M"
+python "$S/jev-ds200.py" --endpoint "$ENDPOINT" --allow-production-port --concurrency 2 --label "$M"
 
 # 3. 逐工具：12 个工具各打一发内置样例，确认每一族都通
-python "$SHIM/jev-probe.py" --tool jev_screen
-python "$SHIM/jev-probe.py" --tool jev_gate
+python "$S/jev-probe.py" --tool jev_screen
+python "$S/jev-probe.py" --tool jev_gate
 ```
 
 **换裁判的完整流程**（一次做完，别分批）：

@@ -24,6 +24,53 @@ requires-optional: [human-docs, session-distiller, skill-creator-v2]
 
 **一句话原则**：选型时只看一件事——**同一批评测题上，它的概率分布能不能支撑你要的阈值**。准确率高但分布糊的模型做不了门禁；分布漂亮但准确率低的模型做不了判断。
 
+## 工具没装怎么办
+
+**先确认它在不在**：宿主 MCP 列表里有没有判断工具（如 `jev_verify` / `jev_screen`）。没有就是**没装配**，不是"没这能力"。
+
+装配走 `scripts/install.ps1`（Windows），**不带 `-Auto` 是 dry-run，只打印将执行的改动**：
+
+```bash
+powershell -ExecutionPolicy Bypass -File "$HOME/.agents/skills/jev-local-stack/scripts/install.ps1" \
+  -BackendUrl "<chat-completions 端点>" -Model "<模型名>" \
+  -TokenFile "$HOME/.agents/.env" -TokenVar "key"
+```
+
+它做三件事：注册 MCP server、注册抓取安检 hook、复制脚本。**装完要重开宿主会话**（配置改动会让当前会话的 MCP 连接断开，连接会自行重连）。
+
+前置条件：一个 OpenAI 兼容的 chat-completions 端点 + 一个模型 + 一份本地 key 文件（key 只走文件，不进命令行、不进仓库、不进会话）。缺 key 时引导用户在本技能目录的 `.env` 里配好后重跑。
+
+**装配要改宿主配置与全局目录，属于生产面变更——先跑 dry-run 给人看，等人点头再执行。**
+
+## 脚本
+
+全部在**本技能安装目录的 `scripts/` 下**（下面是已展开的真实路径，可直接复制运行）：
+
+| 脚本 | 什么时候用 |
+|---|---|
+| `scripts/install.ps1` | 装配（不带 `-Auto` 是 dry-run） |
+| `scripts/jev-freeze-check.py` | 门禁：配置 ↔ 运行态 ↔ 驻留的一致性与健康；`--restore` 按配置对齐并重启 |
+| `scripts/jev-shim-selftest.py` | 改完适配层先跑它（零 GPU，自测） |
+| `scripts/jev-probe.py` | 逐工具探针：确认每一族工具都通 |
+| `scripts/jev-bench.py` | 冒烟题集：连接是否正常 |
+| `scripts/jev-ds200.py` | 公开数据集 200 题评测：准确率 / 延迟 / 逐题留档 |
+| `scripts/jev-exp-shim.py` | 实验端口起停：换裁判时在独立端口比对，不碰生产 |
+| `scripts/jev-audit.py` | 交叉复核遥测 |
+| `scripts/jev-diag.py` | 结构诊断报告 |
+| `scripts/jev_gpuinfo.py` | 显存读数（整卡占用；引擎的专用 / 共享内存） |
+| `scripts/jev-shim.mjs` | 适配层本体（System One ↔ chat-completions） |
+| `scripts/jev-local-launcher.mjs` | MCP 入口：适配层不在时自动拉起 |
+| `scripts/hooks/jev-webfetch-screen.mjs` | 抓取安检 hook 本体（宿主钩子目录里那份是它的副本） |
+| `scripts/hooks/pre-commit-scan.py` | 入库门禁：扫私有 token、本机路径、机器名 |
+
+常用三条（已展开）：
+
+```bash
+python "$HOME/.agents/skills/jev-local-stack/scripts/jev-shim-selftest.py"
+python "$HOME/.agents/skills/jev-local-stack/scripts/jev-freeze-check.py"
+python "$HOME/.agents/skills/jev-local-stack/scripts/jev-probe.py" --tool jev_screen
+```
+
 ## 铁律
 
 **MUST**
