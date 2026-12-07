@@ -31,8 +31,12 @@ requires-optional: [human-docs, session-distiller, skill-creator-v2]
 **去哪儿取**（一包全含，安装源就是我们自己的 fork）：
 
 ```bash
-npm i -g @monsterbude/jev-mcp        # 内核 + local-shim 适配层一包全含
+npm i -g @monsterbude/jev-mcp --force   # bin 与上游 @jkudish/jev-mcp 同名；已装上游时必须 --force
+                                        # （或先 npm uninstall -g @jkudish/jev-mcp）
 ```
+
+> **安装失败 ≠ 没装**：两个包都提供全局命令 `jev-mcp`，已装上游时直接装会被 npm 以 EEXIST 拒掉。
+> 这时加 `--force`（内核与上游逐字相同，覆盖无风险），或先卸上游。
 
 - 包名 `@monsterbude/jev-mcp`（版本 `0.15.0-fork.1` 起）：**内核与上游 `jkudish/jev-mcp` 0.15.0 逐字一致**（MIT，未改 `src/`，升级跟上游走），`local-shim/`（全部魔改）随包分发。
 - 源码仓：<https://github.com/monsterbude123/jev-mcp>（fork，upstream=`jkudish/jev-mcp`；npm 包由其 main 发布，tag `v0.15.0-fork.1`）。
