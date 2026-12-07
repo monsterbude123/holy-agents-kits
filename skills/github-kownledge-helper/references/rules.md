@@ -110,8 +110,11 @@
 10. **回写默认分支守卫**：update 回写 manifest 前必须确认 HEAD 在**远端默认分支**上
     （`git ls-remote --symref origin HEAD` → `git symbolic-ref --short refs/remotes/origin/HEAD`
     → `git remote show origin` 依次回退，见 `scripts/lib/remoteDefaultBranch.mjs`）。
-    HEAD 不在远端默认分支上时不记录 HEAD 的 sha，改记远端默认分支的 sha（`origin/<default>`）
+    HEAD 不在远端默认分支上时默认不记录 HEAD 的 sha，改记远端默认分支的 sha（`origin/<default>`）
     并打明确警告「当前工作树在分支 <x> 上，update 不会记录特性分支的提交」；输出行带分支名。
+    例外：本地无 `origin/<default>` 跟踪引用（单分支浅克隆、上游改过默认分支名）时 `rev-parse` 得空串，
+    判空回退记 HEAD 并警告「本地无跟踪引用」——绝不把空 sha 写进 manifest；远端实测到该分支存在
+    不等于本地存在跟踪引用，两级事实分开验。
     拿 manifest 的 `default_branch` 当参照系无效 —— 它是扫描时检出的分支，不是远端默认分支。
 
 ## 5. 知识索引规则 (doc-map-manager)
