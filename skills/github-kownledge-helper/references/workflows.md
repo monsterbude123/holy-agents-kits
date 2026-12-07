@@ -42,6 +42,7 @@
 
 - 拉取与顺序约束 → [rules.md §4](./rules.md)
 - 回写字段与时间戳格式 → [rules.md §3](./rules.md)
+- 默认分支守卫：回写前确认 HEAD 在远端默认分支上，特性分支提交不入 manifest → [rules.md §4.10](./rules.md)
 - freshness 门禁：`last_pull_at` 距今 > 24h 自动先 UPDATE；< 24h 跳过 pull 直接查询
 
 ## 3. UPDATE-ALL — 一键全更新

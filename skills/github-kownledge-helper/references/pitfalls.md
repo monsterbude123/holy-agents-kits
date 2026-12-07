@@ -182,3 +182,11 @@
   ```
 - **注意**：PowerShell 字符串插值 `$m.new` 会显示为 `System.Collections.Hashtable.new`（仅显示问题，实际是 hashtable 字段值）。用 `$($m.new)` 强制表达式插值，或用 `Get-ChildItem` 二次确认操作结果。详见 [pitfalls §003](#003-powershell-字符串插值显示-systemcollectionshashtablenew)。
 
+### [014] 技能克隆目录即镜像目录：在里面干活会污染 manifest 状态
+
+- **日期**：2026-12-06
+- **现象**：在 `repos/<owner>/<repo>`（技能自己的镜像目录）里检出特性分支提交后跑 `update`，manifest 的 `current_commit` 记成了特性分支的提交，`default_branch` 却还是 `main` —— 自相矛盾；query / freshness 从此把本地分支当「上游状态」。
+- **根因**：克隆目录与镜像目录是同一份工作树；update 全程没有「HEAD 是否在远端默认分支」的守卫，特性分支提交被当成仓库当前状态回写。
+- **解法**：手工复位：`git -C <克隆目录> checkout main` 后重跑 `update <owner>/<repo>`，manifest 回到上游真实状态。
+- **预防**：要在收录仓里改代码，先镜像出去再动工（做法见 [pitfalls §011](#011-git-没有本地-fork-概念fork-一个本地路径靠直接复制-git)），干完复位；update 现已内置守卫 —— HEAD 不在远端默认分支时记远端默认分支的 sha 并告警，见 [commands.md](./commands.md)。
+
