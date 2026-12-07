@@ -28,7 +28,12 @@ requires-optional: [human-docs, session-distiller, skill-creator-v2]
 
 **先确认它在不在**：宿主 MCP 列表里有没有判断工具（如 `jev_verify` / `jev_screen`）。没有就是**没装配**，不是"没这能力"。
 
-**去哪儿取**：适配层与 MCP 本体在 <https://github.com/monsterbude123/jev-mcp>（上游是 `jkudish/jev-mcp`，包名 `@jkudish/jev-mcp`；这个 fork 带本机魔改过的适配层）。**不提供一键安装脚本**——装配要改宿主配置与全局目录，按下面的三步来，每步都能人眼核对。
+**去哪儿取**（两样，分开拿）：
+
+- **MCP 本体**：`npm i -g @jkudish/jev-mcp`（上游 0.15.0，MCP 本体**未改**）。
+- **适配层（shim）与工具链**：<https://github.com/monsterbude123/jev-mcp> 的 `local-shim/`——**魔改都在这里**：System One ↔ chat-completions 的翻译层、门禁、评测、探针。
+
+**不提供一键安装脚本**——装配要改宿主配置与全局目录，按下面的三步来，每步都能人眼核对。
 
 **① 注册 MCP**（`~/.zcode/cli/config.json` → `mcp.servers`，**先备份该文件**）：
 
