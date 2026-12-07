@@ -31,9 +31,9 @@ const PROB_TOLERANCE = 0.02;
 const LOG_DIR = process.env.JEV_SHIM_LOG_DIR || path.join(os.homedir(), ".zcode", "jev-logs");
 const LOG_FILE = path.join(LOG_DIR, "shim.jsonl");
 const LOG_ROTATE_BYTES = Number(process.env.JEV_SHIM_LOG_ROTATE_BYTES || 5 * 1024 * 1024);
-const ERROR_LOG = path.join(LOG_DIR, "errors.jsonl"); // errors only, feeds jev-telemetry.py diag / issue reports
+const ERROR_LOG = path.join(LOG_DIR, "errors.jsonl"); // errors only, feeds jev-diag / issue reports
 // Audit trail: full judgment pairs (questions/answers, state capped) for
-// post-hoc quality analysis (jev-telemetry.py audit). Stays local; disable with JEV_SHIM_AUDIT=0.
+// post-hoc quality analysis (jev-audit.py). Stays local; disable with JEV_SHIM_AUDIT=0.
 const AUDIT_ENABLED = process.env.JEV_SHIM_AUDIT !== "0";
 const AUDIT_FILE = path.join(LOG_DIR, "audit.jsonl");
 const AUDIT_STATE_CAP = 20000;
