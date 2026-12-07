@@ -4,6 +4,25 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.29.2
+
+> **其他 agent 一直误报「@jkudish/jev-mcp 全局包未装」**——它们拿自己 shell 的 `npm list` / `which` 去判，
+> 而本栈跑的是 launcher 解析出的那个文件，两回事。本版给判装一个权威口，并把 fork 拓扑写死。
+
+### 变更
+
+- **launcher 加 `--print-entry`**：输出 `entry=<解析路径> exists=true|false shim=running|not-running` 后退出——
+  本栈跑的就是这里解析出的文件，**判装以这条输出为准**，不再用别处 shell 的 npm/which 猜（同步进 jev-mcp fork，
+  经 PR monsterbude123/jev-mcp#2 合入其 main）
+- **SKILL.md 写死 fork 拓扑**：fork 了（`monsterbude123/jev-mcp`，local-shim 在其 main）；MCP 本体与上游
+  `src/` 逐字一致 ⇒ 本体直接装上游 npm 包（升级跟上游走），行为差异全部来自 fork 的 shim——
+  「装 @jkudish/jev-mcp」≠「用别人的方案」，它只是未改动的内核
+
+### 已验
+
+- `--print-entry` 实跑：entry 解析到全局包、exists=true、shim=running
+- 三道门禁全绿
+
 ## 0.29.1
 
 > **补上「应用面」与「hook 自述」** —— 上一版把 `jev-local-stack` 写窄了：只有选型判据 + 抓取安检一个守卫，
