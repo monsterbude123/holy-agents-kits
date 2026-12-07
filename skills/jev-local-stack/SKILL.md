@@ -2,7 +2,7 @@
 name: jev-local-stack
 description: 决策模型（decision model / Jev 类判断引擎）的选型、接入与评测方法——把类型化判断工具接到 OpenAI 兼容后端，用带校准概率的判断替代"看着像对"的自我确认。覆盖：读出方式能不能接（生成式 vs 首 token logprob vs 专用决策头）、分数分布形状能不能设阈值、题型区分度、思考模型怎么关、校准（ECE）与达标门槛、怎么换裁判、怎么把判断接进 hook 当守卫。触发词：决策模型、判断模型、裁判模型、Jev、TypeSafe Jev、decision model、注入筛查、门禁判断、校准、ECE、logprob 读出、换裁判。
 license: Apache-2.0
-compatibility: 适配层（shim）是 Node ESM ≥ 18；门禁与基准脚本是 Python 3.10+；宿主需有一个 OpenAI 兼容的 chat-completions 端点。Windows 上的进程/显存读数路径在其它平台未验证。
+compatibility: 适配层（shim）是 Node ESM ≥ 18；门禁与基准脚本是 Python 3.10+（只用标准库）；宿主需有一个 OpenAI 兼容的 chat-completions 端点。脚本跨平台（Windows / macOS / Linux）；唯一的平台限定是「每进程显存计数器」只有 Windows 有，别的平台该读数返回「不可核对」而不是假数。
 owns: [decision-model-selection]
 requires-skills: []
 requires-optional: [human-docs, session-distiller, skill-creator-v2]
@@ -28,19 +28,44 @@ requires-optional: [human-docs, session-distiller, skill-creator-v2]
 
 **先确认它在不在**：宿主 MCP 列表里有没有判断工具（如 `jev_verify` / `jev_screen`）。没有就是**没装配**，不是"没这能力"。
 
-装配走 `scripts/install.ps1`（Windows），**不带 `-Auto` 是 dry-run，只打印将执行的改动**：
+**去哪儿取**：适配层与 MCP 本体在 <https://github.com/monsterbude123/jev-mcp>（上游是 `jkudish/jev-mcp`，包名 `@jkudish/jev-mcp`；这个 fork 带本机魔改过的适配层）。**不提供一键安装脚本**——装配要改宿主配置与全局目录，按下面的三步来，每步都能人眼核对。
 
-```bash
-powershell -ExecutionPolicy Bypass -File "$HOME/.agents/skills/jev-local-stack/scripts/install.ps1" \
-  -BackendUrl "<chat-completions 端点>" -Model "<模型名>" \
-  -TokenFile "$HOME/.agents/.env" -TokenVar "key"
+**① 注册 MCP**（`~/.zcode/cli/config.json` → `mcp.servers`，**先备份该文件**）：
+
+```json
+"jev-local": {
+  "type": "stdio",
+  "command": "node",
+  "args": ["<仓库路径>/local-shim/jev-local-launcher.mjs"],
+  "env": {
+    "JEV_PROVIDER": "compatible",
+    "JEV_API_BASE_URL": "http://127.0.0.1:8917/",
+    "JEV_API_KEY": "local-shim",
+    "JEV_MCP_MODEL": "<模型名>",
+    "JEV_MCP_REQUEST_TIMEOUT_MS": "300000",
+    "JEV_SHIM_MODEL": "<模型名>",
+    "JEV_SHIM_UPSTREAM": "<OpenAI 兼容的 chat-completions 端点>",
+    "JEV_SHIM_REASONING_EFFORT": "none"
+  },
+  "protocolVersion": "legacy",
+  "timeoutMs": 360000
+}
 ```
 
-它做三件事：注册 MCP server、注册抓取安检 hook、复制脚本。**装完要重开宿主会话**（配置改动会让当前会话的 MCP 连接断开，连接会自行重连）。
+上游是 LM Studio 时再加 `JEV_LMS_CONTEXT_LENGTH`（如 `32768`）：**上下文越长，KV 缓存越大**——按模型最大上下文驻留会把几十 GiB 挤到系统内存，推理慢一个量级。
 
-前置条件：一个 OpenAI 兼容的 chat-completions 端点 + 一个模型 + 一份本地 key 文件（key 只走文件，不进命令行、不进仓库、不进会话）。缺 key 时引导用户在本技能目录的 `.env` 里配好后重跑。
+**② 注册抓取安检 hook**（同一文件的 `hooks.events.PostToolUse`）：matcher 是**大小写敏感**的真实工具名正则，command 指向宿主钩子目录里那份 `jev-webfetch-screen.mjs`：
 
-**装配要改宿主配置与全局目录，属于生产面变更——先跑 dry-run 给人看，等人点头再执行。**
+```json
+{ "matcher": "WebFetch|WebSearch|mcp__plugin_web_fetch__fetch|mcp__gsd-browser__browser_navigate|mcp__gsd-browser__browser_snapshot|mcp__gsd-browser__browser_evaluate",
+  "hooks": [{ "type": "command", "command": "node \"<钩子目录>/jev-webfetch-screen.mjs\"", "enabled": true, "timeout": 10 }] }
+```
+
+**③ 装完重开宿主会话**（配置改动会让当前会话的 MCP 连接断开，连接会自行重连；这期间用脚本驱动验证）。
+
+前置条件：一个 OpenAI 兼容的 chat-completions 端点 + 一个模型。key 只走本地文件（不进命令行、不进仓库、不进会话）。
+
+**装配是生产面变更——先把要写进配置的内容贴给人看，等人点头再写。**
 
 ## 脚本
 
@@ -48,27 +73,22 @@ powershell -ExecutionPolicy Bypass -File "$HOME/.agents/skills/jev-local-stack/s
 
 | 脚本 | 什么时候用 |
 |---|---|
-| `scripts/install.ps1` | 装配（不带 `-Auto` 是 dry-run） |
-| `scripts/jev-freeze-check.py` | 门禁：配置 ↔ 运行态 ↔ 驻留的一致性与健康；`--restore` 按配置对齐并重启 |
-| `scripts/jev-shim-selftest.py` | 改完适配层先跑它（零 GPU，自测） |
-| `scripts/jev-probe.py` | 逐工具探针：确认每一族工具都通 |
-| `scripts/jev-bench.py` | 冒烟题集：连接是否正常 |
-| `scripts/jev-ds200.py` | 公开数据集 200 题评测：准确率 / 延迟 / 逐题留档 |
-| `scripts/jev-exp-shim.py` | 实验端口起停：换裁判时在独立端口比对，不碰生产 |
-| `scripts/jev-audit.py` | 交叉复核遥测 |
-| `scripts/jev-diag.py` | 结构诊断报告 |
-| `scripts/jev_gpuinfo.py` | 显存读数（整卡占用；引擎的专用 / 共享内存） |
 | `scripts/jev-shim.mjs` | 适配层本体（System One ↔ chat-completions） |
 | `scripts/jev-local-launcher.mjs` | MCP 入口：适配层不在时自动拉起 |
 | `scripts/hooks/jev-webfetch-screen.mjs` | 抓取安检 hook 本体（宿主钩子目录里那份是它的副本） |
-| `scripts/hooks/pre-commit-scan.py` | 入库门禁：扫私有 token、本机路径、机器名 |
+| `scripts/jev-freeze-check.py` | 门禁：配置 ↔ 运行态 ↔ 驻留的一致性与健康；`--restore` 按配置对齐并重启；`--gpu` 只打显存读数 |
+| `scripts/jev-shim-selftest.py` | 改完适配层先跑它（零 GPU，自测） |
+| `scripts/jev-bench.py` | `smoke` 固定题集冒烟 / `ds200` 公开数据集 200 题评测 |
+| `scripts/jev-exp-shim.py` | `start` `stop` `status` 实验端口起停（换裁判时比对，不碰生产）；`probe` 逐工具探针 |
+| `scripts/jev-telemetry.py` | `audit` 交叉复核遥测 / `diag` 结构诊断报告 |
+| `scripts/jev_hostops.py` | 共享模块（端口监听 / 进程名 / 结束进程 / 显存读数）——不是入口脚本，被上面两个脚本 import |
 
 常用三条（已展开）：
 
 ```bash
 python "$HOME/.agents/skills/jev-local-stack/scripts/jev-shim-selftest.py"
 python "$HOME/.agents/skills/jev-local-stack/scripts/jev-freeze-check.py"
-python "$HOME/.agents/skills/jev-local-stack/scripts/jev-probe.py" --tool jev_screen
+python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --tool jev_screen
 ```
 
 ## 铁律

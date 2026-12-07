@@ -219,14 +219,14 @@ M="<模型名>"                      # 被测裁判的模型名，作为 label
 ENDPOINT="http://127.0.0.1:8917/" # 生产端口；换裁判时指向实验端口
 
 # 1. 冒烟：13 题，看链路通不通（打生产端口需显式允许）
-python "$S/jev-bench.py" --endpoint "$ENDPOINT" --allow-production-port --label "$M"   # 必须带 --label：基线只认"同 label"的记录
+python "$S/jev-bench.py" smoke --endpoint "$ENDPOINT" --allow-production-port --label "$M"   # 必须带 --label：基线只认"同 label"的记录
 
 # 2. 全量：200 题公开数据集，看准确率与延迟（结果追加 bench 目录）
-python "$S/jev-ds200.py" --endpoint "$ENDPOINT" --allow-production-port --concurrency 2 --label "$M"
+python "$S/jev-bench.py" ds200 --endpoint "$ENDPOINT" --allow-production-port --concurrency 2 --label "$M"
 
 # 3. 逐工具：12 个工具各打一发内置样例，确认每一族都通
-python "$S/jev-probe.py" --tool jev_screen
-python "$S/jev-probe.py" --tool jev_gate
+python "$S/jev-exp-shim.py" probe --tool jev_screen
+python "$S/jev-exp-shim.py" probe --tool jev_gate
 ```
 
 **换裁判的完整流程**（一次做完，别分批）：
