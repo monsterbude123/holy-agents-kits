@@ -93,17 +93,29 @@ export async function updateOne(repo, idx, total) {
   if (defaultBranch) {
     recordedBranch = defaultBranch;
     if (currentBranch !== defaultBranch) {
-      // HEAD 在特性分支上：不把特性分支的提交当「仓库当前状态」，记远端默认分支的 sha
-      recordedFull = git(absPath, ['rev-parse', `${remote}/${defaultBranch}`]);
-      recordedShort = git(absPath, ['rev-parse', '--short', `${remote}/${defaultBranch}`]);
-      recordedDate =
-        git(absPath, ['log', '-1', '--format=%cI', `${remote}/${defaultBranch}`]) || commitDate;
-      // changed / 日志以被记录的 commit 为准：HEAD 在特性分支上时 HEAD 的 before/after 对 manifest 无意义
-      changed = prevRecordedShort !== recordedShort;
-      rBefore = prevRecordedShort || before;
-      console.warn(
-        `  [${repo.name}] ⚠ 当前工作树在分支 ${currentBranch} 上，update 不会记录特性分支的提交（manifest 记录 ${remote}/${defaultBranch} = ${recordedShort}）`
-      );
+      // HEAD 在特性分支上：不把特性分支的提交当「仓库当前状态」，记远端默认分支的 sha。
+      // 守卫只证明**远端**存在该分支（联网实测），不证明**本地**存在跟踪引用——
+      // 浅克隆单分支 refspec / 上游刚改默认分支名都会让 origin/<default> 不存在：
+      // rev-parse 返回空串时回退记 HEAD（与三级全失败同款），杜绝空 sha 回写 manifest。
+      const refFull = git(absPath, ['rev-parse', `${remote}/${defaultBranch}`]);
+      const refShort = git(absPath, ['rev-parse', '--short', `${remote}/${defaultBranch}`]);
+      if (refFull && refShort) {
+        recordedFull = refFull;
+        recordedShort = refShort;
+        recordedDate =
+          git(absPath, ['log', '-1', '--format=%cI', `${remote}/${defaultBranch}`]) || commitDate;
+        // changed / 日志以被记录的 commit 为准：HEAD 在特性分支上时 HEAD 的 before/after 对 manifest 无意义
+        changed = prevRecordedShort !== recordedShort;
+        rBefore = prevRecordedShort || before;
+        console.warn(
+          `  [${repo.name}] ⚠ 当前工作树在分支 ${currentBranch} 上，update 不会记录特性分支的提交（manifest 记录 ${remote}/${defaultBranch} = ${recordedShort}）`
+        );
+      } else {
+        recordedBranch = currentBranch;
+        console.warn(
+          `  [${repo.name}] ⚠ 本地无 ${remote}/${defaultBranch} 跟踪引用（浅克隆或上游已改默认分支名），manifest 按当前 HEAD (${after}) 记录`
+        );
+      }
     }
   } else {
     // 三级取法全失败：无法确认 HEAD 是否在默认分支上 → 明确警告 + 按旧行为记录 HEAD

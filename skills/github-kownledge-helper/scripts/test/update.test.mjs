@@ -156,6 +156,43 @@ describe('updateOne 默认分支守卫', () => {
     }
   });
 
+  it('审核 Must 回归：off-default 且本地无 origin/<default> 跟踪引用（单分支克隆+上游改默认分支名）→ 回退记 HEAD 不写空 sha', async () => {
+    const { path: bare, sha: baseSha } = makeBareRemote();
+    const root = makeProject();
+    // 单分支克隆只建 origin/main 跟踪引用；之后上游新增 trunk 并把 HEAD 重指过去
+    const repoDir = join(root, 'repos', 'acme__widget');
+    git(root, ['clone', '-q', '--single-branch', '--branch', 'main', bare, repoDir]);
+    git(bare, ['branch', 'trunk', baseSha]);
+    git(bare, ['symbolic-ref', 'HEAD', 'refs/heads/trunk']);
+    // 本地 main 领先一格（不推）：让「记 HEAD」与「预填 baseSha」可区分
+    writeFileSync(join(repoDir, 'local.txt'), 'local\n');
+    git(repoDir, ['add', '.']);
+    git(repoDir, ['commit', '-q', '-m', 'local ahead']);
+    const cwd = process.cwd();
+    process.chdir(root);
+    const cap = captureConsole();
+    try {
+      const entry = entryFor(bare, baseSha);
+      const r = await updateOne(entry, 1, 1);
+      assert.strictEqual(r.ok, true);
+      const headSha = git(repoDir, ['rev-parse', 'HEAD']);
+      assert.notStrictEqual(headSha, baseSha);
+      // 本地无 origin/trunk：守卫不得把空串写进 manifest，回退记本地 HEAD
+      assert.strictEqual(entry.current_commit, headSha);
+      assert.strictEqual(entry.current_commit_short, headSha.slice(0, 7));
+      assert.strictEqual(entry.remote_default_branch, 'trunk');
+      assert.strictEqual(r.branch, 'main');
+      const text = cap.lines.join('\n');
+      assert.match(text, /本地无 origin\/trunk 跟踪引用/);
+    } finally {
+      cap.restore();
+      process.chdir(cwd);
+      leaveDir(root);
+      cleanupDir(root);
+      cleanupDir(bare);
+    }
+  });
+
   it('远端默认分支前进：changed=true，输出 旧->新 [main]', async () => {
     const { path: bare, sha: baseSha } = makeBareRemote();
     const root = makeProject();
