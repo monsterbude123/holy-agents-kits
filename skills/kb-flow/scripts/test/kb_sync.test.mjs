@@ -70,16 +70,18 @@ describe('kb_sync 任务层', () => {
 
   it('同日桶覆盖裁决：只对今天桶 + 同名不同大小护栏错误放行，其余一律不放', () => {
     const guardErr = '远端已存在同名文件但大小不同（远端 3899B ≠ 本地 4262B）——直接上传会被网盘改名';
-    const today = bucketId();
-    // 今天桶 + 护栏错误 → 放行（删后重传一次）
-    assert.equal(shouldSameDayOverwrite(today, guardErr), true);
-    assert.equal(shouldSameDayOverwrite(today, guardErr, '2026-12-06'), true);
+    // 字面日期两端同源（禁与真实时钟混用——写作当天相等、跨天必炸，2026-12-07 实测）
+    assert.equal(shouldSameDayOverwrite('2026-12-06', guardErr, '2026-12-06'), true);
+    // 真实今天桶 + 默认基准（bucketId 与默认 today 同取实时时钟，跨天稳定）
+    assert.equal(shouldSameDayOverwrite(bucketId(), guardErr), true);
+    // 桶日期 ≠ 裁决基准的「今天」→ 不放
+    assert.equal(shouldSameDayOverwrite('2026-12-06', guardErr, '2026-12-07'), false);
     // 其它错误（网络/配额/路径）不放
-    assert.equal(shouldSameDayOverwrite(today, '上传失败: 网络超时'), false);
-    assert.equal(shouldSameDayOverwrite(today, ''), false);
+    assert.equal(shouldSameDayOverwrite('2026-12-06', '上传失败: 网络超时', '2026-12-06'), false);
+    assert.equal(shouldSameDayOverwrite('2026-12-06', '', '2026-12-06'), false);
     // 历史桶不放（过往桶是不可变快照）
     assert.equal(shouldSameDayOverwrite('2026-12-05', guardErr, '2026-12-06'), false);
     // 错误文本非字符串也不崩
-    assert.equal(shouldSameDayOverwrite(today, null), false);
+    assert.equal(shouldSameDayOverwrite('2026-12-06', null, '2026-12-06'), false);
   });
 });

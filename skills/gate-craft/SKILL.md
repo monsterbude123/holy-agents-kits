@@ -3,7 +3,7 @@ name: gate-craft
 description: 写检查器/门禁脚本与做代码审计的工程铁律：路径防逃逸用真包含、截断视图禁删、活实例探测替代目录存在、selftest 退出码契约、FAIL 输出契约、豁免标记双消费者、文档口径纪律（权威表滞后代码＝教用户做错事）。每条都对应一个真实审计翻车案例，写 gate 脚本、审代码、修文档口径前先过一遍。触发词：写检查器、门禁脚本、selftest、代码审计、路径校验、防逃逸、FAIL 契约、文档口径、审计反模式。
 owns: [gate-checker-craft]
 requires-skills: []
-requires-optional: [win-shell-craft]
+requires-optional: [win-shell-craft, kb-flow]
 ---
 
 # Gate Craft — 检查器/门禁脚本与代码审计的工程铁律
@@ -27,7 +27,9 @@ requires-optional: [win-shell-craft]
    夹具平铺结构（相对链接别指向不存在的深层）；`--selftest` 里 `$0` 先绝对化再进临时目录；
    断言**禁同源比较恒真**（`X<=C && X===C` 型——两个操作数同一常量，任何取值下为真），
    每条断言必须经真实判定函数喂夹具值，并至少保留一条阳性注入证明它**能失败**
-   （check-skill-graph 首版 G4 断言实测恒真，2026-12）。
+   （check-skill-graph 首版 G4 断言实测恒真，2026-12）；时间耦合断言**禁真实时钟与字面日期混用**
+   （一边取实时今天、一边写死字面日期——写作当天相等、跨天必炸；要么两端同取实时时钟，要么
+   两端都是字面量，kb-flow 同日桶测试实测跨天红，2026-12-07）。
 
 ## 二、接入门禁：三条铁律
 
