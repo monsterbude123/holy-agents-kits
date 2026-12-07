@@ -103,6 +103,13 @@ CREATE TABLE IF NOT EXISTS metadata (
     FOREIGN KEY (file_path, source_dir) REFERENCES files(path, source_dir)
 );
 
+-- 构建视角锚：同一物理目录的 docmap.db 只允许一组 source_dir 视角写入
+-- （异环境视角混写会产生两套 (path, source_dir) 并存、互不清除的行，见 2026-12-07 事故）
+CREATE TABLE IF NOT EXISTS db_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_headings_file ON headings(file_path, source_dir);
 CREATE INDEX IF NOT EXISTS idx_headings_source ON headings(source_dir);
 CREATE INDEX IF NOT EXISTS idx_headings_title ON headings(title);
@@ -1422,6 +1429,84 @@ def _run_impact(conn: sqlite3.Connection, target_file: str):
 # ── 核心流程 ──────────────────────────────────────────────────
 
 
+# ── 构建视角锚（同库单视角）──────────────────────────────────
+# 事故背景（2026-12-07）：两个执行环境共享同一物理 KB 目录，各自以自己的
+# docs_dir 形态（容器挂载路径 vs 本机盘符路径）写同一个 docmap.db；
+# files 等表主键是 (path, source_dir) 复合，两套视角的行并存互不清除，
+# 查询按行内 source_dir 拼路径 → 一半命中全报「文件不存在」。
+# 铁律：一个 docmap.db 只允许一组 source_dir 视角写入；异视角默认拒绝。
+
+ANCHOR_KEY = "source_anchor"
+_ANCHOR_TABLES = (  # (表名, 视角列) —— links 只需按 from 侧清（to_file 无视角列）
+    ("files", "source_dir"),
+    ("headings", "source_dir"),
+    ("links", "from_source_dir"),
+    ("tags", "source_dir"),
+    ("metadata", "source_dir"),
+)
+
+
+def _norm_perspective(p: str) -> str:
+    """路径视角归一化：分隔符与大小写（Windows 不敏感），比较用。"""
+    return os.path.normcase(os.path.normpath(p))
+
+
+def _purge_foreign_rows(conn: sqlite3.Connection, anchors: list[str]) -> int:
+    """删除视角不在锚集合内的全部行（自愈旧脏库）。返回删除行数。
+    比较在 Python 侧做路径归一化（大小写/分隔符），不能用 SQL NOT IN 直接比对——
+    行内是原始形态路径、锚是归一化形态（大小写可能不同），SQL 字符串比较
+    大小写敏感会把真实行误杀（单测 test_reanchor 实测炸出）。"""
+    norm_anchors = {_norm_perspective(a) for a in anchors}
+    total = 0
+    for table, col in _ANCHOR_TABLES:
+        rows = [r[0] for r in conn.execute(f"SELECT DISTINCT {col} FROM {table}")]
+        foreign = [r for r in rows if _norm_perspective(r) not in norm_anchors]
+        if foreign:
+            marks = ",".join("?" for _ in foreign)
+            cur = conn.execute(f"DELETE FROM {table} WHERE {col} IN ({marks})", foreign)
+            total += cur.rowcount
+    conn.commit()
+    return total
+
+
+def _check_source_anchor(conn: sqlite3.Connection, docs_dirs: list[Path], reanchor: bool = False) -> None:
+    """写库前的视角锚校验：
+    - 首次构建：登记本次 docs_dirs 为锚；
+    - 同视角复跑：放行，并顺带清理锚外残留行（自愈）；
+    - 异视角：默认报错退出（exit 2）不写库；--reanchor 覆盖锚并清理旧视角行。"""
+    row = conn.execute("SELECT value FROM db_meta WHERE key=?", (ANCHOR_KEY,)).fetchone()
+    stored = sorted(set(json.loads(row[0]))) if row else []
+    current = sorted({_norm_perspective(str(d)) for d in docs_dirs})
+    normalized_stored = sorted({_norm_perspective(s) for s in stored})
+
+    if stored and not set(current) <= set(normalized_stored):
+        if not reanchor:
+            print("[ERROR] docmap.db 构建视角漂移：")
+            print(f"  本库已由视角: {stored}")
+            print(f"  本次为视角:   {[str(d) for d in docs_dirs]}")
+            print("  同一物理目录的 docmap.db 只允许一个构建视角——异视角写库会产生")
+            print("  两套互不清除的行，查询侧一半命中报「文件不存在」（2026-12-07 实测）。")
+            print("  解法：① 本视角确实要接管 → 加 --reanchor 覆盖锚并清理旧视角行；")
+            print("        ② 回原视角环境跑；③ 放弃此库 → 删除 .docmap/ 目录重建。")
+            conn.close()
+            sys.exit(2)
+        print(f"[reanchor] 视角覆盖: {stored or []} → {current}，并清理旧视角行")
+        kept = current
+    else:
+        kept = normalized_stored or current
+
+    if reanchor or not stored:
+        conn.execute(
+            "INSERT OR REPLACE INTO db_meta(key, value) VALUES(?, ?)",
+            (ANCHOR_KEY, json.dumps(sorted(set(kept)))),
+        )
+        conn.commit()
+
+    purged = _purge_foreign_rows(conn, kept)
+    if purged:
+        print(f"[anchor] 清理锚外残留行 {purged} 条（视角: {kept}）")
+
+
 def _process_single_dir(
     docs_dir: Path,
     repo_root: Path,
@@ -1563,6 +1648,8 @@ def main() -> None:
                         help="使用 git diff 检测 docs/ 变更")
     parser.add_argument("--git-ref", type=str, default=None,
                         help="--git-diff 的对比基准")
+    parser.add_argument("--reanchor", action="store_true", default=False,
+                        help="视角漂移时强制以本次 docs-dir 为新锚（覆盖 db_meta 并清理旧视角行）")
     parser.add_argument("--detect-changes", action="store_true", default=False,
                         help="概念级变更检测：找出变更文件的关联文档")
     parser.add_argument("--impact", type=str, default=None,
@@ -1634,6 +1721,11 @@ def main() -> None:
         if not d.exists():
             print(f"[ERROR] 文档目录不存在: {d}")
             sys.exit(1)
+
+    # 写库前视角锚校验（读模式 --diff/--impact/--detect-changes 已提前 return，不受影响）
+    _anchor_conn = _connect_db(db_dir)
+    _check_source_anchor(_anchor_conn, docs_dirs, reanchor=args.reanchor)
+    _anchor_conn.close()
 
     use_chroma = args.chroma and not args.no_chroma
     use_zvec = args.zvec and not args.no_zvec

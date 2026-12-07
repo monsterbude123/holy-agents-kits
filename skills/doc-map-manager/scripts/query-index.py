@@ -551,8 +551,15 @@ def grab_results(results: list[dict], top_n: int, docs_dir: Path, context_lines:
             filepath = docs_dir / entry["file"]
 
         if not filepath.exists():
-            print(f"  [{entry['file']}] (文件不存在)")
-            continue
+            # 读侧视角兜底：行内 source_dir 在本机失效（库由别的环境视角构建/迁移）时，
+            # 若同相对路径在本次 --docs-dir 下存在，则改用之——查询不被构建视角锁死
+            alt = docs_dir / entry["file"]
+            if alt.exists():
+                print(f"  [视角适配] {entry['file']}（行内 source_dir 失效: {source_dir}）")
+                filepath = alt
+            else:
+                print(f"  [{entry['file']}] (文件不存在)")
+                continue
         try:
             with open(filepath, encoding="utf-8") as f:
                 lines = f.readlines()

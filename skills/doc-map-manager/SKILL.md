@@ -68,6 +68,10 @@ python "$HOME/.agents/skills/doc-map-manager/scripts/query-index.py" --docs-dir 
   只服务 docs/ 项目文档的**文件级**语义检索，不给 KB 树建向量索引。关键词层（grab/fuzzy/exact）、
   新鲜度、影响面保留在本技能——分工一句话：docmap 管「找哪篇」，kb-rag 管「哪段话」
 - `.docmap/` 产物：`docmap.db` 建议 git track（便携）；`chroma/`、`zvec/` 与缓存进 `.gitignore`
+- **单视角锚**：一个 `docmap.db` 只允许一组 `source_dir` 视角写入（build-index 写库前校验 `db_meta` 锚，
+  异视角拒绝 exit 2、`--reanchor` 覆盖并清旧视角行、每次构建顺带清理锚外残留）。两个执行环境共享同一
+  物理目录时，异视角混写会产生两套互不清除的行，查询一半报「文件不存在」（2026-12-07 实测）；查询侧
+  行内 `source_dir` 失效时自动回退本次 `--docs-dir`（视角适配）
 - 五层架构、决策树全文、优先级表、排除目录配置、新鲜度评分规则、降级策略、依赖明细 → `references/architecture.md`
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new
