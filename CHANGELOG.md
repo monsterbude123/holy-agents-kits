@@ -8,6 +8,7 @@
 
 > **其他 agent 一直误报「@jkudish/jev-mcp 全局包未装」**——它们拿自己 shell 的 `npm list` / `which` 去判，
 > 而本栈跑的是 launcher 解析出的那个文件，两回事。本版给判装一个权威口，并把 fork 拓扑写死。
+> 本版同时收录 round 9 会话经验蒸馏两笔（session-distiller 两道门：自审证据清单 → 分析师对抗审批，落点均经仓内去重扫描确认无既有覆盖）。
 
 ### 变更
 
@@ -17,11 +18,15 @@
 - **SKILL.md 写死 fork 拓扑**：fork 了（`monsterbude123/jev-mcp`，local-shim 在其 main）；MCP 本体与上游
   `src/` 逐字一致 ⇒ 本体直接装上游 npm 包（升级跟上游走），行为差异全部来自 fork 的 shim——
   「装 @jkudish/jev-mcp」≠「用别人的方案」，它只是未改动的内核
+- **`github-issue-loop` `references/loop-playbook.md` 新增 §2.1「网络类错误先分型再选重试形态」**：间歇抖动（重试 2-3 次恢复）维持前台串行；长断连（累计 ≥5 次重试跨约 10 分钟未恢复）转后台重试环（固定间隔+上限+日志落盘）+ 宿主 monitor 盯日志关键字，主线不阻塞；对照组——同一断连窗口里 `api.github.com` 可照常工作而 `github.com:443` 持续 RST，两域恢复不同步，fetch/push 不可用时远端对比可降级 gh api（branches/main、compare API）；边界：per-issue push 失败仍按 state.md「不记账下轮重试」；反例：non-fast-forward 重试零信息增益，不得套用网络分型。
+- **`github-kownledge-helper` `references/rules.md` §4 条 10 补例外分支（文档-代码对齐）**：0.29.1 起代码已有「本地无 `origin/<default>` 跟踪引用（单分支浅克隆、上游改默认分支名）时判空回退记 HEAD+警告」路径（update.mjs 8e2ee7c），但 rules.md 仍写「不记 HEAD 的 sha」绝对规则——已补齐例外与「远端分支存在 ≠ 本地跟踪引用，两级事实分开验」口径。
 
 ### 已验
 
 - `--print-entry` 实跑：entry 解析到全局包、exists=true、shim=running
 - 三道门禁全绿
+- `check-skill` ×2 全绿、`check-skill-graph` 全绿；全量 `npm test` exit 0（打包清单 1132 文件无机器本地产物）
+- 蒸馏源头事实全部经独立上下文核实（文件:行 级），含对抗审批新发现：rules.md 条 10 与修复后代码直接冲突（正是本版修掉的缺口）
 
 ## 0.29.1
 
