@@ -1,3 +1,20 @@
+## 0. 工具目录（12 个；枚举值与上限取自 jev-mcp 0.15.0 源码）
+
+| 工具 | 干什么 | 关键输入 → 输出 |
+| --- | --- | --- |
+| verify | 逐条声明对证据裁决 | claims[] + evidence[] → 每条关系 supports / contradicts / says_nothing（另有 subject 概率 ≥0.5 才算"证据在说这条声明"） |
+| screen | 外部内容进上下文前判注入 | content + purpose → 注入/实质/相关三个概率 → 动作 pass / review / block / skip（阈值 block_at、review_at） |
+| noul | 每个命题一个校准概率 | propositions[] + context? → 每命题 0..1（context 为空 = 凭知识模式） |
+| find | 自然语言查询排序候选（无 embeddings） | query + candidates[]（≤250，单条 ≤2000 字符）→ 排序 |
+| rerank | 逐候选独立相关性概率 | query + candidates[]（≤64）→ 每候选 0..1（要设"够相关"阈值时用它） |
+| classify | 共享类目批量归类 | classes[]（≤250，类目带判据）+ items[] → 每项一类 |
+| decide | ≤6 候选的单点有界决策 | decision + candidates[] + requirements → 选择与理由 |
+| compare | 两段关系三选一 | passage_a / passage_b + aspects → same_fact / contradicts / different_facts |
+| extract | 字段值挑选器（不是生成器） | document + fields（含 regex / 候选）→ 每字段取值 |
+| audit | 抽取值回查原文 | source + records[] → 每值 matches / mismatches / not_found |
+| review | diff 对请求打分（宣告完成前） | request + diff / files + tests → 分数与结论 |
+| gate | 完成声明门禁 | request + claims + evidence + tests → 每声明 verified / contradicted / unsupported + 动作 auto / review / escalate |
+
 ## 1. 架构与契约
 
 ```
