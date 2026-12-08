@@ -521,7 +521,7 @@ holy-agents-kits/
 │   ├── everything-filesys-index/   SKILL.md + references/ + scripts/（含 lib/ + test/）+ .env.example
 │   ├── kb-flow/                    SKILL.md + references/（流水线全景）+ scripts/kb.mjs + test/
 │   ├── my-hyperframes-video-skills/ SKILL.md + references/ + scripts/ + assets/（模板）+ vendor/（上游官方包只读副本 + 清单）
-│   ├── jev-local-stack/ SKILL.md + references/
+│   ├── jev-local-stack/            SKILL.md + references/ + scripts/（9 个：launcher/shim/probe/hooks/门禁基准）+ .env.example
 ├── bin/cli.js                      安装器（零依赖）
 ├── FEEDBACK.md                     issue 上报入口与必填信息
 └── package.json
