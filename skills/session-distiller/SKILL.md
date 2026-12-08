@@ -55,7 +55,7 @@ grep 匹配不出）；审查结论写进交付说明。
 流程与相似度算法 → [skill-dedup.md](references/skill-dedup.md)；示例与清单 → [skill-dedup-examples.md](references/skill-dedup-examples.md)。
 
 **Step 2.5 落点去重与指路改写（口径 vs 仓内文档，issue #97）**
-要沉淀的经验已先写进仓内文档（README / docs / rules / AGENTS.md）是高频路径；Step 2 的三值决策只对
+要沉淀的经验已先写进仓内文档（README / docs / rules / AGENTS.md）是高频路径；Step 2 的四向分发主体对着
 已有技能，覆盖不到这一路。抽任何一条口径进 skill 前：
 - **先搜仓内文档**是否已有该经验的表述；已存在 ⇒ **口径只维护一处**：skill 持有可复用口径正文，
   仓内文档改成「指路 + 本实例证据」。
