@@ -1,6 +1,6 @@
 # holy-agents-kits
 
-> 35 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
+> 36 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
 > 一个命令装一个，或一次装多个。
 
 ```bash
@@ -189,6 +189,12 @@ mindmap
       题型区分度
       校准与达标门槛
       换裁判流水线
+    uiux-topology-audit
+      五维扫描
+      可达性 BFS
+      孤儿三分类
+      临时入口单独审
+      工具中立
 ```
 
 | Skill | 解决什么 | 你会怎么说 |
@@ -228,6 +234,7 @@ mindmap
 | `everything-filesys-index` | Everything 索引数据源层：健康闸门（服务可达/认证生效/体积可算/索引新鲜度/卷元数据，exit 0 放行、exit 2 阻塞）、DPAPI 凭据管理（明文永不落盘）、查询与解析封装（引号与前缀语义、原始精度累加）、目录树采集（节点体积用索引上报值）、索引新鲜度判定与进程/ini/DB 运维事实；零磁盘 IO 只读取数 | 「查某目录多大」「目录体积统计」「文件计数」「Everything 索引还能用吗」「索引是不是过期了」「Everything 认证失败」「改了 ini 不生效」「取大文件排行」 |
 | `my-hyperframes-video-skills` | 用 HyperFrames（HTML 原生、确定性渲染）做视频，agent 全程可操作：教学片走「脚本→配音→字幕轨→合成→本地渲染出 MP4」快路径（配音走**参考音色法**：先合成一段锚点，每句都带这段锚点 + 精确转写，说话人由锚点钉死，不会「每句话换个人」），通用视频走内置的官方技能包；中文字体分片落地。上游官方技能包已 vendor 进技能内，装完自包含 | 「做教学视频」「出教学动画」「把这份讲稿做成视频」「做支片头」「做竖屏短视频」「做个图表动画视频」 |
 | `jev-local-stack` | 决策模型（decision model / Jev 类判断引擎）的选型、接入与评测：读出方式能不能接（生成式 vs 首 token logprob vs 专用决策头）、分数分布形状能不能设阈值、题型区分度、思考模型怎么关、校准（ECE）与达标门槛、怎么换裁判、怎么接成 hook 守卫 | 「这模型能做判断吗」「判断结果可信吗」「怎么让判断准一点」「换裁判要做什么」「校准是什么意思」 |
+| `uiux-topology-audit` | UI/UX 交互树与业务流程的拓扑审计方法论：五维扫描（入站引用 / 可达性 BFS / 临时入口暴露 / 生产屏蔽 / 设计稿与生产差异），从用户主路径出发评估「能不能完成核心任务」；孤儿分绝对（有引用为 0）/ 软（有引用但走不到）/ 硬（无引用且走不到）三类分列，每维给数字与决策清单，不适用的维度显式声明跳过；工具中立，符号级检索走调用方指定的语义后端 | 「这套交互逻辑合理吗」「用户能走完这个流程吗」「哪些页面是孤儿」「临时入口在生产暴露吗」「改完断了哪些链」 |
 
 KB 四件套互相边界：`web-harvest`/`media-study` 只管采集与学习笔记，`kb-distill` 只管网页条目→markdown 的格式归一，`kb-rag` 只管段落级向量检索（导航级归 doc-map-manager），`kb-mcp` 只是接口面不含逻辑；统一契约见 kb-distill 的 collection-entry-contract。
 
@@ -268,7 +275,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 三十五个技能分别做什么
+## 三十六个技能分别做什么
 ### jev-local-stack —— 决策模型的选型、接入与评测
 
 判断引擎给的是**带校准概率的类型化答案**。这个技能讲三件事：**怎么选一个能接的**（读出方式 / 分布形状 / 题型区分度 / 思考开关）、**怎么用才算高效**（三步自检、三个高频动作的正确顺序）、**达到什么标准才敢让它上生产**（门禁与判断的门槛、命中/误拦/漏放三张数）。
@@ -482,6 +489,12 @@ npx holy-agents-kits install jenkins-cli --force
 
 **边界**：只管「脚本 → 成片」这条流水线的编排（脚本拆分、配音、字幕时间轴、中文字体落地、成片验收）；转场/图表/素材等通用视觉能力归 vendor 的官方包，不重造。上游官方包是**只读**副本——上游有错去上游提 issue，不在本机改副本。
 
+### uiux-topology-audit —— UI/UX 交互树拓扑审计
+
+**做什么**：五维扫描（入站引用 / 可达性 BFS / 临时入口暴露 / 生产屏蔽 / 设计稿与生产差异）评估交互树与业务流程的可达性：从用户主路径出发走完整交互链，把孤儿分绝对（有引用为 0）/ 软（有引用但走不到）/ 硬（无引用且走不到）三类分列；每维给数字与决策清单，用户点名关注的那类单独成章，不适用的维度显式声明跳过。工具中立：符号级检索走调用方指定的语义后端。
+
+**边界**：纯方法论，不绑定任何具体工具、不含任何项目内容；项目侧的页面清单、临时入口名、启发式映射表与扫描脚本归项目自己的 skill。
+
 ## 仓库结构
 
 ```
@@ -522,6 +535,7 @@ holy-agents-kits/
 │   ├── kb-flow/                    SKILL.md + references/（流水线全景）+ scripts/kb.mjs + test/
 │   ├── my-hyperframes-video-skills/ SKILL.md + references/ + scripts/ + assets/（模板）+ vendor/（上游官方包只读副本 + 清单）
 │   ├── jev-local-stack/            SKILL.md + references/ + scripts/（9 个：launcher/shim/probe/hooks/门禁基准）+ .env.example
+│   ├── uiux-topology-audit/        SKILL.md + references/（五维算法 + 维度路由）
 ├── bin/cli.js                      安装器（零依赖）
 ├── FEEDBACK.md                     issue 上报入口与必填信息
 └── package.json
@@ -569,7 +583,7 @@ npx holy-agents-kits feedback
 | `everything-filesys-index` | Windows + Node ≥ 20.12（零依赖）；需装 Everything 并开启 HTTP 服务（默认端口 12380，可用 `EV_HOST`/`EV_PORT` 覆盖）；卷容量用 `fs.statfsSync` 读卷元数据，不枚举文件；开了 HTTP 用户名/密码时用 `auth.mjs --set` 写 DPAPI 凭据（明文永不落盘） |
 | `media-study` | 宿主已有的媒体工具（video-agent-kit / video2code / 多模态 ASR / OCR / ffmpeg 降级）；既无 ASR 又无字幕文件时才停下报告 |
 | `kb-distill` · `kb-rag` · `kb-mcp` | Python 环境（`uv run`）；`kb-rag` 与 `kb-mcp` 的检索子进程需装 chromadb 与 sentence-transformers |
-| `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` · `study-plan` · `win-shell-craft` · `gate-craft` · `adversarial-design-review` | 纯方法论/自带脚本技能；死引用/文档底线门禁的脚本模板随 `vibe-coding-standards` 分发，落到项目里再按项目路径改；`codebase-slimming` 的语义判定委托 `vscode-backend` |
+| `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` · `study-plan` · `win-shell-craft` · `gate-craft` · `adversarial-design-review` · `uiux-topology-audit` | 纯方法论/自带脚本技能；死引用/文档底线门禁的脚本模板随 `vibe-coding-standards` 分发，落到项目里再按项目路径改；`codebase-slimming` 的语义判定委托 `vscode-backend`；`uiux-topology-audit` 工具中立，符号级检索由调用方指定语义后端 |
 
 缺环境时，多数技能仍可先读各自 `references/` 里的做法与排障表；`idea-backend` 没有 IDEA 时同样只能走这条路。
 
