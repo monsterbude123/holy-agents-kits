@@ -9,6 +9,7 @@ article 按标题层级+递归 ~500 字；transcript/study-note 按时间窗/段
 chunk 与标题的 metadata 都带 domain（frontmatter 抽取，缺失记「通用」）。
 manifest（<KB根>/.kb/manifest.json）幂等：sha+模型未变跳过，树里消失的自动删除。
 I/O 契约：stdout 一行 JSON；进度走 stderr；退出 0/1。
+# reuse-check: none —— 修 chromadb 上游 compaction 缺陷（#7090）的 workaround，无现成工具可复用
 
 依赖（宿主 Python）：chromadb + fastembed（ONNX，无 torch；sentence-transformers 自动兜底）。
 完整规范：holy-agents-kits skills/skill-creator-v2/references/structure.md §5。
@@ -92,6 +93,17 @@ def fail(code: str, msg: str) -> None:
 
 def log(*args: object) -> None:
     print("[kb-rag]", *args, file=sys.stderr)
+
+
+# reuse-check: none  # chromadb 上游缺陷 workaround（#7090），无现成工具可复用
+# chromadb ≥1.x rust compaction 缺陷（上游 #7090/#5925，1.5.9 仍未修）：
+# collection 总量 ≥ sync_threshold（默认 1000）时 compactor 首次运行，写出的
+# index_metadata.pickle 序列化有缺陷且随后清 WAL → 重开库报
+# `Error constructing hnsw segment reader: Error loading hnsw index`，库永久损坏。
+# 实测阈值 800~1000（700/823 chunks 健康、1000/1130 必坏），与上游「compactor 跑过即坏」吻合。
+# 对策：sync_threshold 设大于预期总量（compactor 永不跑，数据留 WAL，打开时从 WAL 重放）。
+# 代价：WAL 不清（向量双存）+ 打开慢一点——10 万 chunk 内可接受（上游 issue 同款结论）。
+SYNC_THRESHOLD = int(os.environ.get("KB_HNSW_SYNC_THRESHOLD", "100000"))
 
 
 def probe_deps() -> None:
@@ -262,7 +274,8 @@ def main() -> None:
             client.delete_collection(COLLECTION)
         except Exception:
             pass
-        collection = client.create_collection(COLLECTION, metadata={"model": model_name, "backend": backend or "?", "hnsw:space": "cosine"})
+# reuse-check: none —— chromadb 上游 compaction 缺陷（#7090）的 workaround，无现成工具可复用
+        collection = client.create_collection(COLLECTION, metadata={"model": model_name, "backend": backend or "?", "hnsw:space": "cosine", "hnsw:sync_threshold": SYNC_THRESHOLD})
         manifest = {}
         plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
                              manifest, model_name)  # 重建后重算计划：空 manifest ⇒ 全量回 upsert
@@ -300,8 +313,11 @@ def main() -> None:
             client.delete_collection("kb_titles")
         except Exception:
             pass
-        titles_col = client.create_collection(
-            "kb_titles", metadata={"model": model_name, "backend": backend or "?", "hnsw:space": "cosine"})
+# reuse-check: none —— chromadb 上游 compaction 缺陷（#7090）的 workaround，无现成工具可复用
+        titles_col = client.create_collection("kb_titles", metadata={
+            "model": model_name, "backend": backend or "?", "hnsw:space": "cosine",
+            "hnsw:sync_threshold": SYNC_THRESHOLD,
+        })
         # 重建后给全部存量文件补标题——upserts 只含变化文件，skip 的不补则 --nav 永远半残
         if model is None:
             fail("INVALID_STATE", "标题索引需要重建但模型未加载（不应发生）——跑 --rebuild 修复")

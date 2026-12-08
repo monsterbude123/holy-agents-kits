@@ -55,6 +55,14 @@ stdout 一行 JSON：`{"ok": true, "data": {...}}` / `{"ok": false, "error": "..
   `Error sending backfill request to compactor` 时，是 chroma 的 HNSW 段没落盘
   （索引目录被污染/写盘中断），不是语料坏了：删掉 `<KB根>/.kb/chroma` 重跑 ingest 即可，
   索引是派生物，重建能力就是它的备份
+- **chromadb ≥1.x compaction 缺陷（上游 #7090/#5925，1.5.9 仍未修）** —— collection 总量
+  ≥ sync_threshold（默认 1000）时 rust compactor 首次运行，写出的段元数据序列化有缺陷且随后
+  清 WAL，重开库必报上面的错且**无法恢复**（实测 700/823 chunks 健康、1000/1130 必坏——
+  「写完当下能读、重开必坏」是它的指纹）。ingest 建 collection 已带
+  `hnsw:sync_threshold=100000`（env `KB_HNSW_SYNC_THRESHOLD` 可调）绕开：compactor 永不跑、
+  数据留 WAL 打开时重放；代价是 WAL 不清（向量双存）+ 打开慢一点。**排查铁律：先查上游
+  issue 再自己啃**——本次从现象到复现走完六轮重建才搜到 #7090，上游评论区一行 workaround
+  直接终结战斗
 - **有界扫描** —— ingest 单次上限 1000 文件（`--limit` 可调），禁无界扫描
 
 ## 配置（三级 .env 链：系统环境变量 > 项目根 .agents/.env > 技能目录 .env）
