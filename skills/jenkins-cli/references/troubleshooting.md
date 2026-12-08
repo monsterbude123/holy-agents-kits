@@ -90,3 +90,17 @@ p.waitFor()
 6. **读宿主文件**（jenkins 容器看不到宿主 /data）：groovy 里
    `["bash","-c","docker run --rm -v /data:/mnt alpine cat /mnt/…"].execute().text`
    （需 docker.sock，jenkins-190 形态自带）。
+
+### 4.4 大 JSON 断言截断与 docker 层级（190 实战，2026-12-07）
+
+1. **校验类断言别对大 JSON 端点做 grep 计数**：Prometheus `/api/v1/targets` 响应体很大（30+ target ×
+   discoveredLabels），`wget -qO- -T 10 … | grep -o '"health":"up"' | wc -l` 在总超时下偶发**截断**，
+   恒差 1（build#13 连续 120s 都 20/21，但同期 `up==0` 历史查询空集 = 根本没有真 down）。修复：校验类
+   断言一律换**小体量聚合查询**——`count(up==0)` 空集断言体量恒小，语义还更准（"无 down" 比
+   "恰好 N 个 up" 抗拓扑变化）。通用规则：CI 里对大 JSON 端点的 grep 计数断言，先估响应体大小；
+   能换聚合查询就换。
+2. **Script Console ProcessBuilder 嵌套 docker 的层级机**：jenkins 容器内（bash -c）有 docker CLI
+   （pipeline sh 能 build 就是证据）；但再往里套一层容器（alpine 里跑 docker logs）就是
+   `sh: docker: not found`——容器内无 docker CLI。排查/运维命令要么在 jenkins 容器层直接 bash -c，
+   要么显式 `docker exec` 进业务容器；**先定死层级再写命令**（与 §4.3 第 6 条互补：那条讲读宿主文件，
+   这条讲嵌套容器里没有 docker）。
