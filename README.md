@@ -1,6 +1,6 @@
 # holy-agents-kits
 
-> 34 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
+> 35 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
 > 一个命令装一个，或一次装多个。
 
 ```bash
@@ -183,6 +183,12 @@ mindmap
       中文字体分片落地
       闸门过审再出片
       上游官方包 vendor 自包含
+    jev-local-stack
+      读出方式能不能接
+      分布形状与阈值
+      题型区分度
+      校准与达标门槛
+      换裁判流水线
 ```
 
 | Skill | 解决什么 | 你会怎么说 |
@@ -221,6 +227,7 @@ mindmap
 | `social-media-video-download` | 社媒视频下载采集：抖音/B站/百度链接直下（按作者分文件夹 + Civitai 式同名 .json 元数据 sidecar + 封面），抖音走独立无头 Chrome、B站复用 yt-dlp；只管下载与元数据采集，不做内容分析 | 「下载抖音」「下载B站」「下载百度视频」「b23.tv」「BV号」「无水印」「图集下载」「发链接给 Agent」 |
 | `everything-filesys-index` | Everything 索引数据源层：健康闸门（服务可达/认证生效/体积可算/索引新鲜度/卷元数据，exit 0 放行、exit 2 阻塞）、DPAPI 凭据管理（明文永不落盘）、查询与解析封装（引号与前缀语义、原始精度累加）、目录树采集（节点体积用索引上报值）、索引新鲜度判定与进程/ini/DB 运维事实；零磁盘 IO 只读取数 | 「查某目录多大」「目录体积统计」「文件计数」「Everything 索引还能用吗」「索引是不是过期了」「Everything 认证失败」「改了 ini 不生效」「取大文件排行」 |
 | `my-hyperframes-video-skills` | 用 HyperFrames（HTML 原生、确定性渲染）做视频，agent 全程可操作：教学片走「脚本→配音→字幕轨→合成→本地渲染出 MP4」快路径（配音走**参考音色法**：先合成一段锚点，每句都带这段锚点 + 精确转写，说话人由锚点钉死，不会「每句话换个人」），通用视频走内置的官方技能包；中文字体分片落地。上游官方技能包已 vendor 进技能内，装完自包含 | 「做教学视频」「出教学动画」「把这份讲稿做成视频」「做支片头」「做竖屏短视频」「做个图表动画视频」 |
+| `jev-local-stack` | 决策模型（decision model / Jev 类判断引擎）的选型、接入与评测：读出方式能不能接（生成式 vs 首 token logprob vs 专用决策头）、分数分布形状能不能设阈值、题型区分度、思考模型怎么关、校准（ECE）与达标门槛、怎么换裁判、怎么接成 hook 守卫 | 「这模型能做判断吗」「判断结果可信吗」「怎么让判断准一点」「换裁判要做什么」「校准是什么意思」 |
 
 KB 四件套互相边界：`web-harvest`/`media-study` 只管采集与学习笔记，`kb-distill` 只管网页条目→markdown 的格式归一，`kb-rag` 只管段落级向量检索（导航级归 doc-map-manager），`kb-mcp` 只是接口面不含逻辑；统一契约见 kb-distill 的 collection-entry-contract。
 
@@ -261,7 +268,14 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 三十四个技能分别做什么
+## 三十五个技能分别做什么
+### jev-local-stack —— 决策模型的选型、接入与评测
+
+判断引擎给的是**带校准概率的类型化答案**。这个技能讲三件事：**怎么选一个能接的**（读出方式 / 分布形状 / 题型区分度 / 思考开关）、**怎么用才算高效**（三步自检、三个高频动作的正确顺序）、**达到什么标准才敢让它上生产**（门禁与判断的门槛、命中/误拦/漏放三张数）。
+
+关键判据一句话：**同一批评测题上，它的概率分布能不能支撑你要的阈值**——准确率高但分布糊的模型做不了门禁，分布漂亮但准确率低的模型做不了判断。
+
+细节对比与数据 → `skills/jev-local-stack/references/`。
 
 ### analysis-codegraph —— 按符号查代码
 
@@ -507,6 +521,7 @@ holy-agents-kits/
 │   ├── everything-filesys-index/   SKILL.md + references/ + scripts/（含 lib/ + test/）+ .env.example
 │   ├── kb-flow/                    SKILL.md + references/（流水线全景）+ scripts/kb.mjs + test/
 │   ├── my-hyperframes-video-skills/ SKILL.md + references/ + scripts/ + assets/（模板）+ vendor/（上游官方包只读副本 + 清单）
+│   ├── jev-local-stack/ SKILL.md + references/
 ├── bin/cli.js                      安装器（零依赖）
 ├── FEEDBACK.md                     issue 上报入口与必填信息
 └── package.json

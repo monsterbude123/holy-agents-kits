@@ -43,7 +43,7 @@ requires-optional: [git-selective-branch-sync]
      标记，能卡死后续所有门禁）；此时 WIP 已完整在 stash（git 明示 changes safe in stash），
      **只有这种场景**才可 `git checkout HEAD -- <涉及文件>` 还原工作区交还主人；**别的场景**
      他人 WIP 躺在工作区时 NEVER checkout——那会真丢。（实测 →
-     [real-cases.md](references/real-cases.md) 案例五）
+     [real-cases.md](references/real-cases.md) 案例五；主人侧收尾 → 案例六）
    - 合并前预演（需 git ≥ 2.38）：`git merge-tree --write-tree --name-only HEAD <other>`
      **只给冲突清单**——干净自动合并的文件在输出里零痕迹（git 2.48.1 实测：两侧改同文件相邻不同行时
      带/不带 `--name-only` 都只输出树 OID），别指望它拿「自动合并成功」面。
@@ -74,6 +74,21 @@ requires-optional: [git-selective-branch-sync]
    两侧改的是相邻不同行时 git 逐行互不重叠就自动合并，「A 侧的注释 + B 侧的取值」会静默共存
    而自相矛盾（实测案例见 [real-cases.md](references/real-cases.md)）。这个信号偏保守
    （同一函数里两侧改不同地方也会命中），宁可多读。每解完一个文件，通读它的解算 diff。
+   **「取对方侧 = 删我方整块」类冲突（rename/move 型）：删块前先三态盘点**——同一冲突块里常混着
+   「该删的已搬迁定义」与「该留的未搬迁新增」（git 按行切块、不按逻辑分组）：块内逐符号标
+   **删（已被新位置承接）/ 留（未搬迁的己方新增）/ 搬（需移植到新位置）**三态；「留/搬」先落位
+   （搬的去新位置）再删旧块；删后对「留/搬」清单逐符号 `git grep`，每个符号 ≥1 命中（不是全局计数——
+   合法符号可多处出现，全局计数会误判未完成）且编译过才算解完。
+   「先验证」必须参与删除边界的制定——验证完仍按冲突标记位置盲删（如 sed 按行号删段）等于没验证
+   （实测：删前验证过符号在 102/115/118 行，随后 `sed '18,230d'` 恰好覆盖它们，编译期才暴露 → 案例七）。
+   **diff3 共享片段劈文件**：两侧以同一段结尾（或同段出现在两侧）时，git 会把两侧各自的最后一块劈成
+   「上半 + 共享片段 + 下半」两个 hunk——按侧二选一必丢内容；解法：读双方原始版本
+   （`git show HEAD:<f>` / `git show MERGE_HEAD:<f>`，rebase 态对侧换 REBASE_HEAD）定位劈点，
+   按侧完整重排（每侧 = 上半 + 片段 + 下半）；共享片段在结果中出现**两次**是正确形态，不是重复错误。
+   **自动合并的数据文件（JSON locale 等）出问题时不拿中间 dump 当恢复源**（路径错位/过期内容会引入
+   二次污染）：用 `git merge-file -p ours base theirs` 从三个 git 对象确定性重建；修分歧的判定基准是
+   **merge-base 不是对侧**——己方值 ≡ base ⇒ 己方没动过、对侧改动胜；己方值 ≠ base ⇒ 己方刻意改过，
+   保留并确认对侧新值是否也要并入。
 
 4. **跑项目自动检查** —— 先摸清项目有哪些自动检查，按典型顺序跑：typecheck → tests → format；
    修掉合并弄坏的东西。冲突解完 ≠ 合并解完，检查绿了才算。

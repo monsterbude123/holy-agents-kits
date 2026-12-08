@@ -83,3 +83,38 @@ main `redeem_batch_limits_and_capability_pools`）。git 层面完全无感。
 - **教训**：多会话并行时动手前 `git status` 先分归属；别人的 WIP 不 add、不改、不删、
   非 autostash 场景不 checkout；autostash 不是无害开关——它替你替别人做了暂存决定；
   commit 前必须看暂存区——add 什么不重要，暂存区里有什么才决定提交里有什么。
+
+## 案例六：autostash 冲突的主人侧收尾——分侧取舍、核对落树、再 drop（→ 第 1 步盘点）
+
+2026-12-02，案例五交接出去的 WIP 主人回来落库：`git stash pop` → README 自动合并、
+SKILL.md 干净套用、package.json UU 冲突（冲突标记残留，JSON 损坏，npm 门禁全卡）。
+前提见案例五：冲突 pop 不丢 stash（git 明示 "The stash entry is kept in case you need
+it again."），stash@{0} 仍是唯一回退点。
+
+- **分文件口径，逐 hunk 判事实源**：未冲突文件（README / SKILL.md）保留 auto 合并结果，只做抽查核对；
+  冲突文件（package.json）则 `git checkout HEAD -- package.json` 清冲突回远端基线——这一步会把
+  auto 已并好的区一并冲掉，auto 结果不保留——再按事实源重放增量：版本号行取 HEAD 侧（版本是发布节奏
+  的事实源，远端已随 release 提交推进，stash 里基于旧基线的版本号是过期事实）；description/keywords
+  的内容追加取 stash 侧（主人自己的语义增量，实录两处都被重放）。重放少量增量比手工合并整条长字符串稳；
+  改完 `node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"` 验合法性。
+- **drop 的前提是逐文件核对落树**：README 关键行用 grep 对账，package.json 用 JSON 解析，再跑
+  check-skill / check-skill-graph / check-readme-sync 三道门禁；全部确认后才 `git stash drop`。
+  核对不过就不 drop——stash 还在，重查；跳过核对直接 drop = 烧掉唯一回退点。
+- **教训**：pop 冲突不是重放失败，是「双方各有真话」；逐 hunk 问「这个值的事实源在哪边」，
+  只对**冲突文件**手工取舍，未冲突文件信 auto 但要核对；核对全部落树之前，stash 是命，不能丢。
+
+## 案例七：40 冲突 fork↔upstream 合并的三个返工点（→ 第 3 步三条规则）
+
+一次 fork↔upstream 合并 40 个冲突（2026-12-07），三个返工点都是流程没写死导致的：
+
+1. **「取对方侧 = 删我方整块」盲删**：pkg/jsplugin/routing.go 的冲突块 = fork 侧 ~210 行已搬迁类型
+   定义（应删）+ fork 新增的 openai_audio 协议注册（必须保留搬去 pluginkit）。删前验证过
+   `ProtocolOpenAIAudio` 位于 102/115/118 行，随后仍按冲突标记位置 `sed '18,230d'`——区间恰好覆盖
+   这批行，注册被一并删除，编译期才暴露。根因：「先验证」没有约束「后删除」，验证结果未参与删除
+   边界的制定。→ 三态盘点（删/留/搬）+ 删后 `git grep` 归零核对，见第 3 步。
+2. **diff3 共享片段劈文件**：测试文件两侧各自以同一 4 行片段结尾（`put spy`+`user setup`），git
+   把两侧各自的最后一个测试函数劈成「hunk1 上半 + 共享片段 + hunk2 下半」——按侧二选一必丢内容；
+   读双方原始版本定位劈点后按侧完整重排（共享片段出现两次是正确形态）。
+3. **数据文件分歧拿中间 dump 当恢复源**：JSON locale 值被污染后，拿中间 dump 修会二次污染
+   （路径错位/过期内容）；`git merge-file -p ours base theirs` 从三个 git 对象直接重建，判定基准
+   用 merge-base 不用对侧（己方 ≡ base ⇒ 对侧胜；己方 ≠ base ⇒ 己方刻意改过）。

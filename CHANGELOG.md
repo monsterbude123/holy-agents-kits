@@ -4,6 +4,165 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.29.5
+
+> **安装说明补一个真会踩的坑**：两个包都提供全局命令 `jev-mcp`，已装上游时直接装自家包会被 npm 以 EEXIST 拒掉——
+> 这个失败很容易被读成「没装」。安装命令改为带 `--force`（内核与上游逐字相同，覆盖无风险）。
+
+### 变更
+
+- **SKILL.md 安装命令**：`npm i -g @monsterbude/jev-mcp --force`，并写明「安装失败 ≠ 没装」：
+  EEXIST 是 bin 同名冲突，加 `--force` 或先 `npm uninstall -g @jkudish/jev-mcp`
+
+## 0.29.4
+
+> **「会话里看不到工具」≠「没装」** —— 别的 agent 报「未装」有两种真因：判装看错地方（已用 `--print-entry` 修），
+> 以及**会话级连接失败**（宿主启动时没连上 / 改过配置后没重开会话）。本版给后者一个不依赖宿主 UI 的判据。
+
+### 变更
+
+- **新增判装口 `jev-exp-shim.py probe --tool tools`**：走与宿主同一套 MCP 协议，握手 + `tools/list`，
+  列出 12 个工具与内核版本（serverInfo）——回答「工具到底在不在」，**不看宿主 UI**
+- **SKILL.md 增补**：明确「会话里看不到工具 ≠ 没装」及其两类真因（会话启动时连接失败 / 改过配置后没重开会话），
+  并指向 `--tool tools` 判据
+
+### 已验
+
+- `probe --tool tools` 实跑：initialize OK（serverInfo 0.15.0-fork.2）、tools/list 0.4s 返回 12 个工具、退出码 0
+- 常规探针不受影响（`probe --tool jev_screen` 仍 tools/call 成功）
+- 三道门禁全绿
+
+## 0.29.3
+
+> **安装源收归自己的 fork** —— `npm i -g @monsterbude/jev-mcp` 一包全含：内核（上游 0.15.0 零改动，MIT）+
+> `local-shim/` 适配层，不再需要分开装上游包再另取 shim。agent 问「装没装 / 为什么装上游包」的两类困惑就此消除。
+
+### 变更
+
+- **fork 发布为 npm 包 `@monsterbude/jev-mcp@0.15.0-fork.1`**（jev-mcp 仓 PR #3 合入 main 后发布，tag `v0.15.0-fork.1`）：
+  内核与上游 `src/` 逐字一致（MIT 归属保留），`local-shim/` 随包分发；本地实验件与仓库门禁逻辑经
+  子目录 `.npmignore` 不进包（干跑清单 33 文件已核）
+- **launcher 解析链升级**：`env → 包内自举（dist 在上一级）→ 全局 @monsterbude → 全局 @jkudish（旧装法）`，
+  取第一个存在的候选——npm 安装与 git checkout 两种装法都成立；`--print-entry` 增加 `source=` 字段标明
+  解析来源，找不到时列出全部候选与安装命令
+- **SKILL.md 安装章改写**：一包安装 + 配置片段指向包内 launcher（`npm root -g` 查全局目录），
+  判装输出带 `source=`；operations.md 架构图同步
+- **新增判装口 `jev-exp-shim.py probe --tool tools`**：握手 + `tools/list`，列出 12 个工具与内核版本——
+  回答「工具在不在」，**不看宿主 UI**。会话里看不到工具 ≠ 没装（那是会话级原因：宿主启动时连接失败 /
+  改过配置后没重开会话）
+
+### 已验
+
+- npm 包：干跑清单 33 文件（local-shim 11 件 + 内核 dist），实验残留零混入；发布后 `npm view` 可见
+- 安装验证：`npm i -g @monsterbude/jev-mcp@0.15.0-fork.2` 后包内 launcher `--print-entry` 自举解析
+  `source=package-self`、包内 `jev-shim.mjs` 与生产批准版 sha256 逐字节一致（77f08b…）
+- 三道门禁全绿
+
+### 顺带修掉的一个字节事故（值得单独记）
+
+**`git checkout` 会改写运行文件字节**：Windows 的 `core.autocrlf` 在切分支时把 `jev-shim.mjs` 从 LF 写成 CRLF，
+字节门禁立刻报两条 FAIL（`代码新旧` / `代码版本`）——**运行中的进程仍是批准字节，功能没变**，但门禁按字节判，
+如实红了。处置：工作树恢复 LF + 仓内加 `.gitattributes`（`local-shim/** text eol=lf`）防复发 + npm 包重发
+`0.15.0-fork.2`（fork.1 里那份是 CRLF 的）。**教训**：字节敏感的工具链文件，仓里必须钉 eol；
+「换分支就重发」是正确反应，不是「门禁误报」。
+
+## 0.29.2
+
+> **其他 agent 一直误报「@jkudish/jev-mcp 全局包未装」**——它们拿自己 shell 的 `npm list` / `which` 去判，
+> 而本栈跑的是 launcher 解析出的那个文件，两回事。本版给判装一个权威口，并把 fork 拓扑写死。
+> 本版同时收录 round 9 会话经验蒸馏两笔（session-distiller 两道门：自审证据清单 → 分析师对抗审批，落点均经仓内去重扫描确认无既有覆盖）。
+
+### 变更
+
+- **launcher 加 `--print-entry`**：输出 `entry=<解析路径> exists=true|false shim=running|not-running` 后退出——
+  本栈跑的就是这里解析出的文件，**判装以这条输出为准**，不再用别处 shell 的 npm/which 猜（同步进 jev-mcp fork，
+  经 PR monsterbude123/jev-mcp#2 合入其 main）
+- **SKILL.md 写死 fork 拓扑**：fork 了（`monsterbude123/jev-mcp`，local-shim 在其 main）；MCP 本体与上游
+  `src/` 逐字一致 ⇒ 本体直接装上游 npm 包（升级跟上游走），行为差异全部来自 fork 的 shim——
+  「装 @jkudish/jev-mcp」≠「用别人的方案」，它只是未改动的内核
+- **`github-issue-loop` `references/loop-playbook.md` 新增 §2.1「网络类错误先分型再选重试形态」**：间歇抖动（重试 2-3 次恢复）维持前台串行；长断连（累计 ≥5 次重试跨约 10 分钟未恢复）转后台重试环（固定间隔+上限+日志落盘）+ 宿主 monitor 盯日志关键字，主线不阻塞；对照组——同一断连窗口里 `api.github.com` 可照常工作而 `github.com:443` 持续 RST，两域恢复不同步，fetch/push 不可用时远端对比可降级 gh api（branches/main、compare API）；边界：per-issue push 失败仍按 state.md「不记账下轮重试」；反例：non-fast-forward 重试零信息增益，不得套用网络分型。
+- **`github-kownledge-helper` `references/rules.md` §4 条 10 补例外分支（文档-代码对齐）**：0.29.1 起代码已有「本地无 `origin/<default>` 跟踪引用（单分支浅克隆、上游改默认分支名）时判空回退记 HEAD+警告」路径（update.mjs 8e2ee7c），但 rules.md 仍写「不记 HEAD 的 sha」绝对规则——已补齐例外与「远端分支存在 ≠ 本地跟踪引用，两级事实分开验」口径。
+
+### 已验
+
+- `--print-entry` 实跑：entry 解析到全局包、exists=true、shim=running
+- 三道门禁全绿
+- `check-skill` ×2 全绿、`check-skill-graph` 全绿；全量 `npm test` exit 0（打包清单 1132 文件无机器本地产物）
+- 蒸馏源头事实全部经独立上下文核实（文件:行 级），含对抗审批新发现：rules.md 条 10 与修复后代码直接冲突（正是本版修掉的缺口）
+
+## 0.29.1
+
+> **补上「应用面」与「hook 自述」** —— 上一版把 `jev-local-stack` 写窄了：只有选型判据 + 抓取安检一个守卫，
+> 其他 agent 不知道 12 个工具能干什么、hook 拦自己时它是什么。本版补两块：
+
+### 变更
+
+- **`SKILL.md` 新增「场景 → 工具」应用面总表（宿主无关）**：技能路由 / 声明裁决 / 两段关系 / 分类 /
+  单标签 / 多标签 / 排序（find vs rerank 的分界：要设"够相关"阈值用 rerank）/ 抓取安检 / 结构化抽取（extract+audit）/
+  行动门禁 / 宣告完成 / 批量命题概率——每个场景给工具、题型要点与枚举值；并写明**两条接入路径**
+  （MCP 工具层，或任意语言直连 System One 端点，不需要 MCP）。枚举值与上限（find ≤250、rerank ≤64、
+  classify ≤250、decide ≤6）取自 jev-mcp 0.15.0 源码。
+- **`references/operations.md` 新增 §0「工具目录」**：12 工具的输入 → 输出契约速查表
+- **hook 自述档案**：`jev-webfetch-screen.mjs` 的拦截 / 需人工确认 / 失效放行三种输出都带上
+  "守卫是谁、注册在哪、本体与日志在哪、阈值怎么调"——**对所有会话生效**的守卫，被拦的 agent 不该靠猜
+- **`SKILL.md` 新增「本机（ZCode）hooks 实例速查」**：注册位置 / 本体 / 日志 / env 阈值 /
+  三种提示各代表什么 / 「没提示 ≠ 查过」/ 其它宿主照同款 matcher 挂同一份脚本（脚本吃 Claude-Code 风格载荷）
+
+### 已验
+
+- hook 四出口实测（合成载荷 + 生产 shim）：拦截 exit 2 档案三行齐全、需人工确认 exit 0、失效放行 exit 0 带说明、正常静默
+- 三道门禁全绿（check-skill --full / check-readme-sync / check-skill-graph）
+
+## 0.29.0
+
+> **决策模型（decision model / Jev 类）选型与接入进 kit** —— 新技能 `jev-local-stack`：
+> 判断引擎给的是**带校准概率的类型化答案**，但「分数高」≠「能接」≠「能做门禁」。
+> 这个技能把选型拆成四个可判定的关口——**读出方式**（只有生成式能接进 chat-completions 工具层）、
+> **分布形状**（连续分布顶不到 0.75 阈值，双峰才设得了）、**题型区分度**（二值陈述题常常零区分度，
+> 得用二选一）、**校准**（ECE 决定阈值能不能照着用）——外加一套可执行的适配层/门禁/评测脚本。
+>
+> 附一条实测警告：**代码正确性判断这一类，主流 4B–35B 判断模型普遍接近瞎猜**（基线 50%），
+> 别拿它们判代码对错。
+
+### 新增
+
+- **新技能 `jev-local-stack`（决策模型选型与接入）**
+  - **`SKILL.md`**：13 条 MUST / 5 条 NEVER / 2 条 ROLLBACK + 三步自检 + 达标门槛 + 一页速查；
+    核心判据一句话——**同一批评测题上，它的概率分布能不能支撑你要的阈值**（分布糊的模型做不了门禁，
+    分布漂亮但准确率低的做不了判断）
+  - **`references/decision-model-guide.md`**：三个候选 × 十个维度的横向对比（读出方式 / 准确率 / ECE /
+    注入筛查的命中+误拦+**漏放** / 分布形状 / 编码题 / 代码判断 / 隐私边界），附「何时用与何时别用」
+  - **`references/decision-model-evidence.md`**：六个对照点的逐条证据 + 13 个来源分项表（**数字的唯一出处**）
+  - **`references/operations.md`**：适配层契约（System One 请求/响应、答案格式与规范化、语境模式判定、
+    门禁语义与退出码、loopback 绕代理、限上下文路径）
+  - **`references/jev-ecosystem.md`**：候选池怎么查（检索命令、模型卡读出方式判据、榜怎么读、数据集怎么用）
+  - **`scripts/`**（16 文件 / 2 种语言）：适配层 shim（System One ↔ chat-completions）、MCP 入口、
+    抓取安检 hook、生产门禁（`--restore` / `--gpu`）、适配层零 GPU 自测、评测（`jev-bench.py smoke/ds200`）、
+    实验端口起停与逐工具探针（`jev-exp-shim.py start/stop/status/probe`）、遥测与诊断（`jev-telemetry.py audit/diag`）、
+    共享宿主模块（`jev_hostops.py`）
+  - **公共层与私有层分开**：方法与判据进仓；本机会话里翻过的车（坑案、盘点表）作为**本机私有附录**
+    `references/local-notes.md` 留在安装目录，不随技能分发
+  - **同口径实测对照**（200 题公开数据集、同一并发）：35B 网关模型 76.5%（ECE 0.209）>
+    4B 本地模型 73.0%（ECE 0.239）> 开源决策引擎 65.0%（ECE 0.431）；注入筛查在 0.75 阈值上
+    三者分别为命中 12/15·误拦 3/15·漏放 3/15、7/15·1/15·**8/15**、**0/15**（连续分布一条都拦不到）
+
+### 变更
+
+- **脚本瘦身**：21 文件 / 3 种语言（py+ps1+mjs）→ 16 文件 / 2 种语言（py+mjs）
+  - 合并：bench+ds200 → `jev-bench.py smoke/ds200`；exp-shim+probe → `jev-exp-shim.py start/stop/status/probe`；
+    audit+diag → `jev-telemetry.py audit/diag`
+  - 删：`install.ps1`（Windows-only）与 `hooks/pre-commit`（Unix-only）——**装配改成指针**：
+    SKILL.md 给出 MCP 本体（`npm i -g @jkudish/jev-mcp`）、适配层所在仓库与两份配置片段，先给人看再写
+  - 删：`jev_gpuinfo.py`（并入共享模块）、`README.local-shim.md`（与 `scripts/README.md` 事实重复）
+- **跨平台**：宿主相关逻辑抽到 `scripts/jev_hostops.py`（端口监听 / 进程名 / 结束进程 / 显存读数）——
+  Windows 走 `netstat`·`tasklist`+CIM·`taskkill`→`Stop-Process`，POSIX 走 `ss`→`lsof`·`ps`·`kill -TERM`→`-KILL`；
+  `--restore` 不再限定 Windows。**唯一的平台限定**：每进程显存计数器只有 Windows 有，
+  别的平台返回「不可核对」而不是假数
+- **协议门禁白名单 +1 条**：零依赖探针（stdio 上的 MCP server，只能手写 JSON-RPC）进
+  `scripts/protocol-allowlist.txt`，理由沿用仓内 `idea-backend/mcp-call.sh` 的同一条取舍——
+  迁移官方 MCP SDK 要给技能加 Python 运行时依赖，另立项。改前这条门禁在更早的提交上就已红
+  （当时命中 `jev-probe.py` 同 3 处），本版转绿
+
 ## 0.28.3
 
 > **Everything 索引数据源层进 kit** —— `everything-filesys-index`：把 Everything 的 HTTP 索引

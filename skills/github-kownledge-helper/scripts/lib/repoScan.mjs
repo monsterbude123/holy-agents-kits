@@ -129,6 +129,9 @@ export function buildEntry(absPath, opts) {
   const url = git(absPath, ['config', '--get', 'remote.origin.url']);
   if (!url) return null;
 
+  // 注意：这是**扫描那一刻 HEAD 所在的分支**，不是远端默认分支 ——
+  // 检出过特性分支再扫描会把特性分支名写进 manifest（issue #95）。
+  // 远端默认分支由 update 实测回写到 remote_default_branch（lib/remoteDefaultBranch.mjs）。
   const branch = git(absPath, ['rev-parse', '--abbrev-ref', 'HEAD']) || 'main';
   const shaFull = git(absPath, ['rev-parse', 'HEAD']) || '';
   const shaShort = git(absPath, ['rev-parse', '--short', 'HEAD']) || '';

@@ -84,6 +84,7 @@
 3. **必填字段**：`name` / `owner` / `full_name` / `url` / `path` / `default_branch` / `added_at` / `last_pull_at` / `current_commit` / `current_commit_short` / `current_commit_date`。
    - `path` **相对 repos 根**，等于实际目录层级（`<owner>/<repo>` 或 `<group>/<owner>__<repo>`），不带 `repos/` 前缀。
    - `docs_path` 相对**项目根**（`docs/<owner>__<repo>`）。
+   - `default_branch` 是收录/扫描那一刻检出的分支名，**不是**远端默认分支；远端默认分支由 update 实测回写到可选字段 `remote_default_branch`，两者不得混用。
 4. **时间戳**：ISO 8601 带时区，统一 `Asia/Shanghai`。
 5. **去重**：按 `full_name` 去重，禁止重复收录。
 6. **删除**：用户要求移除仓库时，先删 `<repos_root>/<path>` 与 `<项目根>/<docs_path>`，再从 manifest 移除条目。
@@ -106,6 +107,15 @@
    差值几乎全在 `refs/pull/*` 与侧分支上。
 9. **批量收录走 `add-batch`**：多仓收录排成一条流水线（顺序执行、已收录自动跳过、
    单仓失败不中断整批、结束统一收口 manifest），不要手动逐个 `add` 重跑。
+10. **回写默认分支守卫**：update 回写 manifest 前必须确认 HEAD 在**远端默认分支**上
+    （`git ls-remote --symref origin HEAD` → `git symbolic-ref --short refs/remotes/origin/HEAD`
+    → `git remote show origin` 依次回退，见 `scripts/lib/remoteDefaultBranch.mjs`）。
+    HEAD 不在远端默认分支上时默认不记录 HEAD 的 sha，改记远端默认分支的 sha（`origin/<default>`）
+    并打明确警告「当前工作树在分支 <x> 上，update 不会记录特性分支的提交」；输出行带分支名。
+    例外：本地无 `origin/<default>` 跟踪引用（单分支浅克隆、上游改过默认分支名）时 `rev-parse` 得空串，
+    判空回退记 HEAD 并警告「本地无跟踪引用」——绝不把空 sha 写进 manifest；远端实测到该分支存在
+    不等于本地存在跟踪引用，两级事实分开验。
+    拿 manifest 的 `default_branch` 当参照系无效 —— 它是扫描时检出的分支，不是远端默认分支。
 
 ## 5. 知识索引规则 (doc-map-manager)
 

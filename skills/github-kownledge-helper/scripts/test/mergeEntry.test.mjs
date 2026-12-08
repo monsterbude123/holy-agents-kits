@@ -92,4 +92,25 @@ describe('mergeEntry', () => {
     const out = mergeEntry(old, fresh, '2026-08-20T00:00:00+08:00');
     assert.deepStrictEqual(out.tags, []);
   });
+
+  it('preserves remote_default_branch from old when fresh lacks it（sync-manifest 本地扫描拿不到远端）', () => {
+    const old = mkEntry({ remote_default_branch: 'main' });
+    const fresh = mkEntry({});
+    const out = mergeEntry(old, fresh, '2026-08-20T00:00:00+08:00');
+    assert.strictEqual(out.remote_default_branch, 'main');
+  });
+
+  it('prefers fresh.remote_default_branch when present（update 实测值优先）', () => {
+    const old = mkEntry({ remote_default_branch: 'main' });
+    const fresh = mkEntry({ remote_default_branch: 'develop' });
+    const out = mergeEntry(old, fresh, '2026-08-20T00:00:00+08:00');
+    assert.strictEqual(out.remote_default_branch, 'develop');
+  });
+
+  it('remote_default_branch absent on both sides stays absent（不拿 default_branch 冒充）', () => {
+    const old = mkEntry({});
+    const fresh = mkEntry({});
+    const out = mergeEntry(old, fresh, '2026-08-20T00:00:00+08:00');
+    assert.strictEqual(out.remote_default_branch, undefined);
+  });
 });

@@ -7,3 +7,9 @@
 # 为什么不迁到官方 Python MCP SDK:那会给技能运行时**新增一个 Python 依赖**(用户机未必有),
 # 而现在的零依赖 bash+curl 形态已实测可用 ⇒ 迁移是"用依赖换风格",不是净收益,另立项评估。
 skills/idea-backend/scripts/mcp-call.sh  # 仓内统一调用出口(脚本自带"别手搓 curl+JSON-RPC"的指引);迁移官方 SDK 需给技能加 Python 运行时依赖,另立项
+
+# 本技能新增：**逐工具探针必须零运行时依赖** —— jev-local-stack 明确承诺「只用 Python 标准库」,
+# 而目标机未必装了 Python MCP SDK;探针要打的又是 **stdio 传输**的 MCP server(jev-mcp 只提供 stdio),
+# 没有 HTTP 侧可换 ⇒ 用官方 SDK 就等于给技能加一个 Python 依赖。
+# 为什么不引依赖:同 idea-backend 的取舍——"用依赖换风格"不是净收益,另立项评估。
+skills/jev-local-stack/scripts/jev-exp-shim.py  # 零依赖探针(MCP 只提供 stdio 传输,无 HTTP 侧可换);迁移官方 SDK 需给技能加 Python 运行时依赖,另立项

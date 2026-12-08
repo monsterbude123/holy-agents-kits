@@ -14,6 +14,7 @@ export function buildEntryFromRepo(absPath, opts) {
     );
   }
 
+  // 注意：这是 add 那一刻 HEAD 所在的分支，不是远端默认分支（issue #95，同 repoScan.mjs）
   const branch = gitOrEmpty(absPath, ['rev-parse', '--abbrev-ref', 'HEAD']);
   const shaFull = gitOrEmpty(absPath, ['rev-parse', 'HEAD']);
   const shaShort = gitOrEmpty(absPath, ['rev-parse', '--short', 'HEAD']);

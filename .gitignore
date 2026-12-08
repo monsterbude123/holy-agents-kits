@@ -24,6 +24,9 @@ autoresearch-dashboard.html
 # mm-gsd 流程记忆（不入库；业务票面走 .scratch/ 入库共享）
 .planning/
 
+# 宿主在当前工作目录生成的会话存档（prompt-vault 等插件的本地状态；不入库）
+.zcode/
+
 # 机器本地产物（与 .npmignore / package.json 的 files 白名单保持同一套判据）
 # —— 全局挡 ——
 .venv/
@@ -43,3 +46,7 @@ skills/idea-backend/fixtures/**/bifrost.config.json
 
 # 任务票（过程产物，不入库）
 .tasks/
+
+# 宿主插件在工作目录留下的指针文件（video2code / video-agent-kit 运行时生成；不入库）
+.v2c/
+.video_agent/

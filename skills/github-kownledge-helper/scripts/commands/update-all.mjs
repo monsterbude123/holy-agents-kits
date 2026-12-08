@@ -48,13 +48,14 @@ function printResults(results, totalTimeSec) {
   let changed = 0;
   let failed = 0;
   for (const r of results) {
+    const branch = r.branch ? ` [${r.branch}]` : '';
     if (r.ok && r.changed) {
       changed++;
       ok++;
-      console.log(`✓ ${r.repo.full_name.padEnd(50)} ${r.before} -> ${r.after}`);
+      console.log(`✓ ${r.repo.full_name.padEnd(50)} ${r.before} -> ${r.after}${branch}`);
     } else if (r.ok) {
       ok++;
-      console.log(`- ${r.repo.full_name.padEnd(50)} up to date (${r.after})`);
+      console.log(`- ${r.repo.full_name.padEnd(50)} up to date (${r.after})${branch}`);
     } else {
       failed++;
       console.log(`✗ ${r.repo.full_name.padEnd(50)} ${r.message}`);

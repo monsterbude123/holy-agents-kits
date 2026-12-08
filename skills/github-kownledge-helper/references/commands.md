@@ -94,10 +94,10 @@ node scripts/cli.mjs sync-manifest
 node scripts/cli.mjs sync-manifest --dry-run       # 只打印概要，不写盘
 node scripts/cli.mjs sync-manifest --rebuild       # 丢弃旧元数据（灾难恢复用）
 
-# 更新单个仓库（full_name / path / name 均可匹配）
+# 更新单个仓库（full_name / path / name 均可匹配；输出带 [分支名]）
 node scripts/cli.mjs update bytedance/deer-flow
 
-# 一键全量更新（ff-only，顺序拉取，失败隔离）
+# 一键全量更新（ff-only，顺序拉取，失败隔离；输出同样带 [分支名]）
 node scripts/cli.mjs update-all
 
 # 答疑与状态查询
@@ -116,6 +116,11 @@ node scripts/cli.mjs <command>
 ```
 
 > 任何用户给的任务，先查这个清单。**缺失的命令不要手动拼凑** — 走 [cli-development.md](./cli-development.md)。
+
+> `update` / `update-all` 回写 manifest 前有默认分支守卫：以远端实测的默认分支为参照
+> （`git ls-remote --symref` → `git symbolic-ref` → `git remote show` 三级回退，见 `scripts/lib/remoteDefaultBranch.mjs`）；
+> HEAD 不在远端默认分支上时不记录特性分支的提交，改记远端默认分支的 sha 并打明确警告。
+> manifest 的 `default_branch` 是收录/扫描时检出的分支，实测的远端默认分支记入 `remote_default_branch`。
 
 ## 镜像到指定路径（sync-to，已实现 CLI，跨平台）
 

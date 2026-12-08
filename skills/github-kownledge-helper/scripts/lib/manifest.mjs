@@ -14,7 +14,10 @@ import { manifestPath, getProjectRoot } from './paths.mjs';
  * @property {string} path 相对项目根的仓库路径
  * @property {string} docs_path 相对项目根的文档镜像路径
  * @property {string} group 聚合分组，顶层为空字符串
- * @property {string} default_branch 当前检出的分支名
+ * @property {string} default_branch add/scan 时 HEAD 所在的分支名——
+ *    **不是**远端默认分支（检出过特性分支再扫描会写入特性分支名，issue #95）
+ * @property {string} [remote_default_branch] 远端默认分支名，update 实测回写
+ *    （lib/remoteDefaultBranch.mjs 三级回退）；旧 manifest / 从未 update 过的条目可能没有此字段
  * @property {string} added_at 收录时间，ISO 8601 +08:00
  * @property {string} last_pull_at 最后 pull 时间，ISO 8601 +08:00
  * @property {string} current_commit 当前 commit full sha
@@ -101,6 +104,8 @@ export function mergeEntry(old, fresh, now) {
     docs_path: fresh.docs_path,
     group: old.group || fresh.group,
     default_branch: fresh.default_branch,
+    // sync-manifest 的本地扫描拿不到远端默认分支 → 保留旧值（由 update 实测写入）
+    remote_default_branch: fresh.remote_default_branch || old.remote_default_branch,
     added_at: old.added_at,
     last_pull_at: commitChanged ? now : old.last_pull_at,
     current_commit: fresh.current_commit,

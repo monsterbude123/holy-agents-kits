@@ -12,9 +12,11 @@ import { git, gitStream } from '../lib/git.mjs';
 import { readManifest, writeManifest } from '../lib/manifest.mjs';
 import { nowIsoShanghai } from '../lib/time.mjs';
 import { logStart, logResult, isProgressBar } from '../lib/updateLog.mjs';
+import { remoteDefaultBranch } from '../lib/remoteDefaultBranch.mjs';
 
 /**
  * 更新单个仓库：git fetch + git pull --ff-only + 回写 manifest
+ * 回写前有默认分支守卫：HEAD 不在远端默认分支上时，记录远端默认分支的 sha 并告警
  * 不强推，遇非快进/网络失败返回 ok=false + 详细 message
  */
 export async function updateOne(repo, idx, total) {
@@ -68,21 +70,71 @@ export async function updateOne(repo, idx, total) {
     return r;
   }
 
-  // 3. 读取新状态
+  // 3. 读取新状态（HEAD 实测值）
   const after = git(absPath, ['rev-parse', '--short', 'HEAD']);
   const shaFull = git(absPath, ['rev-parse', 'HEAD']);
   const commitDate = git(absPath, ['log', '-1', '--format=%cI', 'HEAD']);
-  const changed = before !== after;
+  const currentBranch = git(absPath, ['rev-parse', '--abbrev-ref', 'HEAD']) || 'HEAD';
 
-  // 4. 回写 manifest
-  repo.current_commit = shaFull;
-  repo.current_commit_short = after;
-  repo.current_commit_date = commitDate;
+  // 4. 默认分支守卫：回写前确认 HEAD 在**远端默认分支**上。
+  //    参照系必须是远端实测（lib/remoteDefaultBranch.mjs 三级回退），
+  //    不能拿 manifest 的 default_branch —— 它是 add/scan 时检出的分支（issue #95）。
+  const remote = 'origin';
+  const defaultBranch = remoteDefaultBranch(absPath, remote);
+  const prevRecordedShort = repo.current_commit_short;
+
+  let recordedShort = after;
+  let recordedFull = shaFull;
+  let recordedDate = commitDate;
+  let recordedBranch = currentBranch;
+  let changed = before !== after;
+  let rBefore = before; // 日志口径：正常路径是 HEAD before/after，off-default 改述被记录 commit 的变迁
+
+  if (defaultBranch) {
+    recordedBranch = defaultBranch;
+    if (currentBranch !== defaultBranch) {
+      // HEAD 在特性分支上：不把特性分支的提交当「仓库当前状态」，记远端默认分支的 sha。
+      // 守卫只证明**远端**存在该分支（联网实测），不证明**本地**存在跟踪引用——
+      // 浅克隆单分支 refspec / 上游刚改默认分支名都会让 origin/<default> 不存在：
+      // rev-parse 返回空串时回退记 HEAD（与三级全失败同款），杜绝空 sha 回写 manifest。
+      const refFull = git(absPath, ['rev-parse', `${remote}/${defaultBranch}`]);
+      const refShort = git(absPath, ['rev-parse', '--short', `${remote}/${defaultBranch}`]);
+      if (refFull && refShort) {
+        recordedFull = refFull;
+        recordedShort = refShort;
+        recordedDate =
+          git(absPath, ['log', '-1', '--format=%cI', `${remote}/${defaultBranch}`]) || commitDate;
+        // changed / 日志以被记录的 commit 为准：HEAD 在特性分支上时 HEAD 的 before/after 对 manifest 无意义
+        changed = prevRecordedShort !== recordedShort;
+        rBefore = prevRecordedShort || before;
+        console.warn(
+          `  [${repo.name}] ⚠ 当前工作树在分支 ${currentBranch} 上，update 不会记录特性分支的提交（manifest 记录 ${remote}/${defaultBranch} = ${recordedShort}）`
+        );
+      } else {
+        recordedBranch = currentBranch;
+        console.warn(
+          `  [${repo.name}] ⚠ 本地无 ${remote}/${defaultBranch} 跟踪引用（浅克隆或上游已改默认分支名），manifest 按当前 HEAD (${after}) 记录`
+        );
+      }
+    }
+  } else {
+    // 三级取法全失败：无法确认 HEAD 是否在默认分支上 → 明确警告 + 按旧行为记录 HEAD
+    console.warn(
+      `  [${repo.name}] ⚠ 无法确认 ${remote} 默认分支，manifest 按当前 HEAD (${after}) 记录`
+    );
+  }
+
+  // 5. 回写 manifest
+  repo.current_commit = recordedFull;
+  repo.current_commit_short = recordedShort;
+  repo.current_commit_date = recordedDate;
+  if (defaultBranch) repo.remote_default_branch = defaultBranch;
   repo.last_pull_at = nowIsoShanghai();
 
   const r = {
-    repo, ok: true, before, after, changed,
-    message: changed ? `updated ${before} -> ${after}` : 'already up to date',
+    repo, ok: true, before: rBefore, after: recordedShort, changed,
+    branch: recordedBranch,
+    message: changed ? `updated ${rBefore} -> ${recordedShort}` : 'already up to date',
   };
   logResult(idx, total, r);
   return r;
