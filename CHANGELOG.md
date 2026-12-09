@@ -4,6 +4,50 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.29.6
+
+> 第 10–12 轮定时任务 issue 闭环入库：#100/#102/#106/#107/#108/#110–#113/#115/#116 全清，技能计数 36→37。
+> 主题：两新技能、机器门禁扩两项（禁词棘轮 + harness 可测面守卫）、win-shell pitfalls 连补 5 案、
+> session-distiller 四向分发与 git-conflict-craft 判定规则等经验沉淀。
+
+### 变更
+
+- **新技能 `session-memory-backfill`（#116）**：会话记忆回填，母本由用户提供；`run.py` stdout 强制
+  UTF-8 兕底（cp1252 charmap 崩溃实测复现 → 入口 reconfigure 修复）；SKILL.md 澄清 drafts 仅含模板
+  entries.example.jsonl
+- **新技能 `uiux-topology-audit`**：UI/UX 交互树拓扑审计方法论（通用件）
+- **机器门禁双工程项（#113）**：① banned-words 禁词棘轮——check-skill 接棘轮步骤（session-distiller
+  种 3 条真退役口径）、graph G5 登记对账（登记唯一/不逃逸）；② harness-check 抽 runChecker/aggregate
+  可测面，scripts/gates/test 7 例守卫三态（spawn 失败 0 / 超时 0 / 主动 exit2=1），run-tests 增引擎测试发现
+- **win-shell-craft pitfalls 连补 5 案**：19 = core.eol=lf 时 git status 归一 CRLF，git 干净 ≠ 字节一致，
+  构建源走 git archive（#102）；20–23 = py heredoc 先吃一层反斜杠 / f-string 表达式禁反斜杠（py<3.12）/
+  落盘脚本残留 EOF 尾行 / catch 静默 exit 0 无头案（#115，源自 7 天 15 次实测）；gate-craft 提及即声明
+  补 requires-optional
+- **session-distiller 经验分发一等产出（#107）**：归属候选集 = 会话用过 ∪ 项目清单全集、未加载项目技能
+  先读再审、三值决策扩四向分发（kit issue / 项目直改 / 本地私产直改 / ssot 指路）+ 新建兑底，新建前必答
+  「哪个已有技能的子流程」
+- **git-conflict-craft 三条可判定规则 + real-cases 案例七（#108）**：「取对方侧 = 删我方整块」三态盘点 +
+  逐符号 ≥1 归零核对、diff3 共享片段劈文件按侧重排、数据文件 git merge-file 三对象确定性重建
+  （判定基准 = merge-base）
+- **adversarial-design-review 任务书三件事 → 四件事（#106）**：增 ④背景事实逐条标注来源且承重事实来自
+  已读全的原始文档集；§4 适用范围扩到一切修复/改写 + 边界形态枚举；loop-playbook 新增 §7 修复/改写
+  完成判定（同族残留 + 边界形态）
+- **jev-local-stack 整改四连（#109–#112）+ PR #117**：SKILL.md 两表外迁 operations.md（正文 254→225 行）、
+  requires-optional 三技能补「何时用」、README 树注记补 scripts 与 .env.example、launcher 旧口径例外注记；
+  私有附录转脱敏经验进母本 + 修 4 处坏指向
+- **jenkins-cli §4.4（#100）**：大 JSON 断言截断 → 小体量聚合查询（count(up==0) 空集断言）+ docker 层级机
+  （嵌套容器内无 docker CLI，先定层级再写命令）
+- **修复**：kb-rag chromadb 上游 compaction 缺陷 workaround（collection 建 hnsw:sync_threshold=100000）；
+  kb-flow 同日桶重同步碰撞护栏 + 同日桶测试跨天脆断（时间耦合断言禁真实时钟与字面日期混用）；
+  doc-map-manager 构建视角锚（同一 docmap.db 只允许一组 source_dir 视角写入）
+- **审核清算三笔**：#107 四向分发改写后旧授权条款 3 处残留清尽、git-conflict 归零口径改逐符号 ≥1（d8eabeb）；
+  operations.md「见上文」改点名式跨文档指涉、#109 注记内容锚定（07585d9）；session-memory-backfill
+  drafts 表述修正（d5a4474）
+
+### 已验
+
+- 全量 npm test 绿：node 379 + pytest 130（37 技能门禁），打包清单干净（1147 文件，无机器本地产物）
+
 ## 0.29.5
 
 > **安装说明补一个真会踩的坑**：两个包都提供全局命令 `jev-mcp`，已装上游时直接装自家包会被 npm 以 EEXIST 拒掉——
