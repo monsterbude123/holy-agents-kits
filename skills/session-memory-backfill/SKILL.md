@@ -60,7 +60,7 @@ python "$HOME/.agents/skills/session-memory-backfill/scripts/run.py" inventory
 ```
 
 候选清单走 JSONL（一行一个 JSON 对象），不是 markdown。首次使用先建候选文件
-（`drafts/` 是空目录，示例路径下的文件不存在，脚本会报「候选文件不存在」）：
+（`drafts/` 里只有模板 `entries.example.jsonl`，候选 `entries.jsonl` 不存在，脚本会报「候选文件不存在」）：
 
 ```bash
 python "$HOME/.agents/skills/session-memory-backfill/scripts/run.py" write --file "$HOME/.agents/skills/session-memory-backfill/drafts/entries.jsonl"
