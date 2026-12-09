@@ -3,7 +3,13 @@
 
 - skills需要一下环境变量配置的时候，留一个.env.example在skills目录做示范；
 - skills运行时新增 `.agents/.env` 的优先级的概念,解析脚步去读取对应的配置；
-- 本机技能覆盖一律走 `npx holy-agents-kits@latest install <技能> --force`（禁止从仓库工作树复制或手工 cp），装完用 sha256（或 b2sum/md5sum）逐文件核对与发布包一致；授权标记见 `.agents/.env`（本机生效、不入库）。
+- 本机技能覆盖一律走 `npx holy-agents-kits@latest install <技能> --force`（禁止从仓库工作树复制或手工 cp），装完用 sha256（或 b2sum/md5sum）逐文件核对；授权标记见 `.agents/.env`（本机生效、不入库）。
+  - **核对基准 = 发布包**（`npm pack holy-agents-kits@<装时解析到的版本>` 解开比对），但有一处**已知例外**：
+    vendor 载荷里被 npm 强制剥离的文件（`.gitignore` 等）由安装器按 `vendor/MANIFEST.json` 的
+    `npm_stripped_files` 内联声明**刻意还原**，装机副本因此比发布包多这些文件 —— 属设计，不是漂移，别去删。
+  - **覆盖前确认 npx 的树来自 registry**：`%LOCALAPPDATA%\npm-cache\_npx\*\package-lock.json` 里若是
+    `"link": true` + `"resolved": "<本地路径>"`，那棵树指向**工作树**，装进去的是未发布内容。
+    清掉那棵树（移出 `_npx` 再删）让 npx 回落到全局的 registry 安装。
 - **技能只装一处：`~/.agents/skills/`（全局唯一）**。仓库里那份是母本，不算安装。
   项目内（`<项目>/.agents/skills/`、git worktree、市场目录、备份目录）**不留技能副本** ——
   项目副本会遮蔽全局版，agent 在那个项目里加载到的是旧版。发现副本先 diff 确认无独有内容再删。
