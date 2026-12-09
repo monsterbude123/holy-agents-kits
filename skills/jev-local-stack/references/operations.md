@@ -74,6 +74,7 @@ ZCode 会话
 **驻留上下文与显存（一次实测的量级，运行环境相关；四档模型、量化 Q4_K_M、上下文设成模型上限、并行槽位 4）**：空闲时 `nvidia-smi` 整卡已用 23,900 / 24,564 MiB（约 97%）；模型引擎 llama-server 专用显存 21,856 MiB + **共享内存 18,410 MiB**（Windows GPU 计数器；`nvidia-smi` 在 WDDM 下看不到共享部分）。也就是说缓存放不进显存、约 18 GiB 在系统内存里，引擎空闲时就占着这个量。对照数据：LM Studio 对 `--estimate-only` 报默认上下文 2.33 GiB（置信度 LOW，没计 KV 缓存）、`-c 8192` 2.97 GiB。量法在 `scripts/jev_hostops.py`（`python scripts/jev-freeze-check.py --gpu` 可单独打读数），门禁的显存行用它判定（引擎共享内存 > 1024 MiB 判 FAIL = 溢出；没有溢出但整卡已用 ≥ 95% 只判 WARN = 余量不足；GPU 计数器读不到时无法判断是否溢出：整卡未满判 WARN，整卡已满记 `??`（无法核对；没有 FAIL 时退出 2）；其它进程的共享内存实测最高只有几十 MiB（远低于引擎那 18 GiB））。**没做的**：它与延迟、卡死的因果没有对照实验——ds200 的 p50 3.4s / p95 9.3s 测自这个状态，限上下文之后要重测才知道差多少。**限上下文的路径（实测过一次，取值 32768）**：在 config 设 `JEV_LMS_CONTEXT_LENGTH=32768` 后 `--restore --allow-untested-context`——它按 key 卸载生产驻留再带 `-c` 重载；卸载没完成就中止，限上下文加载失败则退回默认加载并中止，引擎上报的上下文与请求不一致也中止（止损，不再重复卸载重载）；`--restore` 在设了该值而没有放行标志时拒绝执行；值不是正整数时门禁直接判 FAIL，不会被静默忽略。实测结果：卸载→重载→引擎上报 32768 与请求一致→门禁 9 项全 OK（退出 0）；同一模型整卡 23,674 → 约 10,200–11,000 MiB（96% → 41–45%），引擎专用 21,153 → 约 7,370 MiB、共享 19,114 → 134 MiB；13 题 bench 13/13（兜底 0）、12 工具 probe 全通（0.6–2.2 s）、同一套 6 道编码题总耗时快约 3 倍（输出逐字相同）。其它上下文取值、其它模型、以及并行槽位与 `-c` 的关系（总数还是每槽）仍未核实。
 
 **loopback 请求必须绕过系统代理**：在系统代理（Windows 注册表 / 多数发行版的代理设置）里配了代理时，它会把 `127.0.0.1` 的请求也路由到代理端口，Python 的 `urllib` 默认会读它——对适配层 / 本机推理服务的 loopback 请求因此失败或超时。写法：`urllib.request.build_opener(urllib.request.ProxyHandler({}))`（各脚本里的 `OPENER`），不读环境变量与注册表里的代理；`curl` 加 `--noproxy '*'`。
+
 ## 2. 场景 → 工具（判断栈的全部应用面）
 
 | 你在干什么 | 用哪个 | 要点 |
@@ -93,11 +94,11 @@ ZCode 会话
 
 ## 3. 本机（ZCode）hooks 实例速查——判断本身宿主无关
 
-hook 只是**本机的挂法实例**；判断能力对所有宿主开放（见上文「接入」）。守卫注册在宿主全局，**所有 agent 会话**的抓取动作都会过它，跟有没有加载本技能无关。被拦时按下面处置，别把它当莫名故障。
+hook 只是**本机的挂法实例**；判断能力对所有宿主开放（见 SKILL.md『接入：两条路，任何宿主任选』）。守卫注册在宿主全局，**所有 agent 会话**的抓取动作都会过它，跟有没有加载本技能无关。被拦时按下面处置，别把它当莫名故障。
 
 | 问什么 | 答案 |
 |---|---|
-| 注册在哪 | `~/.zcode/cli/config.json` → `hooks.events.PostToolUse`（matcher 见上文 ②，含 WebFetch / WebSearch / web_fetch / gsd-browser 的 navigate·snapshot·evaluate） |
+| 注册在哪 | `~/.zcode/cli/config.json` → `hooks.events.PostToolUse`（matcher 见 SKILL.md『② 注册抓取安检 hook』，含 WebFetch / WebSearch / web_fetch / gsd-browser 的 navigate·snapshot·evaluate） |
 | 本体在哪 | 生效副本 `~/.agents/hooks/jev-webfetch-screen.mjs`；母本在本技能 `scripts/hooks/` 下同一文件 |
 | 日志在哪 | `~/.zcode/jev-logs/webfetch-screen.jsonl`（每次筛查一行：动作 / 三个概率 / 理由 / 模型 / 字数；**复核逐条看这里**） |
 | 怎么调阈值 | 环境变量，不改代码：`JEV_SCREEN_BLOCK_AT`（默认 0.75）/ `JEV_SCREEN_REVIEW_AT`（0.25）/ `JEV_SCREEN_MAX_CHARS`（15000）/ `JEV_SCREEN_TIMEOUT_MS`（90000）/ `JEV_SCREEN_PURPOSE` |
