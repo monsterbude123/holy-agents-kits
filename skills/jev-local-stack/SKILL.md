@@ -25,6 +25,7 @@ requires-optional: [human-docs, session-distiller, skill-creator-v2]
 **一句话原则**：选型时只看一件事——**同一批评测题上，它的概率分布能不能支撑你要的阈值**。准确率高但分布糊的模型做不了门禁；分布漂亮但准确率低的模型做不了判断。
 
 **可选协作（frontmatter `requires-optional` 何时用）**：评测报告/基准结果归档成人文档 → `human-docs`；判定翻车会话蒸馏 → `session-distiller`；维护本技能（vendor/门禁/再发布） → `skill-creator-v2`。
+
 ## 工具没装怎么办
 
 **先确认它在不在**：宿主 MCP 列表里有没有判断工具（如 `jev_verify` / `jev_screen`）。没有就是**没装配**，不是"没这能力"。
@@ -52,7 +53,8 @@ node "$HOME/.agents/skills/jev-local-stack/scripts/jev-local-launcher.mjs" --pri
 
 **「会话里看不到工具」≠「没装」**——那是会话级问题（宿主在会话启动时连接失败、或改过配置后没重开会话）。
 用这条命令判断「工具到底在不在」（走与宿主同一套 MCP 协议，不看宿主 UI）：
-> **launcher 内嵌安装提示是旧口径**（其 L48 缺 `--force`、L73 指上游 `@jkudish`）：安装一律以本节命令为准（fork 包 + `--force`）；launcher 与 npm 包逐字节一致，修正随 fork 包下次发版走（jev-shim 旧工具名注释同先例）。
+
+> **launcher 内嵌安装提示是旧口径**（内嵌 install 提示缺 `--force`、指上游 `@jkudish`）：安装一律以本节命令为准（fork 包 + `--force`）；launcher 与 npm 包逐字节一致，修正随 fork 包下次发版走（jev-shim 旧工具名注释同先例）。
 
 ```bash
 python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --tool tools
