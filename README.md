@@ -1,6 +1,6 @@
 # holy-agents-kits
 
-> 36 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
+> 37 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
 > 一个命令装一个，或一次装多个。
 
 ```bash
@@ -87,6 +87,10 @@ mindmap
       会话历史蒸馏技能包
       错误路径诊断
       反向提示词
+    session-memory-backfill
+      历史会话回填记忆条目
+      准入四问 分层落点
+      写入回读闭环
     vibe-coding-standards
       规则四归宿
       体积红线与治理六步
@@ -214,6 +218,7 @@ mindmap
 | `skill-creator-v2` | 开发、拆分、校验、评测 Skill 本身 | 「写一个 skill」「SKILL.md 太长」 |
 | `codebase-slimming` | 巨石代码库消肿与安全拔除：全景摸底五张账本 → 三权分立定靶心 → 剪断寄生 → 整包拔除 → 门禁棘轮，数万行真实净减 | 「代码库太臃肿」「老代码整包下线」「死代码排查」「代码分布摸底」 |
 | `session-distiller` | 从完整会话历史蒸馏可验证、可复用的技能包，附错误路径诊断与反向提示词 | 「把这次会话提炼成 skill」「蒸馏会话」「诊断 agent 反复道歉」 |
+| `session-memory-backfill` | 把已结束的历史会话提炼成长期记忆条目：准入四问筛选、项目/Agent/用户分层落点、写入记忆库并回读校验；运行时已捕获的会话改做质量校正 | 「提炼历史会话记忆」「回填记忆」「把以前的经验记进记忆库」 |
 | `vibe-coding-standards` | Vibe Coding 宪法：规则四归宿（通用铁律→AGENTS.md / 领域铁律→skill Constraints / 流程→skill / 机器可验证→门禁）、体积阶梯与容忍门禁（AGENTS.md 300 / SKILL.md 225 / Subagent 300，线内沉默、超线 warn 不阻断）、治理六步、存量 Rule 文件退役迁移 | 「写 AGENTS.md 怎么组织」「skill 最多多少行」「防上下文击穿」「规则治理」「AGENTS.md 太肥了」 |
 | `website-helper-skill` | 本地网页或已有后端发布到子域名（HTTPS 自动证书），DNS / Nginx / SSL 一条命令走完；多台机器与多个主域拆成两个独立的池，部署前问用户选哪套 | 「发布上线」「部署子域名」「更新网站」「回滚上一版」 |
 | `baidu-netdisk-mcp` | 盘点并整理百度网盘：目录树灌进本地 SQLite 后做体量汇总、md5 重复检测、路径深度检查，再执行隔离/重排/索引；传输走百度原生分片协议（进度/速度/断点续传/sha256 校验）；模型库按角色分类迁网盘（保留原结构、超限自动分卷） | 「网盘很乱」「网盘占了多少」「找重复文件」「整理网盘」「腾空间」「上传看不到进度」「大文件传到一半断了」「本地模型太多搬上云」 |
@@ -275,7 +280,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 三十六个技能分别做什么
+## 三十七个技能分别做什么
 ### jev-local-stack —— 决策模型的选型、接入与评测
 
 判断引擎给的是**带校准概率的类型化答案**。这个技能讲三件事：**怎么选一个能接的**（读出方式 / 分布形状 / 题型区分度 / 思考开关）、**怎么用才算高效**（三步自检、三个高频动作的正确顺序）、**达到什么标准才敢让它上生产**（门禁与判断的门槛、命中/误拦/漏放三张数）。
@@ -365,6 +370,10 @@ npx holy-agents-kits install jenkins-cli --force
 ### session-distiller —— 会话蒸馏成技能包
 
 **做什么**：从完整会话历史蒸馏出可验证、可复用、非空泛的技能包（SKILL.md + references + templates）；附错误路径诊断（反复道歉 → 反向提示词）与输入端情绪中性化。
+
+### session-memory-backfill —— 历史会话回填记忆条目
+
+**做什么**：把已结束的历史会话提炼成长期记忆条目——准入四问筛选（附排除清单与隐私红线）、分层落点（项目 AGENTS.md / Agent 记忆 / 用户记忆）、写入并回读校验；运行时已捕获的会话不重复提炼，改做质量校正。与 session-distiller 分工：技能包归蒸馏，记忆条目归本技能。
 
 ### vibe-coding-standards —— Vibe Coding 宪法与规则治理
 
@@ -515,6 +524,7 @@ holy-agents-kits/
 │   ├── skill-creator-v2/           SKILL.md + references/ + scripts/ + assets/templates/
 │   ├── codebase-slimming/          SKILL.md + references/（含实证案例库）
 │   ├── session-distiller/          SKILL.md + references/ + scripts/ + templates/ + examples/
+│   ├── session-memory-backfill/    SKILL.md + references/ + scripts/ + drafts/
 │   ├── vibe-coding-standards/      SKILL.md + references/ + scripts/ + templates/
 │   ├── website-helper-skill/       SKILL.md + publish CLI + scripts/ + tests/ + references/
 │   ├── baidu-netdisk-mcp/          SKILL.md + references/ + scripts/（网盘点库 + 移动器 + 传输层）
