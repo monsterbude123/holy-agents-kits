@@ -227,9 +227,9 @@ python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --to
 不适用 → 代码对错 / 查事实 / 思维链 / 高基数选项 / 实时高并发
 ```
 
-详细的横向对比（三个候选 × 十个维度）、逐条证据与分项数据见 `references/decision-model-guide.md` 与 `references/decision-model-evidence.md`；适配层契约与门禁语义见 `references/operations.md`；候选池怎么查见 `references/jev-ecosystem.md`。
+详细的横向对比（三个候选 × 十个维度）、逐条证据与分项数据见 `references/decision-model-guide.md` 与 `references/decision-model-evidence.md`；适配层契约与门禁语义见 `references/operations.md`；候选池怎么查见 `references/jev-ecosystem.md`；真实跑过之后翻的车（脱敏后）见 `references/lessons.md`。
 
-> **本机私有附录**：在真实环境里跑过之后，可以把实际翻过的车（坑案、盘点表）单独放在 `references/local-notes.md` ——它不进本仓母本、不随技能分发，但会在本机被读到。
+> **经验往哪落**：跑过之后翻的车**脱敏后进母本**（`references/lessons.md`）——保留机制与判据，去掉机器路径、模型别名、端口与私有端点；**机器本地的具体事实不进仓**（含来自别处工作区、无法回查的数字）。母本里的每条断言都要有出处：能指向源码分支行或一次实跑输出，核不上就标「未验证」。
 
 安装位置：`~/.agents/skills/jev-local-stack/`（本仓 `skills/jev-local-stack/` 逐字节一致）。
 
