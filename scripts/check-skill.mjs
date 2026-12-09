@@ -26,9 +26,10 @@
 // 脚本不支持按技能过滤；显式传文件列表会切到自测分支，判定口径与全量不一致）。
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveBash } from "./run-bash.mjs";
+import { validateGatesConfig, scanBanned, collectSkillDocs } from "./gates/banned-words.mjs";
 
 const ROOT = process.cwd();
 const BASH = resolveBash();
@@ -94,6 +95,40 @@ const SELF_CHECKS = {
   "baidu-netdisk-mcp": ["node", ["skills/baidu-netdisk-mcp/scripts/selftest.mjs"]],
 };
 
+// 禁词棘轮（issue #113 工程项 1）：skills/<技能>/gates.json 登记**已废止旧口径**（正则），
+// 扫同技能 SKILL.md + references/ 命中即 error——改口径残留从「审核抓」变「门禁拦」。
+// 登记对账（登记唯一/不逃逸/schema）归 check-skill-graph G5；本步只对单一技能做命中判定。
+function bannedWordsStep() {
+  const gatesPath = join(skillDir, "gates.json");
+  if (!existsSync(gatesPath)) {
+    console.log("  ⊘ 禁词棘轮（该技能无 gates.json，跳过）");
+    return true;
+  }
+  let config;
+  try {
+    config = JSON.parse(readFileSync(gatesPath, "utf8"));
+  } catch (e) {
+    console.log(`  ✗ 禁词棘轮（gates.json 解析失败：${String(e.message).slice(0, 120)}）`);
+    return false;
+  }
+  const probs = validateGatesConfig(config);
+  if (probs.length) {
+    console.log("  ✗ 禁词棘轮（gates.json schema 违规）");
+    for (const p of probs) console.log(`    - ${p}`);
+    return false;
+  }
+  const docs = collectSkillDocs(join(ROOT, "skills"), skill);
+  const hits = scanBanned(docs, config.banned);
+  if (hits.length === 0) {
+    console.log(`  ✓ 禁词棘轮（${config.banned.length} 条已废止口径，无残留）`);
+    return true;
+  }
+  console.log(`  ✗ 禁词棘轮：命中 ${hits.length} 处已废止口径（改写必须清干净，见 loop-playbook §7）`);
+  for (const h of hits.slice(0, 20)) console.log(`    - ${h.file}:${h.line} /${h.pattern}/（${h.reason}）`);
+  if (hits.length > 20) console.log(`    - …另 ${hits.length - 20} 处`);
+  return false;
+}
+
 const results = [];
 console.log(`=== 单技能验证：${skill} ===`);
 
@@ -104,6 +139,7 @@ results.push(
     ["skills/skill-creator-v2/scripts/validate_skill.py", `skills/${skill}`, "--require-feedback", "--json"]
   )
 );
+results.push(bannedWordsStep());
 
 const selfCheck = SELF_CHECKS[skill];
 if (selfCheck) {

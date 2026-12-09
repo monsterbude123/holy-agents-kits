@@ -44,6 +44,11 @@ for (const s of skills) {
     for (const f of readdirSync(pDir)) if (f.startsWith("test_") && f.endsWith(".py")) pyTests.push(join("skills", s, "tests", f));
   }
 }
+// 引擎测试（不属于任何技能）：scripts/gates/test/*.test.mjs（issue #113——门禁聚合语义回归守卫 + 禁词棘轮夹具）。
+const engineTestDir = join(ROOT, "scripts", "gates", "test");
+if (existsSync(engineTestDir)) {
+  for (const f of readdirSync(engineTestDir)) if (f.endsWith(".test.mjs")) nodeTests.push(join("scripts", "gates", "test", f));
+}
 if (!nodeTests.length && !pyTests.length) {
   console.error("run-tests：一个测试文件都没发现（发现口径坏了？）");
   process.exit(2);

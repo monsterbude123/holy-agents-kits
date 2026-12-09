@@ -24,6 +24,7 @@
 
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, relative, extname } from "node:path";
+import { validateGatesConfig, findStrayGatesFiles } from "./gates/banned-words.mjs";
 
 const ROOT = process.cwd();
 const SKILLS_DIR = join(ROOT, "skills");
@@ -364,6 +365,28 @@ function main() {
     );
   }
 
+  // G5：gates.json 登记对账（issue #113）——登记唯一（schema 合法 + pattern 唯一，校验复用 banned-words）
+  // + 不逃逸（skills/ 深处藏第二个 gates.json 即拦：项目副本遮蔽全局版是本仓铁律的登记面）。
+  let gatesRegistered = 0;
+  for (const name of allSkills) {
+    const dir = join(SKILLS_DIR, name);
+    const gatesPath = join(dir, "gates.json");
+    if (existsSync(gatesPath)) {
+      gatesRegistered++;
+      try {
+        const probs = validateGatesConfig(JSON.parse(readFileSync(gatesPath, "utf8")));
+        for (const p of probs) problems.push(`${name}: gates.json ${p}（G5 登记对账）`);
+      } catch (e) {
+        problems.push(`${name}: gates.json 解析失败 ${String(e.message).slice(0, 120)}（G5 登记对账）`);
+      }
+    }
+    for (const stray of findStrayGatesFiles(dir)) {
+      problems.push(
+        `${name}: gates.json 逃逸到非 canonical 位置 ${relative(ROOT, stray).replace(/\\/g, "/")} —— 登记唯一，只认 skills/<技能>/gates.json（G5）`
+      );
+    }
+  }
+
   if (problems.length) {
     console.error("职责登记/依赖方向门禁失败：");
     for (const p of problems) console.error("  ✗ " + p);
@@ -374,7 +397,7 @@ function main() {
   const totalMentions = registry.reduce((n, r) => n + r.mentions.length, 0);
   console.log(
     `职责登记：${declaredCount}/${allSkills.length} 已声明 · owns 键唯一 · 提及即声明（跨技能提及 ${totalMentions} 处全覆盖）` +
-    ` · 硬依赖无环 · 未登记 ${undeclared.length} ≤ 基线 ${UNDECLARED_BASELINE}`
+    ` · 硬依赖无环 · 未登记 ${undeclared.length} ≤ 基线 ${UNDECLARED_BASELINE} · 禁词登记 ${gatesRegistered} 技能`
   );
   process.exit(0);
 }
