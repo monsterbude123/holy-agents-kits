@@ -203,3 +203,38 @@
   blob 的行尾口径叠加；**不要直接用工作树构建**。两个反例：
   ①「设了 `autocrlf=false` 就干净了」——之前 `autocrlf=true` 检出的文件仍是 CRLF，改设置不回改
   已落盘文件，要重新检出；②「diff 只有几行 = 产物只变几处」——行尾差异不进 diff，但进构建产物。
+
+## 20 bash heredoc 吃一层反斜杠：内联一次性 py 脚本必炸（2026-12-08 实战）
+
+- **当时以为**：heredoc 里写的 py 代码会原样到达 Python（与案例 3 同族的转义损耗不受控制）。
+- **实际是**：无引号定界符的 heredoc 做**一层 shell 展开**——正则 `\\d` 到达 py 源码时少一层变 `\d`，
+  路径 `C:\\Users` 变 `C:\Users`；斜杠路径能过、反斜杠路径必炸，报错是 py 侧的 <!-- doc-hygiene:allow -->
+  `SyntaxError` / 转义错——报错位置与真因（转义层）错位，同案例 17 的「第二次排查成本高于第一次」。
+- **教训**：一次性脚本改文件**禁止 heredoc 内联**——Write 落盘 + `py -I` 执行（同案例 17 的正解
+  形态）；确需 heredoc 时定界符必须加引号（`<<'EOF'`）且内容避开反斜杠敏感面。
+
+## 21 f-string 表达式禁反斜杠（py<3.12），与 heredoc 叠加必炸（2026-12-08 实战）
+
+- **当时以为**：`f"...{r"C:\x"}"` 是合法写法，报 `SyntaxError: f-string expression part cannot <!-- doc-hygiene:allow -->
+  include a backslash` 是 f-string 用法没掌握。
+- **实际是**：py3.9（py launcher 默认档）表达式内禁反斜杠，py≥3.12（PEP 701）才放开；
+  heredoc + 正则 + f-string 三者叠加时，heredoc 先吃一层（案例 20），f-string 再拦第二层，必炸。
+- **正解**：先赋值再插值——`p = r'C:\x'` 后 `f"...{p}..."`；或直接不走 f-string 拼正则。 <!-- doc-hygiene:allow -->
+- **教训**：转义敏感面（正则/Windows 路径）进 f-string 表达式前先落地成变量；报错指向
+  f-string 语法时先数反斜杠过了几层，别先怀疑业务代码。
+
+## 22 落盘脚本残留 heredoc 尾行：主体执行完才炸，极易误判「没问题」（2026-12-08 实战）
+
+- **当时以为**：heredoc 失败后改用 Write 落盘重放，内容一致就能跑。
+- **实际是**：手写文件末尾带上 `EOF` 残留行 → `NameError: name 'EOF' is not defined`——
+  脚本主体**已全部执行完**才炸；改动若已落盘，炸点之后看起来像「脚本没问题」，污染归因。
+- **教训**：落盘重放后先 `python -m py_compile <文件>` 验语法再执行；残留行属于
+  「改写/重建宣布完成时检查范围小于缺陷实际分布」的边界形态——文件尾巴也在检查范围内。
+
+## 23 工具链 catch 静默 exit 0 = 调试无头案（2026-12-08 实战）
+
+- **当时以为**：脚手架输出为空 = 规则没命中，反复换模式重扫。
+- **实际是**：bash 单引号 → `printf %s` → `node JSON.parse` 的转义链把 `\\` 吃成 `\`，
+  出现 `\x` 类非法转义 → parse 抛错；外层 catch **静默 exit 0**，伪装成「逻辑没命中」。
+- **教训**：工具/hook 的 catch 必须 stderr 留痕，禁静默放行（gate-craft 的 FAIL 输出契约同理）；
+  转义链产物落盘后先 `python -m json.tool` / `node -e JSON.parse` 验一层再进下游。
