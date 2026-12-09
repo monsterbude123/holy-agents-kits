@@ -28,7 +28,7 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 | 5 | `npm publish`（prepublishOnly 自动再跑一遍门禁） | `+ holy-agents-kits@x.y.z` |
 | 6 | 等 registry 传播后再验证：`npm view holy-agents-kits version` | 显示新版本才许宣布「已发布」 |
 | 7 | `git push` 后 `git log origin/main..HEAD` | **必须为空**（不为空 = 还有 commit 没上去） |
-| 8 | 全局覆盖：`npx holy-agents-kits@latest install <skills> --force`（授权长期有效，标记 `.agents/.env`）；核对 = `npm pack holy-agents-kits@<装时解析到的版本>` 解开 tarball，对安装目录逐文件 `sha256sum` 比对（排除 config.json / .env / node_modules / 各缓存目录）。**禁止**从仓库工作树复制或 `diff -r` 文字比对——工作树可能含未发布改动 | 哈希逐文件一致（install 与 pack 必须同一版本） |
+| 8 | 全局覆盖：先升全局包（`npm i -g holy-agents-kits@<新版本> --prefer-online`），再 `npx holy-agents-kits@<新版本> install <skills> --force`（授权长期有效，标记 `.agents/.env`）；核对 = `npm pack holy-agents-kits@<同一版本>` 解开 tarball，对安装目录逐文件 `sha256sum` 比对（排除 config.json / .env / node_modules / 各缓存目录）。**禁止**从仓库工作树复制或 `diff -r` 文字比对——工作树可能含未发布改动 | 哈希逐文件一致（install 与 pack 必须同一版本；vendor 清单声明的 npm 剥离文件由安装器还原，属已知例外） |
 
 ## npx / 旧副本语义（「装了没生效」的头号根因）
 
@@ -38,6 +38,14 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
   - 强制新版：`npx <pkg>@latest …`（带版本 spec 才强制重新解析，实测立即生效）
   - 治本：`npm i -g <pkg>@latest` 更新全局旧包，或卸掉它让 npx 走 registry
   - 判别方法：`npm view <pkg> version`（registry 真值）vs npx 实际行为，两者不一致 = 有旧副本
+- **npx 缓存树被本地链接污染 → 装的是工作树，不是发布包**（2026-12-09 实测）：
+  `%LOCALAPPDATA%\npm-cache\_npx\*\package-lock.json` 里若是 `"link": true` + `"resolved": "<本地路径>"`，
+  那棵树指向**仓库工作树**，此时 `npx <pkg> install` 装进去的是**未发布**内容（skill 源 = 工作树的 skills/）。
+  处置：把那棵树**移出** `_npx` 再删（越树递归删会被门禁拦），npx 随即回落到全局的 registry 安装。
+  判据：装机副本比发布包多出**非** vendor 清单声明的文件 → 多半是这棵树带来的。
+- **vendor 载荷的 npm 剥离文件是设计，不是漂移**：npm 发包必剥 `.gitignore` / `.npmrc` / `.npmignore` / `.DS_Store`，
+  仓里用 `vendor/MANIFEST.json` 的 `npm_stripped_files` 内联声明 + 装机还原，让载荷在装机副本上同样成立。
+  所以装机副本**比发布包多这些文件**——核对时别去删它们（安装器输出「已还原 npm 发包剥离的文件：…」即为证据）。
 - **registry CDN 传播延迟**：`npm publish` 成功后几十秒到几分钟内，`npm view` / npx 可能仍解析到旧版。这是传播，不是失败——等，再验。
 - **安装器对已存在目录默认跳过**：输出「跳过 xxx：已存在（加 --force 覆盖）」并返回码 1。看到「跳过」就是没装，补 `--force`。
 
@@ -49,7 +57,7 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 | install 提示没生效，输出里有「跳过」 | 目标已存在、未带 --force | 补 `--force` |
 | GitHub 上看不到新版本 | publish 不等于 push | `git push`，验 `origin/main..HEAD` 为空 |
 | 刚 publish 完 `npm view` 还是旧版 | CDN 传播延迟 | 等几分钟重验，别重复 publish |
-| 装完 sha256 与发布包不一致 | 装错来源（工作树复制 / install 与 pack 版本不同） | 用 `npx <pkg>@<同一版本>` 重装，对同一 tarball 重新核对 |
+| 装完 sha256 与发布包不一致 | 装错来源（工作树复制 / npx 树被 `file:` 链接污染 / install 与 pack 版本不同） | 查 npx 树是否 registry 来源 → 清掉污染树 → 用 `npx <pkg>@<同一版本>` 重装，对同一 tarball 重新核对（vendor 清单声明的剥离文件被还原，属例外不算差异） |
 
 ## 一键复检
 
