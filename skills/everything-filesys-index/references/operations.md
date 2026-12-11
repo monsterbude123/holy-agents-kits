@@ -50,13 +50,19 @@ index_folder_size=1   fast_path_sort=1         → 索引文件夹大小(Z) ✓ 
 另外 `index_attributes=0`（索引属性未勾选）时，`attributes:` 语法会**退化成实时扫描**，
 大目录下会超时 —— 排查 junction/稀疏/压缩问题前先确认这一项。
 
-## 四、`Everything.db` 的 mtime 旧 ≠ 索引陈旧
+## 四、`Everything.db` 的 mtime 旧 ≠ 索引陈旧（闸门已改用内容式活性探针，issue #118）
 
-db 只是索引的磁盘快照，权威索引在内存里。闸门的 `index_freshness` 看的是 db 的 mtime，
-它**滞后**于真实索引状态（db 只在干净退出时落盘）。所以：
+db 只是索引的磁盘快照，权威索引在内存里。旧闸门的 `index_freshness` 看 db 的 mtime——它**滞后**
+于真实索引状态（db 只在干净退出时落盘），常驻服务的机器上永久 warn，warn 被下游学会忽略 =
+门禁失效。2026-12-11 起闸门改为：
 
-- 闸门报 `index_freshness` 为 warn 时，结论里要**标注数据时点**，而不是断言「索引坏了」。
-- 更可靠的验证：查最近一天修改过的文件，**能返回结果就说明索引是活的**：
+- **`index_liveness`（真判据）**：查 `dm:>1d` 命中总数（count=1，服务自报 total，不拉数据）——
+  命中 >0 = 索引含近期修改 → info；命中 =0 才 warn（索引可能没跟上，或系统确无文件改动）。
+- **`db_snapshot_age`（info）**：db mtime 只作磁盘快照时点参考（异常退出后重建索引才被用到），
+  常驻服务下长期旧属正常，不再产生 warn。
+- 旧检查名 `index_freshness` 已移除；下游若按名字消费 warn，改读 `index_liveness`。
+
+人工复核等价命令（能返回结果就说明索引是活的）：
 
 ```bash
 node ~/.agents/skills/everything-filesys-index/scripts/query.mjs "dm:today" 1 dm desc

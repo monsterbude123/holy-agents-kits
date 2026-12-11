@@ -306,23 +306,49 @@ function finish(parsed, drives, dbPath) {
     );
   }
 
-  // ---- 5. 索引新鲜度（db 只是内存索引的磁盘快照，mtime 旧 ≠ 索引陈旧）----
+  // ---- 5. 索引新鲜度：内容式活性探针才是真判据（issue #118）----
+  // db 的 mtime 只是磁盘快照时点：常驻服务只在干净退出时落盘，mtime 长期旧属正常
+  //（operations.md §四）。旧闸门拿它判新鲜度 → 常驻机器上永久 warn，warn 被下游学会
+  // 忽略 = 门禁失效。两段处置：
+  //   index_liveness  —— 查 dm:>1d 命中总数（count=1，服务自报 total，不拉数据不耗索引）：
+  //                      >0 = 内存索引含近期修改 → info；=0 才 warn（索引可能没跟上）。
+  //   db_snapshot_age —— db mtime 降级为 info，供异常退出后重建索引的场景参考。
+  try {
+    const q = await httpGet('/?search=' + encodeURIComponent('dm:>1d') + '&count=1', { auth: true });
+    if (q.status !== 200) throw new Error('HTTP ' + q.status);
+    const total = (q.body.match(/class="numresults">([^<]+)/) || [, '?'])[1];
+    const hits = total === '?' ? -1 : parseInt(String(total).replace(/,/g, ''), 10);
+    if (hits > 0) {
+      add('index_liveness', true, 'info', `dm:>1d total=${total} — 内存索引含近期修改，索引活性正常`);
+    } else if (hits === 0) {
+      add(
+        'index_liveness',
+        false,
+        'warn',
+        'dm:>1d total=0 — 索引不含近 24h 修改，索引可能没跟上文件系统（或系统确无文件改动；核对 Everything 的索引卷与 NTFS 变更日志）'
+      );
+    } else {
+      add('index_liveness', false, 'warn', 'liveness probe response had no parsable result total');
+    }
+  } catch (e) {
+    add('index_liveness', false, 'warn', `liveness probe failed: ${e.message}（HTTP 层问题已由前面各检查体现）`);
+  }
+
   const dbPath = detectDbPath();
   if (!dbPath) {
-    add('index_freshness', false, 'warn', 'could not locate Everything.db (set EV_DB to its full path to enable this check)');
+    add('db_snapshot_age', true, 'info', 'could not locate Everything.db (set EV_DB to its full path to enable this informational check)');
   } else {
     try {
       const st = statSync(dbPath);
       const ageH = (Date.now() - st.mtimeMs) / 3600000;
-      const ok = ageH <= STALE_HOURS;
       add(
-        'index_freshness',
-        ok,
-        ok ? 'info' : 'warn',
-        `Everything.db last written ${ageH.toFixed(1)}h ago (threshold ${STALE_HOURS}h) at ${st.mtime.toISOString()}`
+        'db_snapshot_age',
+        true,
+        'info',
+        `Everything.db (disk snapshot) last written ${ageH.toFixed(1)}h ago (threshold ${STALE_HOURS}h) at ${st.mtime.toISOString()} — 只在异常退出后重建索引时被用到；常驻服务下 mtime 长期旧属正常`
       );
     } catch (e) {
-      add('index_freshness', false, 'warn', `could not stat ${dbPath}: ${e.message}`);
+      add('db_snapshot_age', true, 'info', `could not stat ${dbPath}: ${e.message}`);
     }
   }
 
