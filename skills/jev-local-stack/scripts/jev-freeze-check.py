@@ -475,7 +475,7 @@ def self_test():
     srv = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = "http://127.0.0.1:%d/v1/systemone" % srv.server_address[1]
-    penv = {"JEV_API_KEY": "sk-selftest-not-a-secret", "JEV_SHIM_MODEL": "jev-latest"}
+    penv = {"JEV_API_KEY": "dummy-selftest-token", "JEV_SHIM_MODEL": "jev-latest"}
     try:
         ok, detail = probe_direct(base, penv)
         expect("探针通过（mock ok）", ok, True)
@@ -494,7 +494,7 @@ def self_test():
                 fh.write("// selftest stub\n")
             cfg = {"mcp": {"servers": {"jev-local": {
                 "command": "node", "args": [shim_file],
-                "env": {"JEV_API_BASE_URL": base, "JEV_API_KEY": "sk-selftest-not-a-secret",
+                "env": {"JEV_API_BASE_URL": base, "JEV_API_KEY": "dummy-selftest-token",
                         "JEV_SHIM_MODEL": "jev-latest", "JEV_SHIM_UPSTREAM": "http://127.0.0.1:9999",
                         "JEV_MCP_MODEL": "jev-latest", "JEV_PROVIDER": "compatible",
                         "JEV_SHIM_PORT": str(DEFAULT_PORT)}}}}}
