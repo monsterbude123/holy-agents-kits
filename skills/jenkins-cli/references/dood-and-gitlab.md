@@ -33,3 +33,28 @@ DOCKER_GID 怎么定：上目标机 `stat -c '%g' /var/run/docker.sock`，与 `.
   `references/troubleshooting.md` §4（这个 403 与 GitLab 403 不是一回事）。
 - 容器里拉码报 503 且响应带 `Proxy-Connection` 头（宿主直连正常）= 内网 ACL 不认容器 NAT 网段，
   走宿主 TCP 转发器绕过；服务器内网直连无此问题。
+
+## 3 构建产线四坑（190 实测：new-api Go+bun 双构建产线 build #4 SUCCESS，issue #121）
+
+### 3.1 buildkit 下 `FROM image@digest` 不命中本地预载
+
+- **症状**：CI 构建卡在拉基础镜像，`failed to resolve source metadata ... lookup <mirror 域名>: server misbehaving`——同 digest 镜像明明已 `docker load` 进 daemon。
+- **真因**：buildkit 对 `image@digest` 引用走 **daemon 的 registry-mirrors 链**解析 blob，本地预载的同 digest 镜像不被命中；mirror 域名 DNS 挂即整链失败。
+- **修法**：基础镜像引用参数化——Dockerfile 里 `ARG BUN_IMAGE=oven/bun:1.4.4@sha256:...`（默认保 digest 供开发机），CI `--build-arg BUN_IMAGE=oven/bun:1.4.4` 传裸 tag 命中本地预载。
+- **附带**：`FROM` 可用的 `ARG` 必须声明在**第一个 FROM 之前**（全局作用域）——stage 之间声明的对后续 `FROM` 不可见，`${VAR}` 解析为空报 `base name should not be blank`。
+
+### 3.2 一次性容器里 `compose up` 必带 `-p` 同名
+
+- **症状**：`The container name "/xxx" is already in use` Conflict——宿主明明跑着同名栈。
+- **真因**：不带 `-p` 时 compose 项目名 = **目录名**，与宿主既有 `-p <栈名>` 起的栈不是同一项目 → 视为全新创建，容器名撞车。
+- **修法**：一次性容器里 `compose up` 必带 `-p` 与宿主栈同名。
+
+### 3.3 换镜像 tag 走 compose 变量优先级，零文件覆盖
+
+- **修法**：一次性容器 `docker run -e IMAGE_TAG=ci-$BUILD_NUMBER ... compose up`——compose 变量优先级 **shell env > .env 文件**，零文件覆盖宿主 `.env`；回滚 = 旧 tag 重跑一次。
+
+### 3.4 构建期依赖源按目标机出网白名单实测选定
+
+- **真因**：目标机出网白名单与开发机不同（190 实测：npmmirror / goproxy.io 可达，npmjs / goproxy.cn 不通，deb.debian.org 直连可达）。
+- **修法**：Dockerfile 用 `ARG` 参数化 registry（bun 写 `bunfig.toml`），CI `--build-arg` 注入；基础镜像经可用 mirror（docker.1panel.live）拉取 retag 预载。
+- **教训**：别照抄开发机的 registry 配置——按目标机实测可达性选定，白名单外一律走 mirror/retag。

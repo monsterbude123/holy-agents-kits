@@ -24,7 +24,7 @@ description: Jenkins 流水线编写与日常运维：写/生成/校验 Jenkinsf
 | "这条 lint 警告该不该修" | `references/lint-rules.md` §2 | — |
 | "pipeline 卡住 / 插件装不上 / 时间差 8 小时" | `references/troubleshooting.md` §1 | — |
 | "构建卡住但没报错 / 触发后不知有没有入队" | `references/troubleshooting.md` §2、§3 | 介入判据 = 超基线 |
-| "部署到环境 / 触发已有 job" | 先读部署配置管理权威源（应用包 compose 注释的端口矩阵与环境属性）确认该 job 部署端口对应的环境，再按 `references/troubleshooting.md` §4 触发 | 环境属性经用户确认；job 文案不作数 |
+| "部署到环境 / 触发已有 job" | 先读部署配置管理权威源（应用包 compose 注释的端口矩阵与环境属性）确认该 job 部署端口对应的环境；**实例连接配置（URL/用户/token）也从部署配置管理仓的 `.agents/.env`（补充层）读**——本地起的控制器副本是验证副本不是部署通道，`deploy-config` 类脚本的 servers 列表只含 SSH 部署目标（输出不含 CI 实例 ≠ 不存在），探针穷尽前未知走提问确认。再按 `references/troubleshooting.md` §4 触发 | 环境属性经用户确认；job 文案不作数 |
 | "REST 操作 Jenkins 报 403 / 跑 Script Console" | `references/troubleshooting.md` §4 | — |
 | "部署完还是旧版本 / Deploy 段怎么写" | `references/pipeline-authoring.md` §2 要点 | 部署后冒烟通过 |
 | "控制器容器起不来 / 匿名可读 / nginx 502" | **换 `jenkins-controller` 技能** | — |
@@ -53,6 +53,7 @@ description: Jenkins 流水线编写与日常运维：写/生成/校验 Jenkinsf
 - `sh` 块用**单引号**让 shell 展开变量；Groovy 双引号插值会把密钥写进进程列表和构建日志。
 - 控制器脚本只打印**字段名**与**掩码**；结尾摘要形如 `user=admin anonymousReadDenied=true passwordPropertyPresent=true`。
 - 真值只存权威源（本仓库：仓库根 `.agents/.env` 与服务器上的包内 `.env`），不落代码、不落对话。
+- **实例连接配置的权威源**（issue #121）：Jenkins 实例 URL/用户/token 从部署配置管理仓的 `.agents/.env`（补充层）读；工作区本地起的控制器验证副本不是任何环境的部署通道；`deploy-config` 类脚本的 servers 列表只含 SSH 部署目标——输出不含 CI 实例 ≠ 不存在；探针穷尽前未知 → 提问确认，别把「找实例」折叠成探测动作。
 
 ### 2.3 DooD 四条铁律
 
@@ -78,6 +79,7 @@ description: Jenkins 流水线编写与日常运维：写/生成/校验 Jenkinsf
 | 症状 | 先看 |
 |---|---|
 | 拉码 401 / 404 / 403、webhook 不触发 | `references/dood-and-gitlab.md` §2 |
+| buildkit 拉不动基础镜像 / compose 容器名冲突 / 构建期 registry 不通 | `references/dood-and-gitlab.md` §3 |
 | socket 权限、workspace 权限、镜像堆积 | `references/dood-and-gitlab.md` §1 |
 | lint 规则判级拿不准 | `references/lint-rules.md` §2 |
 | 流水线卡死、插件装不上、时间差、构建上下文错 | `references/troubleshooting.md` §1 |
