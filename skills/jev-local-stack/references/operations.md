@@ -39,6 +39,8 @@ ZCode 会话
   - `score`：`{score: 0..2, confidence?: 0..1}`；**若带 `probabilities`，必须是恰三键 "0"/"1"/"2" 且和为 1、期望值等于 score**（score 题固定三档，`dist/server.js` 1266–1299）。无分布也合法。
 - 校验失败的答案缺失 → 工具层 invalid_response（fail-closed）；shim 策略：只放行规范化通过的答案
 
+**内核直连远端装配（第三形态，issue #124）**：把 `JEV_API_BASE_URL` 从本机 shim 换成远端契约路径（逐字）、`JEV_API_KEY` 换成远端真实 key、模型名两处保持一致；`JEV_SHIM_*` 全部**保留占位**——launcher 无条件检查并拉起 8917 sidecar（shim 缺 `JEV_SHIM_MODEL` 拒启），删了断整个 MCP 入口；sidecar 空转、不承载判断。远端可能强制鉴权：无 Authorization 头 → 401，内核带 `JEV_API_KEY` 发 Bearer（provider.js 已确认）。freeze-check 对直连自动换口径（`is_direct` 判据：host 非回环或端口 ≠ `JEV_SHIM_PORT`，或显式 `JEV_DIRECT=1`）：运行态 = `GET /health` 前置存活（可选）+ POST 最小 noul 探针（带 Bearer）；代码新旧记 N/A；`--restore` 拒绝（直连无 shim 漂移可对齐，内核 env 每次 MCP 会话由 launcher 现拉）。回归：`python jev-freeze-check.py --self-test`（mock 远端契约，零 GPU）。
+
 **shim 内置规范化**（保证过校验；由 `jev-shim-selftest.py` 做零 GPU 回归，31 项）：
 - choice：概率补小值后精确归一、choice 强制与 argmax 一致、confidence 缺省取 max(probabilities)
 - noul：接受 `{noul: 数值}`（数字或数字字符串）；模型用 yes/no 选择形式作答（`{"choice":"yes","probabilities":{"yes":1,"no":0}}`）时取 yes 的概率
