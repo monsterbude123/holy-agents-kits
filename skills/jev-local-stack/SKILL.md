@@ -54,7 +54,9 @@ node "$HOME/.agents/skills/jev-local-stack/scripts/jev-local-launcher.mjs" --pri
 **「会话里看不到工具」≠「没装」**——那是会话级问题（宿主在会话启动时连接失败、或改过配置后没重开会话）。
 用这条命令判断「工具到底在不在」（走与宿主同一套 MCP 协议，不看宿主 UI）：
 
-> **launcher 内嵌安装提示是旧口径**（内嵌 install 提示缺 `--force`、指上游 `@jkudish`）：安装一律以本节命令为准（fork 包 + `--force`）；launcher 与 npm 包逐字节一致，修正随 fork 包下次发版走（jev-shim 旧工具名注释同先例）。
+> **安装一律用自有包**：`npm i -g @monsterbude/jev-mcp --force`（内核 + local-shim 一包全含）。
+> 机器上若还留着上游 `@jkudish/jev-mcp`，它与本包**提供同名全局命令**，装本包会被 npm 以 EEXIST 拒掉——
+> 先 `npm uninstall -g @jkudish/jev-mcp` 再装最干净。**别让 npx 解析裸名 `jev-mcp`**：npm 上那个裸名是**别人的包**。；launcher 与 npm 包逐字节一致，修正随 fork 包下次发版走（jev-shim 旧工具名注释同先例）。
 
 ```bash
 python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --tool tools

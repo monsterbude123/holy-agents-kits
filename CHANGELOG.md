@@ -4,6 +4,26 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.30.3
+
+> **机器上只留我们自己的包** —— 上游 `@jkudish/jev-mcp` 已卸载（20M），全局只剩
+> `@monsterbude/jev-mcp`。安装提示与文档随之改口径，别再让别的 agent 去找上游包。
+
+### 变更
+
+- **卸载上游全局包 `@jkudish/jev-mcp`**：内核与上游逐字相同，行为差异全在 shim，故不影响本栈；
+  卸载时 npm 会把**同名全局 bin 链接**一并带走（两个包都声明 `bin: jev-mcp`），重新装自有包即恢复。
+- **launcher 的「找不到内核」提示改指自有包** `@monsterbude/jev-mcp`（原来指上游）
+- **README / SKILL.md 安装口径改写**：本包提供该 bin；机器上若有别的包提供同名命令会被 EEXIST 拒掉
+  （先卸那个包或加 `--force`）；**npm 上裸名 `jev-mcp` 是别人的包**——要用就写全作用域名
+  （`npx @monsterbude/jev-mcp`），别让 npx 解析裸名
+- **契约溯源注释保留**（`@jkudish/jev-mcp/dist/provider.js` + server.js 校验器）：那是 MIT 归属，不是可卸依赖
+
+### 已验
+
+- 卸载后：全局只剩 `@monsterbude/jev-mcp`；`which jev-mcp` 指向自有包；`--print-entry` → exists=true /
+  source=global-own / shim=running；生产门禁 6 项全绿；真调工具 action=block（裁判 jev-latest）
+
 ## 0.30.1
 
 > **取消「本机私有附录」机制** —— 那是本技能自己发明的一套，仓库的成法是「**去本机化进母本**」：
