@@ -4,6 +4,45 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.29.8
+
+> **三处「看起来绿、其实没测到」**：新鲜度闸门拿 db mtime 判活性（常驻服务只在干净退出落盘 → 永久 warn 被下游忽略）、
+> 冻结检查在**直连**模式下判据不成立、以及安装口径在四处并行表述、彼此漂移。本版把这三处钉成可判定的口径。
+
+### 变更
+
+- **`everything-filesys-index` 新鲜度闸门改内容式活性探针**（issue #118）：旧口径拿 db 文件 mtime 判新鲜度，
+  而常驻服务只在干净退出时落盘 → 闸门长期 warn、久了没人当回事。新口径查**内容式存活信号**
+  （服务自报命中总数）：命中 >0 判 info、=0 才 warn；db mtime 降级为 info 级的快照年龄，不再冒充活性。
+  新增 `scripts/test/health_liveness.test.mjs`（**2 条** mock 夹具：命中=info/HEALTHY、零命中=warn，
+  经真实 HTTP 子进程链路）
+- **`jev-local-stack` 冻结检查补直连模式三缺口**（issue #124）
+  - **直连判据**：`is_direct` = base host 非回环 或端口 ≠ `JEV_SHIM_PORT`，或显式 `JEV_DIRECT=1`
+  - **直连运行态探测**：改 `/health` 前置存活 + **POST 最小 noul 探针**（远端无 `/diag` 不拉模型名，
+    带 `JEV_API_KEY` Bearer，校验 `answers.probe` 形状）
+  - **直连下拒绝 `--restore`**：没有 shim 漂移可对齐，内核 env 每次 MCP 会话由 launcher 现拉
+  - 代码新旧在直连下记 **N/A**，不再用 `??` 冒充；runtime FAIL 的 hint 换直连口径，不给 `--restore` 漂移指引
+  - `jev-freeze-check.py` 新增 `--self-test`（**18 项**，mock SystemOne 契约：判据 / 探针三态 / 全链路 exit 0 /
+    不可达 hint / `--restore` 拒绝；零 GPU、零外部依赖）
+- **安装版本口径钉版定稿 + 剥离文件例外 ssot 收敛**（issue #125）
+  - 安装命令一律 `npx holy-agents-kits@<明确版本> install …`（`@latest` 仅限用户显式要求），
+    旧副本与 npx 树陷阱的完整判据指路 kit-release
+  - 「vendor 载荷被 npm 剥离的文件由安装器还原」定为**唯一权威表述**，原四处并行表述收敛为 kit-release 一处
+- **`jenkins-cli` 补 DooD 构建产线四坑 + 实例权威源**（issue #121，190 次实测）：buildkit digest 不命中本地预载
+  → ARG 参数化、`FROM` 全局作用域附带、`compose -p` 同名、变量优先级零覆盖、出网白名单按目标机实测；
+  并补「部署配置管理仓 `.agents/.env` 是补充层、验证副本不是部署通道、servers 列表只含 SSH 目标」
+- **`vibe-coding-standards` gate-authoring 补跨语言写作坑 + 声明⊇实现机器校验 + 开销判据**（issue #123）：
+  自测协议增「真实输入形态验一次」（夹具与真实形态可差一个转义层级）；跨语言写作坑表（PS5.1 BOM /
+  转义正则字面量静默漏检 / `python -I` 忽略 `PYTHON*` 与 ESM require / `node:os` 导出面）；
+  声明⊇实现三件套（DECL 机器可读头 + 校验器三核对 + 计数脚本生成禁手写）；
+  门禁数量与开销取舍（同一事件 >3 先合并、>20% 或 >100ms 才动结构、二进制化最后手段）
+- **`session-distiller` 蒸馏流程两处补强**：根因分析增第五档「**环境事实**」——不占 ≥3 次候选证据门槛
+  （那是行为错误之门）、不进 NEVER 项，首踩沉淀到 Memory/环境档且带复核语义；
+  语料计数关键词跳读法（query 分组计数 → **命中数 ≠ 事件数** → 剔除门禁夹具/任务书原文/文档引用 →
+  事件口径与 §11.1 及 `extract_signals.py` 去重口径一致，不立第二套标准 → 证据包优先）
+- **门禁收编**：`jev-freeze-check --self-test`（18 项）与 session-distiller 两个 `--self-test` 接进 `npm test`
+- 技能计数 37（不变）
+
 ## 0.29.7
 
 > **「同一个错重复 ≥3 次」要跨会话才看得出来** —— 本版给 session-distiller 补上多会话语料复盘入口：
