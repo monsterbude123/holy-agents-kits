@@ -30,7 +30,8 @@
     "L4@lsp": "协议层：inspection + scope + 批量修复这套语义 LSP 从未定义（textDocument/codeAction 只有 uri+range+context.only，无 scope 参数）；诊断侧的工作区级请求 workspace/diagnostic（LSP 3.17）在协议层存在但**实现缺席**（TS 腿 -32601、Python 腿超时未实现）⇒ 工作区级清单靠客户端聚合（VS Code Problems 面板）而不是协议一次性返回",
     "L5@bifrost-mcp": "实现层：无此能力（0.0.14 实测 get_rename_locations 报 Unexpected type；phase 03 复测一次可用但随会话波动——用前先 dry-run 自检，不稳就换腿②/⑤，见 setup.md）",
     "L5-extract@pyright": "实现层：实测 pyright 的 codeActionProvider.codeActionKinds 只有 quickfix 与 source.organizeImports，不声明 refactor ⇒ 发 textDocument/codeAction 实测 0 个抽方法 action（VS Code 编辑器 + Pylance 另有 Extract method，未在本机实测）",
-    "L3-pull@typescript-ls": "实现层：实测 typescript-language-server 不实现 pull 诊断（textDocument/diagnostic 与 workspace/diagnostic 均 -32601 Unhandled method），也不推 publishDiagnostics ⇒ 直连这条腿拿不到诊断"
+    "L3-pull@typescript-ls": "实现层：实测 typescript-language-server 不实现 pull 诊断（textDocument/diagnostic 与 workspace/diagnostic 均 -32601 Unhandled method），也不推 publishDiagnostics ⇒ 直连这条腿拿不到诊断",
+    "L2@markdown": "实现层：五条腿均无 markdown 语言服务器（agent-lsp 上游 README 全文 30781 字节中 markdown/marksman 零命中，语言覆盖矩阵见其 docs/reference/language-support.md）⇒ 正文里的路径引用不是符号身份，L0-L5 全部不落，引用层口径见 references/markdown-refs.md"
   }
 }
 ```

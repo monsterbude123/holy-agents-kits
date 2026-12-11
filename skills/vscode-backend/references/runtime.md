@@ -31,6 +31,7 @@
 | L0@agent-lsp | （未测） | typescript | — | — | — | 未测：这条腿本轮只测了引用/诊断/影响面三档，文件级与文本级没测 |
 | L2-def@agent-lsp | （未测） | typescript | — | — | — | 未测：同上（agent-lsp 的定义检索工具本轮没单独跑） |
 | L0@codegraph | （未测） | 多语言 | — | — | — | 未测：codegraph 已装（本机 1.7.0），本轮没测它的档位 |
+| L2@markdown | （无腿） | markdown | — | — | — | 无此能力 —— 实现层：五条腿均无 markdown 语言服务器（agent-lsp 上游 README 全文 30781 字节中 markdown/marksman 零命中，语言覆盖矩阵见其 docs/reference/language-support.md）⇒ 正文里的路径引用不是符号身份，L0-L5 全部不落，引用层口径见 references/markdown-refs.md |
 
 **表怎么读**：
 - **实测行**：第 4/5/6 列是实测数（命中数 / 单次调用往返 / 扣掉基线后的净耗时），逐格对得上 `references/measurements/typescript.json`；
