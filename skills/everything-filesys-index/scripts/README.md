@@ -11,7 +11,7 @@
 
 | 脚本 | 用途 |
 |---|---|
-| `health.mjs` | 健康闸门：8 项检查 + 卷元数据；exit 0 放行 / 2 阻塞 |
+| `health.mjs` | 健康闸门：9 项检查 + 卷元数据；exit 0 放行 / 2 阻塞 |
 | `query.mjs` | 单条查询 |
 | `auth.mjs` | 凭据写入 / 查看 / 删除（DPAPI） |
 | `collect-tree.mjs` | 按体积阈值下钻采集目录树；exit 3 = 树结构自检失败 |

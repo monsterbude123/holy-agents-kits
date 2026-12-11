@@ -345,7 +345,7 @@ function finish(parsed, drives, dbPath) {
         'db_snapshot_age',
         true,
         'info',
-        `Everything.db (disk snapshot) last written ${ageH.toFixed(1)}h ago (threshold ${STALE_HOURS}h) at ${st.mtime.toISOString()} — 只在异常退出后重建索引时被用到；常驻服务下 mtime 长期旧属正常`
+        `Everything.db (disk snapshot) last written ${ageH.toFixed(1)}h ago at ${st.mtime.toISOString()} — 只在异常退出后重建索引时被用到；常驻服务下 mtime 长期旧属正常（EV_STALE_HOURS=${STALE_HOURS} 仅展示参考，不参与判定）`
       );
     } catch (e) {
       add('db_snapshot_age', true, 'info', `could not stat ${dbPath}: ${e.message}`);

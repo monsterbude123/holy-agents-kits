@@ -28,7 +28,7 @@ GET /?search=<URL 编码的查询串>&count=<返回条数>&sort=<列名>&ascendi
 | `EV_HOST` | `127.0.0.1` | Everything HTTP 服务地址 |
 | `EV_PORT` | `12380` | Everything HTTP 服务端口 |
 | `EV_DB` | 自动探测 | `Everything.db` 路径；不设时闸门从运行中的 `Everything.exe` 同目录定位 |
-| `EV_STALE_HOURS` | `72` | 索引新鲜度阈值（小时），超过报 warn |
+| `EV_STALE_HOURS` | `72` | 仅展示参考（进 `report.gate.stale_threshold_h` 与 `db_snapshot_age` detail），不参与判定 |
 | `EV_DRIVES` | `C,D,E,F` | 闸门采集哪些盘的卷元数据 |
 | `EV_CRED_FILE` | `~/.everything-cred.dat` | DPAPI 凭据文件位置 |
 | `EV_PS` | 自动探测 | 用来做 DPAPI 加解密的 PowerShell 可执行文件 |
@@ -41,7 +41,7 @@ GET /?search=<URL 编码的查询串>&count=<返回条数>&sort=<列名>&ascendi
 
 | 脚本 | 用途 | 退出码 |
 |---|---|---|
-| `health.mjs` | 健康闸门：8 项检查 + 卷元数据 | 0 = HEALTHY / 2 = BLOCKED / 1 = 闸门自身崩了 |
+| `health.mjs` | 健康闸门：9 项检查 + 卷元数据 | 0 = HEALTHY / 2 = BLOCKED / 1 = 闸门自身崩了 |
 | `query.mjs` | 单条查询 | 0 = 成功 / 1 = 失败 |
 | `auth.mjs` | 凭据写入 / 查看 / 删除 | 0 = 成功 / 1 = 失败 |
 | `collect-tree.mjs` | 按阈值下钻采集目录树 | 0 = 正常 / 1 = 运行失败 / 3 = 树结构自检失败 |
@@ -67,8 +67,9 @@ stdout 输出一行 JSON 闸门报告；人读的检查清单走 stderr。
 }
 ```
 
-8 项检查的固定顺序：`auth_credentials` → `auth_enforced` → `everything_http` →
-`index_query` → `size_computable` → `index_freshness` → `service_binding` → `drive_meta`。
+9 项检查的固定顺序：`auth_credentials` → `auth_enforced` → `everything_http` →
+`index_query` → `size_computable` → `index_liveness` → `db_snapshot_age` → `service_binding` → `drive_meta`。
+判据：`index_liveness` 是唯一 warn 闸门（`dm:>1d` 命中总数，>0 = info / =0 = warn）；`db_snapshot_age` 恒 info（仅展示磁盘快照时点）。
 `level=block` 且 `ok=false` 即阻塞，退出码 2。
 
 ### `query.mjs`

@@ -30,7 +30,8 @@ Start-Process 'Everything.exe' -ArgumentList '-isrunas','-startup'
 - **`Everything.exe -exit` 可用**：退干净后重启，数据库正常落盘，索引随即可用。
 - **`Everything.exe -debug-log` 是死路**：运行时开关**不产生日志文件**，别再试。
 - **不要用「重启服务」验证配置改动**：改完 ini 必须 `-exit` + 重新拉起，
-  否则索引停在旧时间点，而闸门的 `index_freshness` 要到阈值（默认 72 h）后才报出来。
+  否则索引停在旧时间点——闸门的 `index_liveness` 只判「索引在不在」（活性），判不出「停在旧时点」，
+  此时取数会拿到旧数据；用 §四 的人工等价命令核对。
 
 ## 三、别按 ini 键名猜语义
 

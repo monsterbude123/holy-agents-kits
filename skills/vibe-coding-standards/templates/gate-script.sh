@@ -3,7 +3,8 @@
 # 来源:__审计报告编号__(原位置 __规则文件 §小节__)
 # 规则原文:__规则全文__
 # 口径:__检查对象与范围__ <= 基线 __N__(__YYYY-MM-DD__ 实测)   [仅 ratchet 型需要此行]
-# DECL:{"tools":[__DECL_TOOLS__],"input":"__判定输入形态__","selftest":["__自测用例名__"],"host-deps":{}}   [gate-authoring.md §九;校验器核对 声明⊇实挂]
+# DECL {"tools":[__DECL_TOOLS__],"input":"__判定输入形态__","selftest":["__自测用例名__"],"host-deps":{}}
+# ^ 上行是机器可读声明，整行冒号后必须能 JSON.parse（gate-authoring.md §九；校验器核对 声明⊇实挂），注记只许写相邻行
 #
 # 用法:bash scripts/gates/__GATE_NO__.sh
 # 退出码:0=通过(含已在 EXCEPTIONS.md 登记的 SKIP) / 1=违规 / 2=用法或环境错误

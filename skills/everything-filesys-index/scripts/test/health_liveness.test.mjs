@@ -12,8 +12,9 @@ import http from 'node:http';
 import { mkdtempSync, utimesSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const HEALTH = join(import.meta.dirname ?? new URL('.', import.meta.url).pathname, '..', 'health.mjs');
+const HEALTH = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'health.mjs');
 
 function html(total) {
   const rows = [

@@ -511,11 +511,21 @@ def self_test():
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                       encoding="utf-8", errors="replace", timeout=180)
 
+            # 宿主残留感知：main 路径的实验端口残留检查扫的是真实机器端口表（hard = p≥8920 → FAIL → exit 1），
+            # mock 隔离不了它——宿主有残留时退出码被污染，改验 stdout 标记（探针/N/A 行不受影响）
+            hard_leftover = {p: v for p, v in (listeners(set(EXP_PORTS)) or {}).items() if p >= 8920}
+            if hard_leftover:
+                print("  [SKIP] 退出码断言：宿主 %s 有实验残留监听，残留 FAIL 会污染子进程退出码——改验 stdout 标记" % sorted(hard_leftover))
+
             r = run([])
-            expect("直连全链路 exit 0", r.returncode, 0)
-            expect("直连全链路 探针通过", "直连探针通过" in r.stdout, True)
-            expect("直连全链路 代码新旧 N/A", "N/A" in r.stdout, True)
-            expect("直连全链路 无漂移 restore 指引", "漂移：python jev-freeze-check.py --restore" not in r.stdout, True)
+            if hard_leftover:
+                expect("直连全链路 探针通过（残留机器改验 stdout）", "直连探针通过" in r.stdout, True)
+                expect("直连全链路 代码新旧 N/A（残留机器改验 stdout）", "N/A" in r.stdout, True)
+            else:
+                expect("直连全链路 exit 0", r.returncode, 0)
+                expect("直连全链路 探针通过", "直连探针通过" in r.stdout, True)
+                expect("直连全链路 代码新旧 N/A", "N/A" in r.stdout, True)
+                expect("直连全链路 无漂移 restore 指引", "漂移：python jev-freeze-check.py --restore" not in r.stdout, True)
             r = run(["--restore"])
             expect("直连 --restore 拒绝 exit 2", r.returncode, 2)
             expect("直连 --restore 拒绝文案", "没有可 --restore" in r.stdout, True)
