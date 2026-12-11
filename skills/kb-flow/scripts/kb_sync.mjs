@@ -122,5 +122,6 @@ export function bucketDirFor(remoteBase, bucket) {
  *  历史桶（过往日期）与其它错误一律不覆盖。
  *  出处：2026-12-06 首次同日二次同步，_manifest.json 撞早晨已传中间态（远端 3899B ≠ 本地 4262B）。 */
 export function shouldSameDayOverwrite(bucket, errText, today = bucketId()) {
+  // 护栏正则与引擎文案的对账由 kb_sync.test.mjs 的契约断言守卫（实读 transfer.mjs 源码，#119）。
   return bucket === today && /同名文件但大小不同/.test(String(errText));
 }

@@ -1,9 +1,10 @@
 // kb_sync 纯函数单测：任务校验/扫描过滤/diff/桶计划/远端路径。跑法：node --test 或门禁自动跑。
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   validateTask, parseTasks, bucketId, scanBackupFiles, diffState,
   remotePathFor, pruneBuckets, bucketDirFor, shouldSameDayOverwrite,
@@ -69,6 +70,20 @@ describe('kb_sync 任务层', () => {
   });
 
   it('同日桶覆盖裁决：只对今天桶 + 同名不同大小护栏错误放行，其余一律不放', () => {
+    // 契约对账（issue #119）：护栏正则与夹具必须对得上**引擎源码**（兄弟技能 baidu-netdisk-mcp
+    // 的 transfer.mjs，运行时实读），不是手抄副本——引擎文案一改，这里必须先红，护栏才不会静默失效。
+    const engineSrc = readFileSync(
+      fileURLToPath(new URL('../../../baidu-netdisk-mcp/scripts/transfer.mjs', import.meta.url)),
+      'utf8',
+    );
+    assert.ok(
+      /同名文件但大小不同/.test(engineSrc),
+      'kb_sync 护栏正则已不再命中 transfer.mjs 引擎文案——同步改 shouldSameDayOverwrite 或引擎文案',
+    );
+    assert.ok(
+      engineSrc.includes('远端已存在同名文件但大小不同（远端 '),
+      'transfer.mjs 同名硬失败文案已改写——同步更新本测试夹具与护栏正则',
+    );
     const guardErr = '远端已存在同名文件但大小不同（远端 3899B ≠ 本地 4262B）——直接上传会被网盘改名';
     // 字面日期两端同源（禁与真实时钟混用——写作当天相等、跨天必炸，2026-12-07 实测）
     assert.equal(shouldSameDayOverwrite('2026-12-06', guardErr, '2026-12-06'), true);
