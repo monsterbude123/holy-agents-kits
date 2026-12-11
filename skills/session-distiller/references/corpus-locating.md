@@ -1,0 +1,95 @@
+# 语料定位与计数口径（多会话复盘 / 跨天经验盘点的取数指南）
+
+> 什么时候读：从 SKILL.md「多会话语料复盘」入口进来、要找会话历史真源的时候。
+> 本文所有 schema 与字段均为**实核记录**（2026-12-11，本机 ZCode，message 10.6 万行 / part 34.9 万行），
+> 不是从上游文档抄的——表结构以本文为准，发现漂移先实跑 PRAGMA 再改本文。
+
+---
+
+## 一、三个数据源，谁是真源
+
+| 数据源 | 是什么 | 用途 |
+|---|---|---|
+| `~/.zcode/cli/db/db.sqlite` | **会话历史真源**（SQLite，message/part 双表 + data JSON 列） | 跨会话扫描、按项目/时间窗取语料（首选） |
+| `~/.zcode/cli/rollout/model-io-*.jsonl` | 每行 = **一次模型调用的请求/响应快照** | 逐调用口径的信号计数（口径见 §三，有四层坑） |
+| `~/.zcode/cli/log/zcode-*.jsonl` | **进程心跳日志**（memory_sample 等），**不是会话记录** | 只做进程诊断；从这里取会话语料 = 白费 4 步（#114 实测） |
+
+---
+
+## 二、db.sqlite：会话历史真源
+
+**只读打开**（绝不写运行时自己的库）：`sqlite3.connect("file:<路径>?mode=ro", uri=True)`。
+
+### 表结构（实测；载荷在 `data` JSON 列里，不是独立列——一律 json_extract 取）
+
+```
+session(id, project_id, workspace_id, directory, path, title, time_created,
+        time_updated, time_compacting, time_archived, task_type, owner_project_path, …)
+message(id, session_id, time_created, sequence, data)   -- data JSON: role/time/path/modelId/tokens/cost…
+part(id, message_id, session_id, time_created, sequence, data)  -- data JSON，type 分型：
+    type=text       → text（正文块）
+    type=reasoning  → text（思考块）
+    type=tool       → tool（工具名）+ state{input, output, status: completed|error|running, time}
+    type=step-start / step-finish → 步进标记（cost/tokens）
+```
+
+### 常用 SQL 样例（按项目 + 时间窗过滤）
+
+> ⚠️ `time_created` 是**毫秒 epoch 整数**（实测），不是 ISO 字符串——与字符串直接比较会因
+> SQLite 类型序（整数 < 文本）恒为真，时间窗等于失效。必须换算成 ms（样例用 strftime）。
+
+```sql
+-- 某项目下的用户文本块（part→message→session 三级 join）
+SELECT s.id, datetime(m.time_created/1000,'unixepoch','localtime'), json_extract(p.data,'$.text')
+FROM part p JOIN message m ON p.message_id = m.id
+            JOIN session s ON m.session_id = s.id
+WHERE s.directory LIKE '%<项目路径片段>%'
+  AND json_extract(m.data,'$.role') = 'user'
+  AND json_extract(p.data,'$.type') = 'text'
+  AND m.time_created >= strftime('%s','2026-12-04') * 1000;
+
+-- 工具报错事件（state.status='error'）
+SELECT s.directory, datetime(m.time_created/1000,'unixepoch','localtime'), json_extract(p.data,'$.tool'),
+       substr(json_extract(p.data,'$.state.output'),1,200)
+FROM part p JOIN message m ON p.message_id = m.id
+            JOIN session s ON m.session_id = s.id
+WHERE json_extract(p.data,'$.type') = 'tool'
+  AND json_extract(p.data,'$.state.status') = 'error'
+ORDER BY m.time_created DESC;
+```
+
+封装好的扫描（信号词表 / 双重去重 / 抽样 / JSONL）直接跑
+`scripts/extract_signals.py`（SKILL.md「多会话语料复盘」节），不要每会话现写正则。
+
+---
+
+## 三、model-io-*.jsonl：逐调用口径（四层坑，#122 实测 + 2026-12-11 本机复核）
+
+每行是一次模型调用的快照。直接对整行做关键词匹配会得到**虚高一个数量级**的计数——
+按顺序避开这四层：
+
+| # | 想当然的口径 | 结果 | 真因 |
+|---|---|---|---|
+| ① | 整行关键词匹配 | 计数虚高数倍到十倍 | 每行带完整历史，同一错误在后续每行各命中一次 |
+| ② | 按 `request.body.messages` 切增量 | 切出来是空的 | 该字段**恒为空数组**（实测 len=0），历史在 `request.messages` |
+| ③ | 按「比上一行新增的消息」切 | 仍偏高，早期证据凭空消失 | `request.messages` 是**滚动窗口**：`messageCount`=真实历史条数、`messageOffset`=窗口起点、`messagesKind`="tail"（实测 len=64）→ **窗口外的早期内容根本不在语料里** |
+| ④ | 只取 `response.*` | 工具报错全漏 | 工具报错在**下一行**窗口的 `role=tool` / `isError` 块里，不在 response 里 |
+
+**可用口径**：新增 = `response.text` + `response.toolCalls`；工具报错 = 下一行窗口的 isError 块；
+计数 = 跨行 + 同行内片段**双重去重**（同一处报错会在多行重复出现）。
+
+**结构性上限**：因为窗口裁剪，「整个会话的错误总数」**不可测**。提案里的次数必须分两栏——
+**语料可数**（上述口径数出来的，标注正则/范围/去重规则）与**会话内确认**（执行者在会话中明确承认/修正的事实）。
+只报一个数 = 虚假的确信度（#122 实测：初稿被自审推翻一次）。
+
+**语料为空必须报警**，不许输出「无重复错误」——那可能是窗口裁剪吃掉了证据，不是没有错误。
+
+---
+
+## 四、噪声甄别检查单（扫描结果先过这五条再下结论）
+
+1. **harness 注入文本误报**：系统注入的提醒/安全声明常含「error/fail」字样，命中不算错误事件；
+2. **curl exit 23**（mingw64 + `/dev/null` 写侧噪声）与其它 rc 噪声：见 win-shell-craft pitfalls 13；
+3. **预期内探测失败**：探活/阈制扫描的故意失败是证据不是事故；
+4. **同一 traceback 多 tag 同源**：exit-nonzero / py-exception / py-assert 常是同一条，**事件去重后**再计数；
+5. **「同一错 ≥3 次」按独立日 + 独立根因**算，不按原始命中行数。

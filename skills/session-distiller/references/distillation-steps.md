@@ -200,3 +200,25 @@ SKILL.md 正文只保留每步一行摘要;实际的提问清单与判据如下�
 审查即可直改（本次未加载也允许）；本地全局私产直改本地文件。「本次是否用过」仍写进裁决行
 （判据：被加载并实际约束了决策 = 用过），它决定渠道与证据强度，不再决定「能不能改」。
 单簇会话此表一行即可，不许省表——省表 = 漏蒸的藏身处。
+
+### 11.1 语料口径（issue #122：model-io jsonl 滚动窗口四层坑与两栏计数）
+
+对 `~/.zcode/cli/rollout/model-io-*.jsonl` 做计数前必读——四层坑依次是：①整行匹配虚高数倍到十倍
+（每行带完整历史，同一错误在后续每行各命中一次）；②`request.body.messages` 恒为空数组，历史在
+`request.messages`；③`request.messages` 是**滚动窗口**（`messageCount`/`messageOffset`/`messagesKind`
+三字段要读，窗口外早期内容不在语料里）；④工具报错在下一行窗口的 isError 块，不在 response 里。
+可用口径：新增 = `response.text` + `response.toolCalls`；计数 = 跨行 + 同行内片段**双重去重**。
+结构性上限：**「整个会话的错误总数」不可测**——提案里的次数分「语料可数 / 会话内确认」两栏；
+语料为空必须报警，不许结论「无重复错误」。db.sqlite 真源表结构与 SQL 样例 →
+[corpus-locating.md](corpus-locating.md)；多会话扫描直接用 `scripts/extract_signals.py`。
+
+### 11.2 机械校验（issue #122：完整性判据不靠自觉）
+
+裁决表落盘后跑：
+
+```bash
+python "$HOME/.agents/skills/session-distiller/scripts/check_warden_table.py" --file <裁决表.md> --clusters <声明簇数>
+```
+
+断言五类：表存在且 ≥1 行；裁决 ∈ 提炼/合并/跳过；「本次是否用过」∈ 用过/只扫过/没用过；
+跳过行理由非空；行数 = 声明簇数。任一不过 → 先补表再进 Step 2。
