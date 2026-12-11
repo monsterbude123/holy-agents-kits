@@ -24,7 +24,7 @@
 
 ## 证据边界
 
-- 判据不覆盖 markdown：本笔修复前 `references/tiers.md` 全文 markdown 零命中（2026-12-11 实测，复现方式 = 对父提交 dba2789^ 的 tiers.md 跑 `grep -ci markdown`；本笔已加 `L2@markdown` 缺口行，现文含该字样属预期）；
+- 判据不覆盖 markdown：本笔修复前 `references/tiers.md` 全文 markdown 零命中（2026-12-11 实测，复现方式 = 对 91679be^（即 dba2789）的 tiers.md 跑 `grep -ci markdown`；本笔已加 `L2@markdown` 缺口行，现文含该字样属预期）；
 - 脚手架不含 markdown：agent-lsp 上游 README 全文 30781 字节中 `markdown` / `marksman` 零命中，语言覆盖矩阵在其 `docs/reference/language-support.md`；
 - 现成轮子能力口径按上游 README 原文切片核验（Marksman / lychee / remark-validate-links 13.1.0 / @ast-grep/cli 0.51.3，2026-12-11）；
 - comby 上游本轮取不到（接口与 `git ls-remote` 均 Not Found），版本与发布节奏**未核**，正文不点名它（补审发现：原先两处顺带点名与自证「未核不提」矛盾，已按证据边界清出）。

@@ -7,9 +7,11 @@
 //      标识符（snake/camel/SCREAMING，≥8 字符），以及 --name-status 的 D/R 旧路径；
 //      removed 同时也在上下文行 = 本次只清了一部分，照常列为候选（残留以工作树实扫为准，
 //      65c667f 实测：被 context 排除会漏报本次事故本体）。
-//   2. 残留 = 旧 token 在工作树文件中的命中行，且该行所在小节（上一个标题到下一个标题）里
-//      不含窗口内任何新增 token —— 同节出现新名 = 迁移文档，豁免；旧路径命中行不享段落豁免
-//      （目录重组下段落启发式不可靠），走 except-rename-sync 单 token 登记；
+//   2. 残留 = 旧 token 在工作树文件中的命中行；**段落豁免只对 markdown 生效**（同节出现新名 =
+//      迁移文档）——代码文件无标题边界，sectionTokens 会把整个文件当一节，豁免会把「改名漏
+//      调用点 / 消费文件改 2/3 处」整文件放行（审核实测假绿，见 2026-12-11-c52a8e5.md 发现 1），
+//      故代码文件命中即报；旧路径命中一律报。合法保留（负向断言/兼容层）走
+//      except-rename-sync 单 token 登记；
 //   3. 路径白名单（历史合法面，先于候选登记，防首日误报）：node_modules/ .git/ .tasks/
 //      .zwork/ .zcode/ .v2c/ dist/ **/vendor/ review-reports/ CHANGELOG* package-lock.json；
 //   4. EXCEPTIONS.md 协议照旧：`gate-rename-sync` 整门 SKIP；`except-rename-sync: <token>`
@@ -145,9 +147,12 @@ function findResiduals(candidates, addedTokens, exemptTokens) {
       let pos = -1;
       while ((pos = text.indexOf(needle, pos + 1)) !== -1) {
         const lineNo = text.slice(0, pos).split(/\r?\n/).length - 1;
-        const migrated = cand.kind === "ident"
+        // 段落豁免仅对 markdown 生效（审核发现 1）：代码文件无标题边界，sectionTokens 会把
+        // 整个文件当一节——新旧名同文件共存（改名漏调用点）被整文件豁免 → 假绿。
+        // 代码文件命中即报；旧路径命中一律报；合法保留走 except-rename-sync 登记。
+        const migrated = cand.kind === "ident" && /\.md$/i.test(rel)
           ? sectionTokens(lines, lineNo).some((t) => addedTokens.has(t))
-          : false; // 旧路径命中一律报（目录重组下段落启发式不可靠），豁免走 except-
+          : false;
         if (!migrated) {
           residuals.push({ file: rel, line: lineNo + 1, needle, kind: cand.kind,
             text: (lines[lineNo] || "").trim().slice(0, 120) });
@@ -172,23 +177,48 @@ function selfTest() {
   const put = (rel, text) => { const p = join(tmp, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
   try {
     put("lib/app.mjs", "const EXPORT_INDEX_FRESHNESS = true;\nexport default EXPORT_INDEX_FRESHNESS;\n");
+    // 消费文件：三处旧名引用（供「改 2/3 处」部分清理红例）
+    put("lib/util.mjs", "import { EXPORT_INDEX_FRESHNESS } from './app.mjs';\nexport const A = EXPORT_INDEX_FRESHNESS;\nexport const B = EXPORT_INDEX_FRESHNESS;\nexport const C = EXPORT_INDEX_FRESHNESS;\n");
     put("doc.md", "# 指南\n\n- 闸门 EXPORT_INDEX_FRESHNESS 打开时记录快照时点。\n");
+    // 迁移文档形态：同节同时含旧名与新名（段落豁免的合法面，仅 md 生效）
     put("ref.md", "# 参考\n\n- EXPORT_INDEX_FRESHNESS 与 EXPORT_SNAPSHOT_AGE 的差异见指南。\n");
+    put("index.md", "# 索引\n\n- 详见 doc.md。\n");
     git("init", "-b", "main");
     git("add", "-A"); git("commit", "-m", "base");
-    // 红：改名不同步（只改 app.mjs；doc.md 旧名残留且小节无新名 → 违规；ref.md 同节有新名 → 段落豁免）
+    // 红：改名不同步 + 消费文件改 2/3 处（import 也改新名，added 行不含旧名）
     put("lib/app.mjs", "const EXPORT_SNAPSHOT_AGE = true;\nexport default EXPORT_SNAPSHOT_AGE;\n");
-    git("add", "-A"); git("commit", "-m", "rename without sync");
+    put("lib/util.mjs", "import { EXPORT_SNAPSHOT_AGE } from './app.mjs';\nexport const A = EXPORT_SNAPSHOT_AGE;\nexport const B = EXPORT_SNAPSHOT_AGE;\nexport const C = EXPORT_INDEX_FRESHNESS;\n");
+    git("add", "-A"); git("commit", "-m", "rename with partial cleanup");
     let r = gate();
-    expect("改名不同步 → exit 1", r.status, 1);
+    expect("改名+部分清理 → exit 1", r.status, 1);
     const out1 = (r.stdout || "") + (r.stderr || "");
-    cases.push(["残留被点名（doc.md）", out1.includes("doc.md:"), out1.slice(0, 200)]);
+    cases.push(["未同步文档被点名（doc.md）", out1.includes("doc.md:"), out1.slice(0, 200)]);
+    // 审核发现 1 的回归：非 md 文件不享段落豁免——同文件/同仓有新名也不能整文件放行
+    cases.push(["消费文件部分清理残留被点名（util.mjs，非 md 不豁免）", out1.includes("util.mjs:"), out1.slice(0, 300)]);
     cases.push(["同节新名的 ref.md 被段落豁免（不点名 ref.md:）", !out1.includes("ref.md:"), out1.slice(0, 200)]);
-    // 绿：同步 doc.md（旧名彻底清出工作树）→ exit 0
+    // 绿：引用同步后（消费文件清完 + 文档同步）→ exit 0
+    put("lib/util.mjs", "import { EXPORT_SNAPSHOT_AGE } from './app.mjs';\nexport const A = EXPORT_SNAPSHOT_AGE;\nexport const B = EXPORT_SNAPSHOT_AGE;\nexport const C = EXPORT_SNAPSHOT_AGE;\n");
     put("doc.md", "# 指南\n\n- 闸门 EXPORT_SNAPSHOT_AGE 打开时记录快照时点。\n");
-    git("add", "-A"); git("commit", "-m", "sync doc");
+    git("add", "-A"); git("commit", "-m", "sync all references");
     r = gate();
     expect("引用同步后 → exit 0", r.status, 0);
+    // 绿：added 行自引旧名（迁移注记）→ 该 token 不进候选 → exit 0（负向断言/注记合法面）
+    put("notes.md", "# 迁移说明\n\n- 旧检查名 EXPORT_INDEX_FRESHNESS 已移除，下游改读 EXPORT_SNAPSHOT_AGE。\n");
+    git("add", "-A"); git("commit", "-m", "migration note");
+    r = gate();
+    expect("added 行自引旧名 → 不算候选 → exit 0", r.status, 0);
+    // D/R 旧路径红：git mv 后旧路径引用残留 → exit 1 点名 [path]
+    git("mv", "doc.md", "guide.md");
+    git("add", "-A"); git("commit", "-m", "move doc");
+    r = gate();
+    expect("改名文件旧路径引用残留 → exit 1", r.status, 1);
+    const out2 = (r.stdout || "") + (r.stderr || "");
+    cases.push(["旧路径被点名（[path] doc.md）", out2.includes("[path] doc.md"), out2.slice(0, 200)]);
+    // D/R 旧路径绿：引用同步 → exit 0
+    put("index.md", "# 索引\n\n- 详见 guide.md。\n");
+    git("add", "-A"); git("commit", "-m", "fix path reference");
+    r = gate();
+    expect("路径引用同步后 → exit 0", r.status, 0);
     // 整门 SKIP
     put("scripts/gates/EXCEPTIONS.md", "# 例外\n\ngate-rename-sync | 2026-12-11 | 自测\n");
     git("add", "-A"); git("commit", "-m", "skip registration");

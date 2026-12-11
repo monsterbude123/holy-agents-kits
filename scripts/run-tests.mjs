@@ -119,6 +119,11 @@ export function runBatch(label, cmd, args, isolate, opts = {}) {
 }
 
 async function main() {
+  // 常量不变量（审核值得考虑 3）：批次超时必须 ≥ 单用例超时 + 启动余量，否则批次级
+  // 「node --test 自身点名超时（exit 1）」形态可达且当前未处理（隔离级已两形态判定，批次级只有 null）。
+  if (BATCH_TIMEOUT_MS < PER_TEST_TIMEOUT_MS + 60_000) {
+    console.warn(`[run-tests] 不变量警告：BATCH_TIMEOUT_MS(${BATCH_TIMEOUT_MS}) 应 ≥ PER_TEST_TIMEOUT_MS(${PER_TEST_TIMEOUT_MS})+启动余量 —— 调大批次超时前先给批次级补「exit 1 + test timed out」判定`);
+  }
   const skillsDir = join(ROOT, "skills");
   if (!existsSync(skillsDir)) {
     console.error("run-tests：找不到 skills/（在仓库根跑）");
