@@ -11,7 +11,7 @@
 |---|---|
 | `jev-shim.mjs` | 适配层：System One 契约 ↔ OpenAI chat-completions。答案规范化（等级名→三档分布、yes/no→二值）、语境模式判定、丢弃留痕、`/diag` 自描述（含代码哈希） |
 | `jev-local-launcher.mjs` | MCP 入口：适配层不在时自动拉起，再启动 `jev-mcp` |
-| `hooks/jev-webfetch-screen.mjs` | 抓取安检 hook：外部内容进上下文前先过一道判断，检出注入则拦截 |
+| `hooks/jev-webfetch-screen.mjs` | 抓取分诊 hook：外部内容进上下文前先过一道判断——注入则拦截，并回答「这页值不值得深读」；`--self-test` 纯本地断言路由分支 |
 | `jev-freeze-check.py` | 门禁：配置 ↔ 运行态 ↔ 驻留的一致性与健康；`--restore` 按配置对齐并重启；`--gpu` 只打显存读数 |
 | `jev-shim-selftest.py` | 适配层零 GPU 自测（假上游回放固定答案） |
 | `jev-bench.py` | `smoke` 固定题集冒烟（13 题）；`ds200` 公开数据集 200 题评测（准确率 / 延迟 / 逐题留档） |
