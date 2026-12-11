@@ -84,8 +84,10 @@ async function main() {
   // 这样「启动后主动 exit 2 = 真失败」的语义才能保住（走到脚本时 bash 一定是合格的）。
   const bashProbe = probeBash(BASH);
 
-  // 四个检查器互不依赖——并发跑（曾串行 19.9s，其中 bash 全仓扫描 18.5s；
-  // 并行后墙钟 = 最慢一个 ≈ 10.5s）。
+  // 五个检查器互不依赖——并发跑（曾串行 19.9s，其中 bash 全仓扫描 18.5s；
+  // 并行后墙钟 = 最慢一个 ≈ 10.5s）。rename-sync 是窗口型（缺省 HEAD~1..HEAD）：
+  // 提交后/CI 时点复扫最后一笔；pre-commit 时点扫的是上一笔 = ratchet 兑底
+  // （不许踩着有残留的基线继续提交）；暂存期拦截由审核窗口补。
   const pyArgs = [
     "skills/skill-creator-v2/scripts/validate_skill.py",
     "--all", "--root", ".", "--json", "--max-lines", String(maxLines),
@@ -93,21 +95,24 @@ async function main() {
   const vibeArgs = ["skills/vibe-coding-standards/scripts/validate_vibe_docs.sh", "."];
   const deadArgs = ["skills/vibe-coding-standards/templates/check-dead-refs.sh"];
   const hygArgs = ["skills/human-docs/scripts/check-doc-hygiene.sh", "."];
+  const renArgs = ["scripts/gates/rename-sync.mjs"];
   const applied = {
     validate_skill_argv: ["python", ...pyArgs],
     vibe_argv: [BASH, ...vibeArgs],
     dead_refs_argv: [BASH, ...deadArgs],
     doc_hygiene_argv: [BASH, ...hygArgs],
+    rename_sync_argv: ["node", ...renArgs],
   };
 
   // 三个 .sh 检查器共用同一把 bash 合格性闸：不合格不 spawn，合成 unavailable 结果。
   const runShell = (args) =>
     bashProbe.ok ? runChecker(BASH, args) : Promise.resolve({ stdout: "", stderr: bashProbe.reason, status: 2, run_state: "env" });
-  const [r1, r2, r3, r4] = await Promise.all([
+  const [r1, r2, r3, r4, r5] = await Promise.all([
     runChecker("python", pyArgs),
     runShell(vibeArgs),
     runShell(deadArgs),
     runShell(hygArgs),
+    runChecker("node", renArgs),
   ]);
   let reports = [];
   let schemaFailed = false;
@@ -164,11 +169,23 @@ async function main() {
     return out;
   }
 
+  // rename-sync 违规行（stderr）：`  <file>:<line>  [kind] <needle>  <行文本>`
+  function parseRenameIssues(text) {
+    const out = [];
+    for (const line of text.split("\n")) {
+      const m = line.match(/^\s{2}(\S+?):(\d+)\s+\[([a-z]+)\]\s+(\S+)\s*(.*)$/);
+      if (!m) continue;
+      out.push({ file: slash(m[1]), line: Number(m[2]), message: `旧名「${m[4]}」残留（${m[3]}）：${m[5] || line.trim()}` });
+    }
+    return out;
+  }
+
   const checkers = [
     { name: "validate_skill", exit_code: r1.status, run_state: r1.run_state, issues: pyIssues, stderr: (r1.stderr || "").slice(0, 200) },
     { name: "validate_vibe_docs", exit_code: r2.status, run_state: r2.run_state, issues: parseShellIssues(r2.stdout), stderr: (r2.stderr || "").slice(0, 200) },
     { name: "check_dead_refs", exit_code: r3.status, run_state: r3.run_state, issues: parseShellIssues(r3.stdout), stderr: (r3.stderr || "").slice(0, 200) },
     { name: "check_doc_hygiene", exit_code: r4.status, run_state: r4.run_state, issues: parseShellIssues(r4.stdout), stderr: (r4.stderr || "").slice(0, 200) },
+    { name: "rename_sync", exit_code: r5.status, run_state: r5.run_state, issues: parseRenameIssues((r5.stderr || "") + (r5.stdout || "")), stderr: (r5.stderr || "").slice(0, 200) },
   ];
   const { ok, overall_exit_code } = aggregate(checkers, schemaFailed);
 

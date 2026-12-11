@@ -23,6 +23,12 @@
 # `.agents/.env` 是本机运行时凭据文件，由使用者创建、不入库 —— 它不是死引用
 except-dead-refs: .agents/.env
 
+### gate-rename-sync（`scripts/gates/rename-sync.mjs`）
+
+# 历史合法引用面（review-reports/、CHANGELOG、.tasks/、vendor/，裁决 C1 条件 b）为
+# **扫描面白名单**而非 token 豁免，内置在 rename-sync.mjs 的 EXCLUDE 正则（头注 §3）——
+# except- 只认全等 token，此处不登记假 token；旧名 token 级豁免仍用 except-rename-sync: <token>。
+
 ### 机器路径族的豁免走行内标记（不登记在本文件）
 
 `check-doc-hygiene.sh`（human-docs）与 `validate_skill.py` 的 forbid_windows_paths 共用
