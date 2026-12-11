@@ -1,6 +1,6 @@
 ---
 name: win-shell-craft
-description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符、grep 壳函数、MSYS /tmp、python -c、模块顶层副作用。
+description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工、edit 锚点失配、CRLF 行尾、复跑孤儿互等。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符、grep 壳函数、MSYS /tmp、python -c、模块顶层副作用。
 owns: [win-shell-craft]
 requires-skills: []
 requires-optional: [gate-craft]

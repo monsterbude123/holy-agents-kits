@@ -213,6 +213,15 @@ function main() {
     if (args[i] === "--range" && args[i + 1]) range = args[++i];
     if (args[i] === "--baseline" && args[i + 1] !== undefined) baseline = Number(args[++i]);
   }
+  // 用法错误 exit 2（头注三态兑用）：坏窗口/坏基线若静默 SKIP exit 0，门禁会在 typo 下永远绿
+  if (!/\S+\.\.\S+/.test(range)) {
+    console.error(`用法错误 ${GATE_ID}：--range 需要 a..b 形态（实参「${range}」）——退出码 2`);
+    process.exit(2);
+  }
+  if (!Number.isFinite(baseline)) {
+    console.error(`用法错误 ${GATE_ID}：--baseline 需要数字——退出码 2`);
+    process.exit(2);
+  }
   if (readExceptions().skip) {
     console.log(`SKIP ${GATE_ID}：已在 scripts/gates/EXCEPTIONS.md 登记例外`);
     process.exit(0);

@@ -67,6 +67,12 @@ export function runBatch(label, cmd, args, isolate, opts = {}) {
     console.log(`[run-tests] ${label} 通过（${secs}s）`);
     return { outcome: "ok", retried: false, hung: false };
   }
+  // 启动失败（ENOENT 等真 spawn 失败）≠ 超时：spawnSync 超时被杀时 r.error 也是 ETIMEDOUT（实测），
+  // 只按 r.error 存在判断会把所有超时吞成「启动失败」（审核发现回归时活体抓到）——排除 ETIMEDOUT。
+  if (r.status === null && r.error && r.error.code !== "ETIMEDOUT") {
+    console.error(`[run-tests] ${label} 启动失败（${r.error.code || r.error.message}）——环境错误，按退出码 2 档处理`);
+    return { outcome: "timeout", retried: false, hung: false };
+  }
   if (r.status === null) {
     console.error(`[run-tests] ${label} 超时（上限 ${timeoutMs / 1000}s，实跑 ${secs}s）`);
     // 逐文件隔离复跑：某个文件单独也卡 → 真挂死；都能过 → 环境饱和（不是用例失败，别改代码）。
@@ -74,9 +80,13 @@ export function runBatch(label, cmd, args, isolate, opts = {}) {
     const hung = [];
     for (const f of isolate) {
       const one = f.endsWith(".mjs")
-        ? spawnSync(process.execPath, ["--test", ...(supportsTestTimeout ? [`--test-timeout=${PER_TEST_TIMEOUT_MS}`] : []), f], { cwd: ROOT, env: cleanEnv, stdio: "ignore", maxBuffer: 1 << 26, timeout: isolateTimeoutMs })
-        : spawnSync("python", ["-m", "pytest", f, "-q"], { cwd: ROOT, env: cleanEnv, stdio: "ignore", maxBuffer: 1 << 26, timeout: isolateTimeoutMs });
-      if (one.status === null) {
+        ? spawnSync(process.execPath, ["--test", ...(supportsTestTimeout ? [`--test-timeout=${PER_TEST_TIMEOUT_MS}`] : []), f], { cwd: ROOT, env: cleanEnv, stdio: "pipe", maxBuffer: 1 << 26, timeout: isolateTimeoutMs })
+        : spawnSync("python", ["-m", "pytest", f, "-q"], { cwd: ROOT, env: cleanEnv, stdio: "pipe", maxBuffer: 1 << 26, timeout: isolateTimeoutMs });
+      // hung 两形态（审核发现 2）：① spawn 超时被杀（status null）；② node --test 自己把挂死用例
+      // 判 fail（exit 1 且输出含 'test timed out'）——只认 null 会把「node 点名卡住」误判成
+      // 「隔离能过 = 饱和」，真挂死也被拿去复跑，违反下方「真挂死不复跑」契约。
+      const oneOut = String(one.stdout || "") + String(one.stderr || "");
+      if (one.status === null || (one.status === 1 && oneOut.includes("test timed out"))) {
         hung.push(f);
         break;
       }
@@ -88,7 +98,8 @@ export function runBatch(label, cmd, args, isolate, opts = {}) {
     console.error("[run-tests] 判定=环境饱和（隔离单跑都能过，整批一起跑却卡住）——" +
       "常见成因：并发大文件传输/磁盘忙，让 node --test 停在 I/O 空等（CPU 不涨）。先别改代码。");
     // C3②：饱和自动复跑一次（上限一次）。两次结果都如实报告；退出码三态契约不变。
-    console.warn(`[run-tests] ${label} 饱和自动复跑（上限一次）…`);
+    console.warn(`[run-tests] ${label} 饱和自动复跑（上限一次；注意：首轮被杀的进程树可能残留孤儿 worker` +
+      `——win-shell-craft 实测过孤儿与新代互等，复跑结果异常先清孤儿再复判）…`);
     const t1 = Date.now();
     const r2 = spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", maxBuffer: 1 << 26, timeout: timeoutMs });
     const secs2 = ((Date.now() - t1) / 1000).toFixed(1);

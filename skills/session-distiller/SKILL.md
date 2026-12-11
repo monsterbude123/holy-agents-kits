@@ -136,7 +136,7 @@ python "$HOME/.agents/skills/session-distiller/scripts/extract_signals.py" --sel
 **或** 自审、对抗审核中发现的重复错误（同一类 ≥ 3 次——这类错往往一次都没道歉，#122；
 诊断管「错误模式 → 根因 → 反向提示词」，与提炼路径互补）。
 
-**三步**：识别错误模式（5 大模式）→ 根因归类（技能缺陷 / 提示词歧义 / 工具选错 / 上下文缺失）
+**三步**：识别错误模式（5 大模式）→ 根因归类（技能缺陷 / 提示词歧义 / 工具选错 / 上下文缺失 / 环境事实，第五档处置见 apology-diagnosis.md）
 → 生成反向提示词（把"不要 X"改写成"遇到 Y 时做 Z"）。
 诊断命中后照做的处置协议（失败分析 / 子代理产物验证 / Completion Report 校验 / 上下文纪律 / 工具选择）
 → [apology-protocols.md](references/apology-protocols.md)。

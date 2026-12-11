@@ -3,7 +3,7 @@ name: kit-maintenance
 description: "holy-agents-kits 仓库的日常维护：issue 闭环轮次链的本仓参数（检测→幂等解决→审核基线）、.tasks/agent-loop 状态目录唯一事实源、本机 exec 环境前置（gh 补 APPDATA、GHH_BASH、npm test 饱和复跑、python 隔离模式、push 断连转后台环）、校验入口与改动纪律、未发版时全局临时同步。触发词：维护、闭环轮、基线、记账、状态目录、环境前置、同步全局、check-skill、npm test、审核报告。"
 owns: [kit-maintenance]
 requires-skills: []
-requires-optional: [github-issue-loop, kit-release, session-distiller]
+requires-optional: [github-issue-loop, kit-release, session-distiller, ponytail-review, skill-creator-v2]
 ---
 
 # kit-maintenance · 本仓库的日常维护

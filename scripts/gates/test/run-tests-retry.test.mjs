@@ -36,6 +36,17 @@ test("真挂死（隔离单跑也卡）→ timeout 且不复跑（retried=false,
   assert.equal(res.hung, true);
 });
 
+test("node --test 自身点名超时（exit 1 + 'test timed out' 输出）也算 hung → 不复跑", () => {
+  // 审核发现 2 的回归：--test-timeout 把异步挂死转成 exit 1 而非 status null ——
+  // mock 直接打印 node 的真实输出形态后 exit 1（不真等 120s）。
+  const timeoutFail = join(tmp, "timeoutFail.mjs");
+  writeFileSync(timeoutFail, `console.log("not ok 1 - test timed out after 120000ms"); process.exit(1);\n`);
+  const res = runBatch("mock 批次", process.execPath, [hangEvery], [timeoutFail], { timeoutMs: 300, isolateTimeoutMs: 5000 });
+  assert.equal(res.outcome, "timeout");
+  assert.equal(res.retried, false);
+  assert.equal(res.hung, true);
+});
+
 test("首轮超时（饱和）→复跑仍超时 → timeout（retried=true，如实报告两次）", () => {
   const res = runBatch("mock 批次", process.execPath, [hangEvery], [probePass], quick);
   assert.equal(res.outcome, "timeout");
@@ -58,6 +69,12 @@ test("复跑时用例失败 → fail（复跑仍失败按用例失败，退出�
   const res = runBatch("mock 批次", process.execPath, [failOnce], [probePass], quick);
   assert.equal(res.outcome, "fail");
   assert.equal(res.retried, true);
+});
+
+test("启动失败（cmd 不存在 ENOENT）→ timeout 档（环境错误）且不复跑", () => {
+  const res = runBatch("mock 批次", "nonexistent-cmd-xyz", [], [probePass], quick);
+  assert.equal(res.outcome, "timeout");
+  assert.equal(res.retried, false);
 });
 
 test("收尾清理临时目录", () => {

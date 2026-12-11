@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// harness-check —— 统一门禁编排器：三个检查器 → 一份结构化报告（stdout）。
+// harness-check —— 统一门禁编排器：五个检查器 → 一份结构化报告（stdout）。
 //
 // 报告里的 file 一律是**仓根相对路径**且真实存在（能直接打开定位）；
 // line 是该文件内的 1 基行号，0 表示「整文件级问题」（计数类，行数在 message 里）。
@@ -86,7 +86,7 @@ async function main() {
 
   // 五个检查器互不依赖——并发跑（曾串行 19.9s，其中 bash 全仓扫描 18.5s；
   // 并行后墙钟 = 最慢一个 ≈ 10.5s）。rename-sync 是窗口型（缺省 HEAD~1..HEAD）：
-  // 提交后/CI 时点复扫最后一笔；pre-commit 时点扫的是上一笔 = ratchet 兑底
+  // 提交后/CI 时点复扫最后一笔；pre-commit 时点扫的是上一笔 = ratchet 兕底
   // （不许踩着有残留的基线继续提交）；暂存期拦截由审核窗口补。
   const pyArgs = [
     "skills/skill-creator-v2/scripts/validate_skill.py",
