@@ -25,27 +25,44 @@ USED = {"用过", "只扫过", "没用过"}
 SEP_ROW = re.compile(r"^\|[\s:\-|]+\|\s*$")
 
 
-def parse_rows(text: str) -> list[list[str]]:
-    """从 markdown 文本里取第一张表格的数据行（跳过表头与分隔行）。"""
-    lines = [ln for ln in text.splitlines() if ln.strip().startswith("|")]
-    rows: list[list[str]] = []
-    header_seen = False
-    for ln in lines:
-        if SEP_ROW.match(ln):
-            continue
-        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
-        if not header_seen:
-            header_seen = True  # 第一条非分隔行 = 表头
-            continue
-        rows.append(cells)
-        if len(rows) >= 500:
-            break
-    return rows
+def parse_tables(text: str) -> list[dict]:
+    """按连续「|」行块切表：每块 {header, rows}。遇非 | 行断表——
+    裁决表常与评分表等同居一个文件（审核清算 M2：先前不按边界截断，后续表全并入）。"""
+    tables: list[dict] = []
+    current: dict | None = None
+    for ln in text.splitlines():
+        if ln.strip().startswith("|"):
+            if SEP_ROW.match(ln):
+                continue
+            cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+            if current is None:
+                current = {"header": cells, "rows": []}
+            elif len(current["rows"]) >= 500:
+                tables.append(current)
+                current = {"header": cells, "rows": []}
+            else:
+                current["rows"].append(cells)
+        elif current is not None:
+            tables.append(current)
+            current = None
+    if current is not None:
+        tables.append(current)
+    return tables
+
+
+def pick_warden_table(tables: list[dict]) -> dict | None:
+    """按表头选裁决表（含 工作簇+裁决 列的第一张）；都不是则退回首张。"""
+    for t in tables:
+        head = "".join(t["header"])
+        if "工作簇" in head and "裁决" in head:
+            return t
+    return tables[0] if tables else None
 
 
 def check(text: str, clusters: int | None) -> dict:
     problems: list[str] = []
-    rows = parse_rows(text)
+    table = pick_warden_table(parse_tables(text))
+    rows = table["rows"] if table else []
     if not rows:
         return {"ok": False, "rows": 0, "problems": ["找不到裁决表（需要 markdown 表格，表头含 工作簇/裁决/本次是否用过 列）"]}
     for i, cells in enumerate(rows, 1):
@@ -74,6 +91,15 @@ def selftest() -> None:
     r = check(clean, 2)
     if not (r["ok"] and r["rows"] == 2):
         _fail("干净样例应通过", r)
+
+    # 表边界（审核清算 M2）：同文件后续评分表不并入；裁决表不在首位时按表头选表
+    scoring = "| 维度 | 得分 |\n|---|---|\n| 验证性 | 4 |\n| 具体性 | 3 |\n"
+    r = check(clean + "\n" + scoring, 2)
+    if not (r["ok"] and r["rows"] == 2):
+        _fail("后续评分表不应并入数据行", r)
+    r = check(scoring + "\n" + clean, 2)
+    if not (r["ok"] and r["rows"] == 2):
+        _fail("裁决表非首表时应按表头选中", r)
 
     bad = header + (
         "| 研究 | a | 收编 | 用过 | x |\n"

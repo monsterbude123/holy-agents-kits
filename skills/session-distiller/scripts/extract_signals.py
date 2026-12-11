@@ -64,19 +64,29 @@ def log(*args: object) -> None:
     print("[extract_signals]", *args, file=sys.stderr)
 
 
-def date_to_ms(s: str | None) -> int | None:
-    """YYYY-MM-DD（本地时区）→ 毫秒 epoch；None 原样返回。"""
+def date_to_ms(s: str | None, end_of_day: bool = False) -> int | None:
+    """YYYY-MM-DD（本地时区）→ 毫秒 epoch；end_of_day=True 给当日 23:59:59.999
+    （--until 含当日——审核清算 M1：先前算到零点导致截止日整日被排除）。"""
     if s is None:
         return None
-    return int(time.mktime(time.strptime(s, "%Y-%m-%d")) * 1000)
+    sec = time.mktime(time.strptime(s, "%Y-%m-%d"))
+    if end_of_day:
+        return (sec + 86399) * 1000 + 999
+    return int(sec * 1000)
 
 
 def classify(role: str | None, ptype: str | None, text: str | None,
-             status: str | None) -> list[str]:
-    """一行 part 的信号分型。返回命中的 tag 列表（可多个；去重前）。"""
+             status: str | None, out_head: str | None = None) -> list[str]:
+    """一行 part 的信号分型。返回命中的 tag 列表（可多个；去重前）。
+    py 异常在**工具输出**里才最常见（text 侧多为注入文本）——工具行也跑 py_exception 词表
+    （审核清算 M3：先前只扫 text，py_exception 大面积漏报）。"""
     tags: list[str] = []
     if ptype == "tool" and status == "error":
         tags.append("tool_error")
+    if ptype == "tool":
+        py_re = dict(TAG_PATTERNS).get("py_exception")
+        if py_re is not None and out_head and py_re.search(out_head):
+            tags.append("py_exception")
     if ptype != "text" or not text:
         return tags
     for name, pat in TAG_PATTERNS:
@@ -98,7 +108,7 @@ def scan(db_path: str, project: str | None, since_ms: int | None,
         events: list[dict] = []
         for sid, d, ts, role, ptype, text, tool, status, out_head, title in rows:
             scanned += 1
-            tags = classify(role, ptype, text, status)
+            tags = classify(role, ptype, text, status, out_head)
             if not tags:
                 continue
             # 去重键：会话 + 规范化证据文本（滚动窗口同一行重复出现 → 只计一次）
@@ -145,14 +155,18 @@ def selftest() -> None:
         ("m3", "sess_a", t0 + 2000, {"role": "assistant"}, [
             {"type": "text", "text": "抱歉，我搞错了，马上回滚"},
         ]),
-        # 跨会话：同文在另一会话各计一次
+        # 跨会话：与 m1 完全同文（去重键含 sid——抽掉 sid 会把 apology 压到 1，自检必红）
         ("m4", "sess_b", t0 + 3000, {"role": "assistant"}, [
-            {"type": "text", "text": "抱歉，我搞错了"},
+            {"type": "text", "text": "抱歉，我搞错了，马上回滚"},
         ]),
         # 噪声：正常完成与无关文本
         ("m5", "sess_b", t0 + 4000, {"role": "assistant"}, [
             {"type": "tool", "tool": "read", "state": {"status": "completed", "output": "ok"}},
             {"type": "text", "text": "一切正常，继续下一步"},
+        ]),
+        # py 异常经 text 侧命中（词表抽掉或只扫 tool 侧都会红——审核清算 M3/夹具盲区）
+        ("m6", "sess_b", t0 + 5000, {"role": "assistant"}, [
+            {"type": "text", "text": "Traceback (most recent call last): x"},
         ]),
     ]
     for mid, sid, ts, mdata, parts in msgs:
@@ -168,18 +182,27 @@ def selftest() -> None:
         for t in e["tags"]:
             tags[t] = tags.get(t, 0) + 1
     problems = []
-    if scanned != 7:
-        problems.append(f"扫描行数应为 7，实得 {scanned}")
-    if len(events) != 4:
-        problems.append(f"去重后事件应为 4（同会话同文去重 1 条），实得 {len(events)}")
+    if scanned != 8:
+        problems.append(f"扫描行数应为 8，实得 {scanned}")
+    if len(events) != 5:
+        problems.append(f"去重后事件应为 5（同会话同文去重 1 条），实得 {len(events)}")
     if tags.get("tool_error") != 1:
         problems.append(f"tool_error 应为 1，实得 {tags.get('tool_error')}")
+    if tags.get("py_exception") != 2:
+        problems.append(f"py_exception 应为 2（tool 输出侧 1 + text 侧 1），实得 {tags.get('py_exception')}")
     if tags.get("apology") != 2:
         problems.append(f"apology 应为 2（跨会话各计一次），实得 {tags.get('apology')}")
     if tags.get("user_complaint") != 1:
         problems.append(f"user_complaint 应为 1，实得 {tags.get('user_complaint')}")
-    if tags.get("rollback") != 1:
-        problems.append(f"rollback 应为 1，实得 {tags.get('rollback')}")
+    if tags.get("rollback") != 2:
+        problems.append(f"rollback 应为 2，实得 {tags.get('rollback')}")
+    # 时间窗边界：--until 含当日（end_of_day 与零点差 86399999ms，审核清算 M1）
+    if date_to_ms("2026-12-10", end_of_day=True) - date_to_ms("2026-12-10") != 86399999:
+        problems.append("--until 未算到当日末尾（86399999ms）")
+    # 窗口扫描：t0+2500 前的事件不含 sess_b（m4/m5/m6 全部排除）
+    _, windowed = scan(db, None, None, t0 + 2500)
+    if len(windowed) != 3 or any(e["session_id"] == "sess_b" for e in windowed):
+        problems.append(f"窗口扫描应为 3 条且不含 sess_b，实得 {len(windowed)} 条")
     if problems:
         print("extract_signals 自检失败：", file=sys.stderr)
         for p in problems:
@@ -212,7 +235,7 @@ def main() -> None:
         reply({"ok": False, "error": "找不到会话库：%s" % args.db}, 1)
 
     try:
-        scanned, events = scan(args.db, args.project, date_to_ms(args.since), date_to_ms(args.until))
+        scanned, events = scan(args.db, args.project, date_to_ms(args.since), date_to_ms(args.until, end_of_day=True))
     except Exception as exc:
         reply({"ok": False, "error": str(exc)}, 1)
 
