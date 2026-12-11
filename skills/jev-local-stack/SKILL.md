@@ -111,7 +111,7 @@ python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --to
 |---|---|
 | `scripts/jev-shim.mjs` | 适配层本体（System One ↔ chat-completions） |
 | `scripts/jev-local-launcher.mjs` | MCP 入口：适配层不在时自动拉起 |
-| `scripts/hooks/jev-webfetch-screen.mjs` | 抓取安检 hook 本体（宿主钩子目录里那份是它的副本） |
+| `scripts/hooks/jev-webfetch-screen.mjs` | 抓取分诊 hook 本体（宿主钩子目录里那份是它的副本）：注入拦截 + 「这页值不值得深读」 |
 | `scripts/jev-freeze-check.py` | 门禁：配置 ↔ 运行态 ↔ 驻留的一致性与健康；`--restore` 按配置对齐并重启；`--gpu` 只打显存读数 |
 | `scripts/jev-shim-selftest.py` | 改完适配层先跑它（零 GPU，自测） |
 | `scripts/jev-bench.py` | `smoke` 固定题集冒烟 / `ds200` 公开数据集 200 题评测 |
@@ -192,6 +192,15 @@ python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --to
 1. **matcher 覆盖真实工具名**（大小写敏感的正则；插件 MCP 工具带 `mcp__<plugin>__<tool>` 前缀，照抄内建工具名不命中）；
 2. **用二选一题型**，不用二值陈述题；
 3. **fail-open**：守卫失效时放行并留日志——守卫不能变成拦路石。
+
+**抓取分诊（本机 `scripts/hooks/jev-webfetch-screen.mjs` 就是这个形态）**：一次请求问四个问题——
+**注入**（有没有针对 AI 的指令）、**冲突**（与提问前提相反吗）、**相关**（对本次目的有用吗）、
+**证据**（有可引用的内容吗）——按**固定优先级**路由：注入 → 冲突 → 相关 → 证据。
+三种出口，不是两种：明确是 / 明确否 / **不确定**（不确定有独立出口，不并入任一确定分支）。
+
+- **为什么用 choice 而不是 noul**：本机裁判在 noul 题型上对同一批内容全部答 0.95–0.99（零区分度），改 choice 后 8/8 全对；且 shim 对 choice/score **一次批量调用**，noul 则每题一次调用（官方四问 noul 的结构照搬，题型换成本栈能区分的那个）。
+- **purpose 决定「相关」判得准不准**：hook 从工具入参里取任务目标（`prompt` / `query` / `goal`），取不到才用通用 purpose。
+- **阈值集中在一个对象里**（`THRESHOLDS`），路由只读它；改阈值后按新阈值重路由，不用重跑判断。**官方阈值是起点不是默认值**——按本机实测扫。
 
 ### 本机（ZCode）hooks 实例速查——判断本身宿主无关
 注册位置 / 日志 / 阈值环境变量 / 拦截处置速查表 → [references/operations.md §3](references/operations.md)。
