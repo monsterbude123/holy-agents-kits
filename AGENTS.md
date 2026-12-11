@@ -3,10 +3,8 @@
 
 - skills需要一下环境变量配置的时候，留一个.env.example在skills目录做示范；
 - skills运行时新增 `.agents/.env` 的优先级的概念,解析脚步去读取对应的配置；
-- 本机技能覆盖一律走 `npx holy-agents-kits@latest install <技能> --force`（禁止从仓库工作树复制或手工 cp），装完用 sha256（或 b2sum/md5sum）逐文件核对；授权标记见 `.agents/.env`（本机生效、不入库）。
-  - **核对基准 = 发布包**（`npm pack holy-agents-kits@<装时解析到的版本>` 解开比对），但有一处**已知例外**：
-    vendor 载荷里被 npm 强制剥离的文件（`.gitignore` 等）由安装器按 `vendor/MANIFEST.json` 的
-    `npm_stripped_files` 内联声明**刻意还原**，装机副本因此比发布包多这些文件 —— 属设计，不是漂移，别去删。
+- 本机技能覆盖一律走 `npx holy-agents-kits@<明确版本> install <技能> --force`（禁止从仓库工作树复制或手工 cp；安装一律钉明确版本，`@latest` 仅限用户显式要求——旧副本与 npx 树陷阱的完整判据见 kit-release 技能），装完用 sha256（或 b2sum/md5sum）逐文件核对；授权标记见 `.agents/.env`（本机生效、不入库）。
+  - **核对基准 = 发布包**（`npm pack holy-agents-kits@<装时解析到的版本>` 解开比对）。唯一例外（vendor 载荷被 npm 剥离的文件由安装器按 MANIFEST 声明还原、装机副本比发布包多这些文件）属设计——**权威口径只在 kit-release 技能**，别按本行自行判断该不该删。
   - **覆盖前确认 npx 的树来自 registry**：`%LOCALAPPDATA%\npm-cache\_npx\*\package-lock.json` 里若是
     `"link": true` + `"resolved": "<本地路径>"`，那棵树指向**工作树**，装进去的是未发布内容。
     清掉那棵树（移出 `_npx` 再删）让 npx 回落到全局的 registry 安装。
