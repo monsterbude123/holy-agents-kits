@@ -251,3 +251,41 @@
   （此前同型失败跨轮 ≥5 起）。
 - **教训**：edit/替换前先 read 目标文件，oldText 逐字复制 read 结果；跨行锚点先确认
   行尾形态（CRLF 文件锚点要带 `\r`）；控制台输出 ≠ 磁盘原文，锚点只信 read。
+
+---
+
+## 25 宿主写/删拦截八族：拒绝文案 ≠ 可跑形态，照文案试必再拒一轮（2026-12 实战，#136）
+
+本机 2026-12 语料（窗口 2026-12-01 起，快照 2026-12-12 16:11）：bash 写/删被宿主安全策略拦
+113 次 / 12 独立日 / 48 会话，**同会话复现率 66.7%**——本轮复盘唯一「拦了还继续犯」的族。
+八族独立计数（括号内 `message.isError=true` 部分；宿主安全拒绝多数**不设** isError，只按
+isError 过滤会漏近一半）：
+
+| 族 | 次数（isError） |
+|---|---|
+| PowerShell 删除族（Remove-Item 等） | 33（17） |
+| cwd 变更后写/删目标不可验证 | 32（21） |
+| 缺 targets-only trash marker | 15（14） |
+| 裸 / 非 canonical mavis-trash 调用不信任 | 14（4） |
+| 递归目标越工作区 | 9（7） |
+| protected Windows path / drive-relative | 5（0） |
+| 目标越工作区 | 4（3） |
+| 其他（拒绝文案变体） | 1（0） |
+
+**逐字原文（实测留档）与成因**：
+
+- `Windows recoverable-delete plan requires the targets-only trash marker.`
+  —— `rm -- '<绝对路径>'` 与裸 `rm '<绝对路径>'` 都触发：本宿主 PowerShell 的 rm 与
+  SKILL.md 那条 rm 形态**不等价**，勿跨宿主搬形态。
+- `bare or non-canonical mavis-trash is untrusted ...`
+  —— 照宿主文案点名的无哈希 `...\bin\mavis-trash.cmd` 去试必然触发；可跑的是**带哈希
+  后缀** launcher（同目录多份哈希后缀并存，先 ls 选定再调用）。本轮 14 次全是这么试出来的。
+- `Permission denied for bash: Local hard safety policy blocked bash: write/delete
+  targets cannot be verified safely after a command working directory change.`
+  —— 命令内先切 cwd 再写/删，目标无法被安全验证；写文件走写入工具、命令内保持原目录。
+- 其余四族（删除族 / 递归越界 / 目标越界 / protected path）原文未逐字留档，以门禁词面为准，
+  成因同「目标必须可验证且在会话工作区内」。
+
+**两条结构性事实**：① 文案点名的 trusted 路径可能与实跑可跑形态不一致——canonical 以
+「实跑通过的最小形态」为准，不以文案为准；② 每次被拦 = 一次失败轮次 + 一段上下文噪声，
+形态判定已机器化（门禁承担），正文/坑面只记事实与成因，不复制判定逻辑。
