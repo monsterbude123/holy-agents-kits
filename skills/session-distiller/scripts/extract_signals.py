@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """多会话信号提取器（SKILL.md「多会话语料复盘」配套，issue #114）。
 
+**适用范围：仅 ZCode 宿主**（数据源 = ~/.zcode/cli/db/db.sqlite，见
+references/corpus-locating.md §二/§三）。MiniMax Code 宿主（~/.minimax/v2/sessions/）
+无 db.sqlite，本脚本不适用：手工扫 messages.jsonl，口径见 corpus-locating.md §五（#135）。
+
 从 ZCode 会话真源 db.sqlite（**只读**）扫描错误信号事件：工具报错 / 用户复诉 / 回滚 /
 道歉 / Python 异常。计数 = **去重事件数**（同会话内同文只计一次；跨会话各自计——
 「同一错 ≥3 次」按独立日+独立根因，见 references/corpus-locating.md §四）。

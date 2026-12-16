@@ -93,3 +93,40 @@ ORDER BY m.time_created DESC;
 3. **预期内探测失败**：探活/阈制扫描的故意失败是证据不是事故；
 4. **同一 traceback 多 tag 同源**：exit-nonzero / py-exception / py-assert 常是同一条，**事件去重后**再计数；
 5. **「同一错 ≥3 次」按独立日 + 独立根因**算，不按原始命中行数。
+
+---
+
+## 五、MiniMax Code 宿主语料（#135，2026-12-12 实测）
+
+**真源**：`~/.minimax/v2/sessions/<YYYY>/<MM>/<DD>/<HH-MM-SS-session_*>/messages.jsonl`，
+每行一个 JSON 对象。无 `db.sqlite`，`scripts/extract_signals.py`（§二/§三的 SQL 口径）**对本宿主不适用**。
+
+```json
+{
+  "message_id": "msg-...",
+  "turn_id": "turn-...",
+  "message": {
+    "role": "assistant" | "user" | "toolResult",
+    "toolName": "bash",
+    "isError": true,
+    "content": [ { "type": "text", "text": "..." } ]
+  }
+}
+```
+
+**三处字段位置坑**：
+
+1. **`isError` 在 `message` 层**，不在 content item 层——查 item 拿不到错误标记；
+2. **assistant 的 content item 类型是 `text` / `thinking` / `toolCall`**，工具名在 `type=toolCall`
+   那项的 `name` 字段；toolResult 的 content item 是 `type=text`（不是 `tool`）；
+3. **行内没有时间戳**——日期/时刻只能从目录名 `<HH-MM-SS>-session_*` 取，「独立日」的日期来自目录路径。
+
+**计数口径**（§四检查单在本宿主同样适用，另有三条）：
+
+- 按 `message_id` 去重——一条 toolResult 文本可能同时命中多个模式，first-match-wins 会漏计或多计；
+- **两栏计数**：错误文本命中（宽）与 命中且 `message.isError=true`（严）。本宿主的安全拒绝多数**不设**
+  `isError`，只按 `isError` 过滤会漏掉近一半真实被拦事件；
+- **自匹配排除**：toolResult 文本里含扫描脚本自身标记/文件名的不算错误证据（回显脚本源码不是事故）。
+- 一个族内多个子型**各自独立计数**；「同一错 ≥3 次」按独立日 + 独立根因；
+- 目录路径日期过滤后为空就是**空语料**，必须报警，不是「无重复错误」；
+- 窗口内仍有会话在写，数字是扫描时点快照（只增不减），报数必须带快照时刻。
