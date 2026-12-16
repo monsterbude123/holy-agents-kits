@@ -20,7 +20,13 @@ writeFileSync(hangEvery, `setTimeout(() => {}, 2000);\n`);
 const probePass = join(tmp, "probePass.mjs"); // 隔离单跑立即过（=饱和判定）
 writeFileSync(probePass, `\n`);
 const flag = join(tmp, "slow.flag");
-const quick = { timeoutMs: 300, isolateTimeoutMs: 5000 };
+// 负载自适应（2026-12-16 实测：整批高负载下 spawn 实测 1.4-1.7s，固定 300ms 快超时必假红）：
+// 快超时按实测 spawn 延迟放大，上限 1800 < 夹具 hang 的 2000ms，判定语义不变。
+import { spawnSync } from "node:child_process";
+const __d0 = Date.now(); spawnSync(process.execPath, [probePass]);
+const __spawnMs = Date.now() - __d0;
+const quickTimeoutMs = Math.min(1800, Math.max(300, 6 * __spawnMs));
+const quick = { timeoutMs: quickTimeoutMs, isolateTimeoutMs: 5000 };
 
 test("首轮超时→隔离单跑过（饱和）→自动复跑通过 → ok（retried=true）", () => {
   const res = runBatch("mock 批次", process.execPath, [slowOnce, flag], [probePass], quick);
@@ -30,7 +36,7 @@ test("首轮超时→隔离单跑过（饱和）→自动复跑通过 → ok（r
 });
 
 test("真挂死（隔离单跑也卡）→ timeout 且不复跑（retried=false, hung=true）", () => {
-  const res = runBatch("mock 批次", process.execPath, [hangEvery], [hangEvery], { timeoutMs: 300, isolateTimeoutMs: 600 });
+  const res = runBatch("mock 批次", process.execPath, [hangEvery], [hangEvery], { timeoutMs: quickTimeoutMs, isolateTimeoutMs: 600 });
   assert.equal(res.outcome, "timeout");
   assert.equal(res.retried, false);
   assert.equal(res.hung, true);
@@ -41,7 +47,7 @@ test("node --test 自身点名超时（exit 1 + 'test timed out' 输出）也算
   // mock 直接打印 node 的真实输出形态后 exit 1（不真等 120s）。
   const timeoutFail = join(tmp, "timeoutFail.mjs");
   writeFileSync(timeoutFail, `console.log("not ok 1 - test timed out after 120000ms"); process.exit(1);\n`);
-  const res = runBatch("mock 批次", process.execPath, [hangEvery], [timeoutFail], { timeoutMs: 300, isolateTimeoutMs: 5000 });
+  const res = runBatch("mock 批次", process.execPath, [hangEvery], [timeoutFail], { timeoutMs: quickTimeoutMs, isolateTimeoutMs: 5000 });
   assert.equal(res.outcome, "timeout");
   assert.equal(res.retried, false);
   assert.equal(res.hung, true);
