@@ -56,7 +56,8 @@ node "$HOME/.agents/skills/jev-local-stack/scripts/jev-local-launcher.mjs" --pri
 
 > **安装一律用自有包**：`npm i -g @monsterbude/jev-mcp --force`（内核 + local-shim 一包全含）。
 > 机器上若还留着上游 `@jkudish/jev-mcp`，它与本包**提供同名全局命令**，装本包会被 npm 以 EEXIST 拒掉——
-> 先 `npm uninstall -g @jkudish/jev-mcp` 再装最干净。**别让 npx 解析裸名 `jev-mcp`**：npm 上那个裸名是**别人的包**。；launcher 与 npm 包逐字节一致，修正随 fork 包下次发版走（jev-shim 旧工具名注释同先例）。
+> 先 `npm uninstall -g @jkudish/jev-mcp` 再装最干净。**别让 npx 解析裸名 `jev-mcp`**：npm 上那个裸名是**别人的包**。
+> launcher 内嵌安装提示自 `0.15.0-fork.9` 起已与本口径一致（fork.8 及更早的已装副本仍为旧口径：缺 `--force`、指上游）；判装一律以 `--print-entry` 与本节命令为准。
 
 ```bash
 python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --tool tools
