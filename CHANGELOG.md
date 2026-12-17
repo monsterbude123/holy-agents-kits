@@ -4,6 +4,27 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.30.4
+
+> **判断栈补上浏览器侧的「取样 + 判定」** —— 社区方案的长处收进我们自己维护的
+> `@monsterbude/jev-mcp`：不装外部 MCP server、不引浏览器驱动、不绕宿主鉴权。
+
+### 变更
+
+- **`skills/jev-usage/` 入仓**（此前是本机手工装的副本，无母本、无版本、无校验）：调用规约正文
+  + 两篇 references（批量核验 / 浏览器咬合时序）+ 批量核验驱动 + 自检；README 技能数 37 → 38
+- **`skills/jev-local-stack`**：`references/operations.md` §2 工具目录表加两行
+  （`jev_browse` 取样+判定、`jev_browse_batch` 多页并行聚合）；SKILL.md 里写死的工具个数与
+  过期 tag 改为不写死
+- 随包发布的安装口径统一到自有包名（`@monsterbude/jev-mcp`），见 jev-mcp 仓 `1165192`
+
+### 已验
+
+- kits `npm test` 全量绿：node 44 文件 391 通过 · pytest 12 文件 130 通过 · `check:pack` 1159 文件干净
+- `check-skill.mjs jev-usage` / `jev-local-stack` 通过；`check-skill-graph.mjs` 硬依赖无环；
+  `check-readme-sync.mjs` 38 技能 × 6 面全对账
+- 入仓内容已逐行 + staged diff 双扫：本机路径 / 用户名 / 私 token / 内网 URL / 私有指标 0 命中
+
 ## 0.30.3
 
 > **机器上只留我们自己的包** —— 上游 `@jkudish/jev-mcp` 已卸载（20M），全局只剩

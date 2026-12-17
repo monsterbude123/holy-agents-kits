@@ -41,7 +41,7 @@ npm i -g @monsterbude/jev-mcp --force   # bin 与上游 @jkudish/jev-mcp 同名�
 > 这时加 `--force`（内核与上游逐字相同，覆盖无风险），或先卸上游。
 
 - 包名 `@monsterbude/jev-mcp`（版本 `0.15.0-fork.1` 起）：**内核与上游 `jkudish/jev-mcp` 0.15.0 逐字一致**（MIT，未改 `src/`，升级跟上游走），`local-shim/`（全部魔改）随包分发。
-- 源码仓：<https://github.com/monsterbude123/jev-mcp>（fork，upstream=`jkudish/jev-mcp`；npm 包由其 main 发布，tag `v0.15.0-fork.1`）。
+- 源码仓：<https://github.com/monsterbude123/jev-mcp>（fork，upstream=`jkudish/jev-mcp`；npm 包由其 main 发布，tag 见仓内 `git tag`）。
 
 **判装别靠 `npm list` / `which` 猜**——不同环境的全局目录不同，猜经常错。以 launcher 实际解析为准（本栈跑的就是它找到的那个文件）：
 
@@ -61,7 +61,7 @@ node "$HOME/.agents/skills/jev-local-stack/scripts/jev-local-launcher.mjs" --pri
 
 ```bash
 python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --tool tools
-# tools/list returned in 0.4 s | 12 个工具  ← 12 个都在 = 本机没问题
+# tools/list returned in 0.4 s | 判断工具 + 浏览器侧取样工具（个数以实际输出为准）  ← 都在 = 本机没问题
 # serverInfo 会报内核版本（本机是 0.15.0-fork.2 = 自有 fork 包）
 ```
 
@@ -165,12 +165,12 @@ python "$HOME/.agents/skills/jev-local-stack/scripts/jev-exp-shim.py" probe --to
 
 ### 接入：三条路，任何宿主任选
 
-1. **MCP 工具层**：宿主支持 MCP 就把 `jev-local` 挂上（装配见上文），12 个工具直接调；
+1. **MCP 工具层**：宿主支持 MCP 就把 `jev-local` 挂上（装配见上文），判断工具直接调；
 2. **直连 System One 端点**：`POST http://127.0.0.1:8917/`，body `{model, state, questions}`（契约与各工具的 state 字段见 `references/operations.md`）——curl / Python / 任何语言都行，**不需要 MCP**。守卫 hook 就是这么挂的（见下文速查）。
 3. **内核直连远端 SystemOne（裁判在远端，issue #124）**：config 三件套——`JEV_API_BASE_URL` 逐字指向远端契约路径、`JEV_API_KEY`=远端真实 key、模型名两处一致（`JEV_MCP_MODEL`=`JEV_SHIM_MODEL`）——其余装配不动。launcher 仍会无条件拉起 8917 的 sidecar shim（缺 `JEV_SHIM_*` 会拒启），所以这组变量在直连下是**必留占位**，删了断整个 MCP 入口；sidecar 空转、不承载判断。freeze-check 自动识别直连：运行态=POST 最小探针、代码新旧记 N/A、`--restore` 拒绝（无 shim 漂移可对齐）。装配细节见 `references/operations.md`。
 
 ### 场景 → 工具（判断栈的全部应用面）
-全表（12 工具 × 场景要点）→ [references/operations.md §2](references/operations.md)。
+全表（工具 × 场景要点）→ [references/operations.md §2](references/operations.md)。
 
 ### 三步自检（每次换裁判都跑）
 

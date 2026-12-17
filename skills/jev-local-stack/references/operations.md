@@ -93,6 +93,8 @@ ZCode 会话
 | **行动门禁**：这步放不放行 | `jev_gate` | 每声明 verified / contradicted / unsupported + 动作 auto / review / escalate；**误拦为 0 才能进自动档** |
 | **宣告完成**：patch 真做完了吗 | `jev_review` | diff + 请求一起喂；它是参考信号，测试与人工评审不能省 |
 | **批量命题概率**：这些说法各几分成立 | `jev_noul` | 每命题单发调用（shim 拆并发）；context 为空 = 凭知识模式，**给材料才可信** |
+| **浏览器取样 + 判定**：打开页面、读回事实、判这步做完没 | `jev_browse` | 一次判定同问 5–7 个问题（done / blocked / error / 该点哪个 / 该填什么 / 动作种类），**每问回概率分布**（读分布，不只读赢家）；写动作先过闸门：`safe`<0.8 或 `kind`=destructive ⇒ 不执行，回 `needs_confirmation`；无浏览器通道时降级为「判定 + 动作建议」 |
+| **多页并行取证**：一批页面各取各的、一次聚合 | `jev_browse_batch` | **一页一个独立 state**（别把多页塞进一个 state，判定会漂）；服务端并发（默认 4）、每目标独立超时；聚合输出带总字符上限与截断标注 |
 
 ## 3. 本机（ZCode）hooks 实例速查——判断本身宿主无关
 
