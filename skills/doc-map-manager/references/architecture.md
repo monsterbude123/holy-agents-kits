@@ -152,3 +152,18 @@ L1 索引层 — 标题 / 章节行号 / 面包屑
 3. `.docmap/docmap.db` 建议 git track（便携）
 4. 新增文档后运行 `build-index.py --incremental` 更新
 5. 构建会自动计算新鲜度 + 提取链接图谱 + 标签
+
+## 十一、单视角锚的实现（db_meta）
+
+SKILL.md 边界节的「单视角锚」实现细节（build-index.py）：
+
+- 锚存于 `db_meta` 表（`key='source_anchor'`，值为 JSON 数组，存**归一化形态**）；
+  比较一律经 `_norm_perspective()`（`normcase + normpath`，统一大小写与分隔符）。
+- 异视角写库默认拒绝（exit 2）；`--reanchor` 覆盖锚并清旧视角行；每次构建顺带清锚外残留（自愈）。
+- **清理必须在 Python 侧做路径归一化比较，不能用 SQL `NOT IN` 直接比对**：SQLite 字符串
+  比较大小写敏感，行内存原始形态、锚存归一化形态（大小写可能不同），`NOT IN` 会把真实行
+  误杀——单测 `test_reanchor_switches_perspctive_and_purges_old_rows` 首跑即炸出此坑，改为
+  「读出 DISTINCT 视角值 → 归一化比较 → 按原值 DELETE」。
+- 读侧兜底（query-index.py grab）：行内 source_dir 本机失效时回退本次 `--docs-dir` 并打
+  `[视角适配]` 提示。
+  （出处：2026-12-07 双会话共享同一物理 KB 目录，两套视角行混写 816+823 行，提交 3470eea）
