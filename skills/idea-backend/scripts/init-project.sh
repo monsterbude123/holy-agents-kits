@@ -87,6 +87,13 @@ if [ -f "$TARGET/package.json" ]; then
     fs.writeFileSync(p, JSON.stringify(j,null,2)+"\n");
   ' "$TARGET/package.json" "$NAME"
 fi
+
+# ---- .nvmrc 写实机版本（#138：模板钉死具体版本，Node 升级后成死引用）----
+# 模板里只放语义钉 lts/* 兜底；脚手架时用实机版本覆盖，nvm-windows 等只认字面版本的
+# 管理器也能直接 nvm use。无 node 环境时保留模板语义钉。
+if [ -f "$TARGET/.nvmrc" ] && command -v node >/dev/null 2>&1; then
+  node -v > "$TARGET/.nvmrc"
+fi
 if [ -f "$TARGET/pyproject.toml" ]; then
   python - "$TARGET/pyproject.toml" "$NAME" <<'PY'
 import re, sys

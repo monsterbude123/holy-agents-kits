@@ -40,12 +40,12 @@
     }
   },
   "toolchains": {
-    "_comment": "各语言工具链事实（通用探测在 scripts/setup-env.sh）",
+    "_comment": "各语言工具链事实（通用探测在 scripts/setup-env.sh）。版本字段由 setup-env.sh 按实机实测写入并随环境升级刷新——本模板里的版本示例值会过期，勿当默认值抄写",
     "node": {
       "bin": "<node 可执行文件路径>",
-      "version": "<如 v22.14.0>",
+      "version": "<实机版本，setup-env.sh 实测写入；示例会过期勿抄>",
       "npmBin": "<npm 可执行文件路径>",
-      "npmVersion": "<如 10.9.2>"
+      "npmVersion": "<实机 npm 版本，setup-env.sh 实测写入>"
     },
     "python": {
       "bin": "<python 可执行文件路径>",
