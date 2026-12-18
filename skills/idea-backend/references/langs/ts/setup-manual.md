@@ -36,7 +36,7 @@ IDEA 的 TS 能力分两层，别混：
 
 ## 第 1 步：机器准备
 
-1. Node.js：装一个受支持的 LTS（本仓模板钉 Node 22；.nvmrc 里就是精确版本号）。命令行 `node -v` 要能跑。
+1. Node.js：装一个受支持的 LTS（本仓模板 .nvmrc 写语义钉 `lts/*`；脚手架生成后会被实机 `node -v` 覆盖成精确版本号）。命令行 `node -v` 要能跑。
 2. 包管理器：npm / yarn / pnpm 任选其一，项目根要有对应的 lock 文件（`package-lock.json` / `yarn.lock` / `pnpm-lock.yaml`）。
 3. IDEA：Ultimate 或 WebStorm。社区版请先按第 0 步做决策。
 

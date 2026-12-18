@@ -56,9 +56,12 @@ stdout 一行 JSON：`{"ok": true, "data": {...}}` / `{"ok": false, "error": "..
   （索引目录被污染/写盘中断），不是语料坏了：删掉 `<KB根>/.kb/chroma` 重跑 ingest 即可，
   索引是派生物，重建能力就是它的备份
 - **同一报错两种病因，先分流再动手** —— 报 `Error loading hnsw index` 时先判是哪一种：
-  chunk 总量 **< sync_threshold 阈值（默认 1000）** → 旧条目「重建索引目录」即可恢复；
-  **≥ 1000 或重建后复发** → 是下面的 compaction 缺陷，重建无效（重建出来的库同样坏），
-  走 workaround。分流判据=总量数字 + 「重建是否复发」一次实验
+  chunk 总量 **< 该 collection 实际的 sync_threshold** → 旧条目「重建索引目录」即可恢复；
+  **≥ 该阈值，或重建后复发** → 是下面的 compaction 缺陷，重建无效（重建出来的库同样坏），
+  走 workaround。分流判据=总量数字 + 「重建是否复发」一次实验。
+  **阈值取实际值，不取默认 1000**：本仓 ingest 建库时把 `hnsw:sync_threshold` 设成 100000
+  （见 scripts/ingest.py），compactor 永不跑——这类库 1000 chunk 远不到阈值，
+  重建索引目录仍是有效处方，别被「≥1000 就重建无效」误导
 - **chromadb ≥1.x compaction 缺陷（上游 #7090/#5925，1.5.9 仍未修）** —— collection 总量
   ≥ sync_threshold（默认 1000）时 rust compactor 首次运行，写出的段元数据序列化有缺陷且随后
   清 WAL，重开库必报上面的错且**无法恢复**（实测 700/823 chunks 健康、1000/1130 必坏——

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// reuse-check: node:fs node:path node:child_process node:url
 // github-issue-loop · 检测与记账脚本（Node ESM 零依赖，Node >= 20.12）
 //
 // 职责边界：只做「检测新增 open issue」与「解决后记账」两件机械事；
@@ -47,9 +48,13 @@ const TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
 const BODY_CAP = 50_000; // 病理超长 issue body 截断，防 pending 文件失控
 
 const log = (...a) => console.error('[github-issue-loop]', ...a);
-const fail = (msg) => {
+// soft=true 用于异步失败路径：此时 undici 的 socket 可能仍在 CLOSING 态，
+// process.exit 强制退出会撞 libuv 断言，退出码变 3221226505 而不是 1；
+// 改设 exitCode 让事件循环自然收尾，退出码仍是 1。
+const fail = (msg, { soft = false } = {}) => {
   console.error(`[github-issue-loop] 失败: ${msg}`);
-  process.exit(1);
+  if (soft) process.exitCode = 1;
+  else process.exit(1);
 };
 
 function usage(code = 2) {
@@ -181,4 +186,4 @@ function markDone(args) {
 
 const args = parseArgs(process.argv.slice(2));
 if (args.markDone) markDone(args);
-else detect(args).catch((e) => fail(e?.message || String(e)));
+else detect(args).catch((e) => fail(e?.message || String(e), { soft: true }));

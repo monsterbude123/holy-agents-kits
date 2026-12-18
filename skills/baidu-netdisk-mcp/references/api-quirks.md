@@ -88,10 +88,10 @@ Git Bash 下另一个坑：`--path=/课程` 会被 MSYS 转成 Git 安装目录�
 
 ---
 
-## 6.5 文件名含 emoji → create 报 `errno:-7`
+## 6.5 文件名含 emoji → create 报 `errno=-7`
 
 `/xpan/file?method=create` 对文件名含 emoji（如 🎬）的路径直接拒：`errno=-7`；普通中文/全角字符不受影响。
-同一个 `errno=-7` 还有别的成因，别只盯一处：MSYS 参数把路径转换错（→ counter-examples-runtime.md「路径含中文被 MSYS 转换」）、`bdpan ls /` 内部服务错误（→ counter-examples.md）。
+同一个 `errno=-7` 还有别的成因，别只盯一处：MSYS 参数把路径转换错（→ counter-examples-runtime.md「❌ Git Bash 下不关路径转换」）、`bdpan ls /` 内部服务错误（→ counter-examples.md）。
 处置先看失败路径的共同点是不是特殊字符；转移义路径加 `MSYS2_ARG_CONV_EXCL='*'`，emoji 文件名只能改名或在上传层做远端名净化（改不改属策略，先报用户裁决）。
 
 ---

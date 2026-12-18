@@ -38,7 +38,7 @@ bash scripts/setup-env.sh probe  <IDEA安装根>   # 机器事实（含 IDEA_TS_
 
 - **typescript 6.0.3**（精确钉版）。`typescript-eslint@8.73.0` 的 peer 是 `typescript >=4.8.4 <6.1.0`，所以**不能**用 TS 7.x——升上去会装不上 lint 工具链。
 - eslint 10.15.0 + @eslint/js 10.0.1 + typescript-eslint 8.73.0（flat config：`eslint.config.mjs` + `tseslint.configs.recommended`）。
-- prettier 3.10.1、vitest 5.1.1、tsx 4.23.15、@types/node 22.20.5、Node 22 LTS（`.nvmrc` 钉版）。
+- prettier 3.10.1、vitest 5.1.1、tsx 4.23.15、@types/node 22.20.5、Node LTS（`.nvmrc` 语义钉 `lts/*`，脚手架产出后按实机 `node -v` 覆盖为精确版本号）。
 
 ## 自证机制（本分册的核心，也是全仓通用机制）
 

@@ -339,8 +339,8 @@
     "id": "node-nvmrc",
     "title": ".nvmrc 钉住 Node 版本（nvm、CI、IDE 解释器共读）",
     "category": "runtime",
-    "action": ".nvmrc 单行写版本号（如 v22.14.0）。nvm use / nvm install / nvm which 在不带版本参数时都读它，且会向上逐级目录查找。这个文件就是 IDE 选 Node 解释器时该读的文件——engines.node 只是声明，不会真的切换解释器。",
-    "verify": "test -f \"$SKILL_DIR/templates/ts-project/.nvmrc\" && grep -qE '^(v)?(22|24|26)\\.[0-9]+\\.[0-9]+$' \"$SKILL_DIR/templates/ts-project/.nvmrc\"",
+    "action": ".nvmrc 单行写版本号（如 v22.14.0）或语义钉（如 lts/*）。nvm use / nvm install / nvm which 在不带版本参数时都读它，且会向上逐级目录查找。这个文件就是 IDE 选 Node 解释器时该读的文件——engines.node 只是声明，不会真的切换解释器。",
+    "verify": "test -f \"$SKILL_DIR/templates/ts-project/.nvmrc\" && grep -qE '^(v)?(22|24|26)\\.[0-9]+\\.[0-9]+$|^lts/' \"$SKILL_DIR/templates/ts-project/.nvmrc\"",
     "source": "https://github.com/nvm-sh/nvm#nvmrc",
     "quote": "nvm use, nvm install, and nvm which will use the version specified in the .nvmrc file",
     "applies_to": [
@@ -351,8 +351,8 @@
     "id": "node-nvmrc-matches-runtime",
     "title": "IDE 选用的 Node 解释器必须与 .nvmrc 一致",
     "category": "runtime",
-    "action": "IDEA → Settings → Languages & Frameworks → Node.js 选中的解释器版本，必须与项目 .nvmrc 声明的版本一致。IDEA 不会自动读 .nvmrc；不手动对齐就会出现「IDE 里没有类型、命令行里正常」的经典错觉。校验方式：node -v 的输出应与 .nvmrc 一致。",
-    "verify": "node -e 'const fs=require(\"fs\");const v=fs.readFileSync(process.env.SKILL_DIR+\"/templates/ts-project/.nvmrc\",\"utf8\").trim().replace(/^v/,\"\");const actual=process.versions.node;if(v!==actual){console.error(\".nvmrc pins \"+v+\" but the active node is \"+actual);process.exit(1)}console.error(\".nvmrc == active node \"+actual)'",
+    "action": "IDEA → Settings → Languages & Frameworks → Node.js 选中的解释器版本，必须与项目 .nvmrc 声明的版本一致（.nvmrc 写语义钉 lts/* 时，按该钉解析出的版本对齐）。IDEA 不会自动读 .nvmrc；不手动对齐就会出现「IDE 里没有类型、命令行里正常」的经典错觉。校验方式：node -v 的输出应与 .nvmrc 声明的版本一致。",
+    "verify": "node -e 'const fs=require(\"fs\");const raw=fs.readFileSync(process.env.SKILL_DIR+\"/templates/ts-project/.nvmrc\",\"utf8\").trim();const actual=process.versions.node;if(raw.indexOf(\"lts/\")===0){console.error(\".nvmrc semantic pin \"+raw+\" (resolved by nvm; active node \"+actual+\" acceptable)\");process.exit(0)}const v=raw.replace(/^v/,\"\");if(v!==actual){console.error(\".nvmrc pins \"+v+\" but the active node is \"+actual);process.exit(1)}console.error(\".nvmrc == active node \"+actual)'",
     "source": "https://github.com/nvm-sh/nvm#nvmrc",
     "quote": "nvm use, nvm install, and nvm which will use the version specified in the .nvmrc file",
     "applies_to": [
