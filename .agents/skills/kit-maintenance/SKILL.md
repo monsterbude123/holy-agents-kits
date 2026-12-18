@@ -54,7 +54,8 @@ requires-optional: [github-issue-loop, kit-release, session-distiller, ponytail-
 
 1. **引用面同步**：改检查名 / 命令 / 口径后，全仓 grep 旧名（含 \*.md）必须清零——已踩四起：
    检查改名后 7 处文档旧口径（审核 Must 打回）、`--until` 改定义没改调用点、DECL 声明两种形态、
-   npm_stripped_files 例外四处重复。机器门禁方案在提案待批（.tasks/agent-loop/distill/）。
+   npm_stripped_files 例外四处重复。机器门禁已落地：rename-sync 门禁脚本（仓根 scripts/gates/ 目录，
+   接 harness-check 第五检查器；token/目录面豁免登记在同目录 EXCEPTIONS.md 的 gate-rename-sync 节）。
 2. **SSOT**：同一口径只一处权威表述，其余指路（AGENTS.md ↔ kit-release 安装口径已收敛成此形态）。
 3. **计数禁手写**：技能数 / 检查项数由脚本算出（check-readme-sync 把关），文档引用生成段。
 4. **本地定制经验不落仓库**：提交前扫 diff，含本机路径、机器名、私有 token 即阻断——环境值走 Memory。
