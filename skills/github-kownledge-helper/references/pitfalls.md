@@ -190,3 +190,45 @@
 - **解法**：手工复位：`git -C <克隆目录> checkout main` 后重跑 `update <owner>/<repo>`，manifest 回到上游真实状态。
 - **预防**：要在收录仓里改代码，先镜像出去再动工（做法见 [pitfalls §011](#011-git-没有本地-fork-概念fork-一个本地路径靠直接复制-git)），干完复位；update 现已内置守卫 —— HEAD 不在远端默认分支时记远端默认分支的 sha 并告警，见 [commands.md](./commands.md)。
 
+### [015] node 派生 git 报 spawn EPERM：PATH 上的 git 是宿主受保护目录版本
+
+- **日期**：2026-12-17
+- **现象**：add / add-batch 克隆阶段报 `clone failed (exit -1, exitReason=spawn-failed, code=-1)`，stderr 含 `spawn failed: spawn EPERM`；同一 git 在 bash 里直接跑却正常。
+- **根因**：PATH 上第一个 `git` 是 agent 宿主自带版本，位于 WindowsApps MSIX 受保护目录，OS 拒绝 node 的 CreateProcess 派生（bash 自身执行不受此限）。不是仓库或网络问题。
+- **解法**：派生前把标准版 Git for Windows 前置到 PATH：`export PATH="/c/Program Files/Git/cmd:$PATH"`，并设 `MSYS2_ARG_CONV_EXCL='*'` 防参数被转路径；之后 node 派生 git 正常。
+- **预防**：遇 spawn EPERM 先 `which git` 确认命中的是哪个版本；任何派生 git 的 runner/包装脚本在脚本头部自带 PATH 前置，不依赖调用会话的环境。
+
+### [016] 浅克隆（depth=1）下本地文件历史查询只返回 HEAD
+
+- **日期**：2026-12-17
+- **现象**：`git log --oneline -- <file>` 只返回 1 条提交，看起来像「该文件很久没动过」；实际是 `--depth 1` 浅克隆（本技能慢网降级 / 大仓策略，见 rules.md §4.5/§4.8），本地对象库只有 1 个 commit 的历史。
+- **根因**：浅克隆按 depth 截断历史，`git log` / `git blame` / 历史 diff 只能看到 depth 内的对象。探测：`git rev-list --count HEAD` 等于 1，或 `.git/shallow` 文件存在。
+- **解法**：改走 API 查上游默认分支历史：`gh api "repos/<owner>/<repo>/commits?path=<file>&per_page=10"` —— 返回默认分支上真实触碰该文件的提交，不受本地 depth 影响。输出时标注数据来源（「本地为浅克隆，代码活跃度经上游 API 核实」）。
+- **预防**：任何历史类查询（log / blame / 历史 diff）前先 `git rev-list --count HEAD` 探 depth；等于 1 直接改 gh API，绝不把「只有一条提交」当成「文件稳定」的结论。
+
+### [017] 并行收录进程同写一份 manifest：互踩登记的风险
+
+- **日期**：2026-12-18
+- **现象**：同一晚两个收录任务并行（一个后台 runner 批量收第三方生态仓，另一个 agent 收用户自己的仓），manifest 79 → 141 条。事后核对双方写入均存活、无重复、计数吻合（79+23+39=141）——但这是时序错开的运气，不是机制保证。
+- **根因**：`add.mjs` 每仓一次 read-modify-write（开头 readManifest → 结尾 writeManifest），进程间无互斥。两进程交错时，后写方会用自己读到的旧快照覆盖文件，先前写入的新条目丢失（即使写盘本身是原子的也救不回旧读）。
+- **解法**（事后核验三口径）：① manifest 的 `repo_count` 字段与实际 `full_name` 条数一致；② `grep -o '"full_name"[^"]*"[^"]*"' manifest.json | sort | uniq -d` 无重复；③ 各任务方的预期清单逐条 grep 在案。发现缺条让对应任务方重跑 add / add-batch（已收录跳过、缺失补收，天然断点续跑）。
+- **预防**：同一 SPACE 的收录任务跨 agent/会话不要并行，串行排程（一次只有一个收录 runner 在跑）；发现并行已发生时，收口必须做上面三口径核对并把计数核对结果报给使用者。
+
+### [018] Windows 大小写重复文件：永远消不掉的「本地变更」（结构性幻影）
+
+- **日期**：2026-12-19
+- **现象**：某仓镜像常驻一条 ` M <file>`；`git checkout -- .`、`git stash`、`reset --hard` 都清不掉；
+  stash 后同一路径以**另一种大小写**重新出现；`git pull --ff-only` 反复报
+  "Please commit your changes or stash them" 并 Aborting，HEAD 追不上 origin。
+- **根因**：仓库树里存在两个仅大小写不同的条目（如 `migrateRepodata.php` 与 `migraterepodata.php`，
+  blob 不同）——GitHub（大小写敏感）合法共存；Windows 文件系统大小写不敏感
+  （`core.ignorecase=true`），磁盘只能落一个文件，git 永远把落不下的那条报成 modified。
+  **定性判据**：`git ls-tree origin/<branch> -- <dir>`——远端树同样有两条大小写条目 →
+  仓库自带缺陷（结构性），不是本地污染；仅本地有 → 才是可还原的脏。
+- **解法**：`git fetch` + `git reset --hard origin/<branch>` 把提交级对齐（HEAD == origin，
+  已达可行最强一致）；残留的那条 ` M` 是结构性幻影，**接受并记录**，不再投入还原
+  （checkout/stash/sparse-checkout 均无法根除）。向用户报告口径：「该仓在 Windows 上的最强一致」。
+- **预防**：遇「还原不掉的本地变更」先做远端树对比定性（结构性 vs 污染）再决定投入；
+  自动化同步中以「HEAD == origin 但仍脏」为结构性判据，只记录不硬 reset
+  （每日同步配方见 SKILL.md §1.2 第 4 步）。
+

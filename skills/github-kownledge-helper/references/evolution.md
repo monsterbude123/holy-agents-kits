@@ -30,6 +30,9 @@
 - ❌ 单文件超过上限不拆分。
 - ❌ 升级不写 CHANGELOG / 演进日志。
 - ❌ 引用其他项目绝对路径（破坏零外部依赖）。
+- ❌ self-improvement / 会话沉淀直写安装副本（`~/.agents/skills/<name>`）——安装副本会被
+  `holy-agents-kits install <skill> --force` 覆盖，直写即丢失；一切沉淀必须回流本仓
+  （worktree + PR 合并 main 后 `install --force` 收敛），安装副本只读。
 
 ## 4. 升级回执格式
 
@@ -39,6 +42,7 @@
 
 | 日期 | 任务摘要 | 沉淀位置 |
 | --- | --- | --- |
+| 2026-12-19 | 回流安装副本漂移（self-improvement 多日直写安装副本、从未进仓）：SKILL.md §1 决策表 +4 行（FORK+ADD / 无人值守批量收录 / 每日强一致同步 / 核实外部结论）+ §1.1 自愈 runner + §1.2 每日强一致同步；workflows.md +§1.1 FORK+ADD / §4.1 核实外部结论 / §4.2 Issue/PR 活跃度审计；pitfalls.md +[015] spawn EPERM / [016] 浅克隆历史 / [017] 并行收录互踩 manifest；templates/batch-runner.sh 入仓。新增升级红线「禁止直写安装副本」 | SKILL.md + references/{workflows,pitfalls,evolution}.md + templates/ |
 | 2026-11-28 | 跨技能接入 `generic-storage-sync`：workflows.md 新增 §7 存储归档调用协议（职责边界 / 命令面 / 前置条件 / 红线）；rules.md 新增 §8 跨技能职责边界与禁止行为；SKILL.md §1 决策表新增「仓库快照归档 / 跨盘备份」一行 | SKILL.md + references/{workflows,rules}.md |
 | 2026-11-27 | EPIC-A 全量整改：TS CLI → 原生 `.mjs` 零构建（去 commander/vitest/tsx/tsc），技能文档内聚收敛（命令清单去重、进度快照清除、已知限制入 pitfalls、workflows/rules 收敛） | SKILL.md + references/*.md + scripts/ |
 | 2026-11-27 | 架构收敛：消除 AGENTS.md 与 project-rules.md，全部收敛到 github-kownledge-helper，本地化配置收口到 .agents/.env | SKILL.md + references/rules.md + references/evolution.md + references/workflows.md + scripts/lib/env.mjs |
