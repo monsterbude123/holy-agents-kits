@@ -17,16 +17,61 @@ description: 本地 GitHub 仓库管家技能。管理本地第三方仓库收�
 | 场景 | 动作 | 指针 |
 |---|---|---|
 | 收录新仓库 | `node scripts/cli.mjs add <owner/repo>` 完整克隆 + 同步 docs + 索引 | [workflows.md](references/workflows.md) §1 |
+| Fork 上游后收录 | 先 `gh repo fork <owner/repo> --clone=false` 再 `add`（幂等：fork 已存在则跳过） | [workflows.md](references/workflows.md) §1.1 |
 | 批量收录仓库 | `node scripts/cli.mjs add-batch <repo...>` 顺序执行、已收录跳过、支持断点续跑 | [workflows.md](references/workflows.md) §1 |
+| 无人值守批量收录（数十仓/慢网） | 自愈 runner 包住 add-batch，后台跑，不前台阻塞 | §1.1 |
+| 每日强一致同步（对账自己账号 + 补缺 + 零本地变更强制） | 四步配方：对账 → 补缺 → update-all → 保守强制 | §1.2 |
 | 更新单个仓库 | `node scripts/cli.mjs update <full_name>` ff-only 更新 | [workflows.md](references/workflows.md) §2 |
 | 一键全部更新 | `node scripts/cli.mjs update-all` 顺序拉取防网络阻塞 | [workflows.md](references/workflows.md) §3 |
 | 答疑 / 状态查询 | `node scripts/cli.mjs query <repo> --log/tag/show/grab/freshness` | [workflows.md](references/workflows.md) §4 |
+| 核实外部结论 / 上游功能状态调查 | manifest 完整 checkout 实测 + gh issue 评论调查 | [workflows.md](references/workflows.md) §4.1 |
 | 镜像到指定路径 | `node scripts/cli.mjs sync-to <owner/repo> <绝对路径>` 含 .git | [workflows-sync-to.md](references/workflows-sync-to.md) |
 | 仓库快照归档 / 跨盘备份 | 调 `generic-storage-sync` 的 `sync_cli.mjs pack\|push`（本技能唯一外部调用面；可复制命令见指针） | [workflows.md](references/workflows.md) §7 |
 | 未知初始状态任务 | 4 步探测协议：先读后写 → 列决策点 ≤4 → 确认再动手 | [workflows-protocols.md](references/workflows-protocols.md) §7 |
 | 聚合多仓收录 | group 聚合目录变体处理 | [workflows-aggregate.md](references/workflows-aggregate.md) |
 | 缺少 CLI 命令 | 5 步协议：查清单 → TDD 红绿 → 注册 cli → 用户视角验证 | [cli-development.md](references/cli-development.md) |
 | 大型任务完成 | 5 步技能演进协议：识别资产 → 沉淀写入 → 双重记录 | [evolution.md](references/evolution.md) |
+| 技能漂移审计（安装副本 vs 源仓） | 内容 diff + git log -S + mtime 三证；先报清单再动手 | [evolution.md](references/evolution.md) §5 |
+
+### §1.1 无人值守批量收录：自愈 runner（用户固定要求）
+
+用户要求「后台慢慢跑、网络波动自愈、隔天观察」时**禁止前台阻塞**：
+沉淀 runner 脚本放运维目录（不进技能目录、不进仓库），核心循环 = 重调
+`add-batch <剩余仓>` 直到 remaining=0 —— add-batch 天然跳过已收录仓，循环即断点续跑；
+每轮失败（网络波动/超时）留给下一轮自动重试，轮间退避，重启前清理未登记的半成品克隆目录，
+滞轮上限 + 总轮数兜底防死循环；日志重定向落盘（不接管道），
+观察与完成判定以 **manifest repo_count** 与日志为准，不盯进程。
+
+**启动前铁律**：先用清单中最小的仓人工跑一次 `add` 验证全链路（clone → manifest → docs）
+再放无人值守 —— 系统性故障（PATH/权限/环境，如 spawn EPERM）会被 runner 当瞬态网络波动
+反复重试、到滞轮上限才暴露；单仓验证几分钟即可把系统性故障与瞬态故障分开。
+runner 模板：[templates/batch-runner.sh](templates/batch-runner.sh)（复制到运维目录改 CONFIG 块即用；
+清单文件每轮重读，运行中增删行即时生效，用户可边跑边筛）。
+
+### §1.2 每日强一致同步（用户固定要求）
+
+用户固定目标态：**镜像层（`GITHUB_KNOWLEDGE_HELPER_REPOS_DIR`）零本地变更、与远程强一致**；
+用户的开发工作区（正在迭代的仓）另行管理，同步绝不触碰——此类仓在镜像层另有同步副本，
+副本缺失即缺口，由第 2 步补上。
+
+每日四步配方（脚本放运维目录，同 §1.1，不进技能目录不进仓库）：
+
+1. **对账自己账号**：`gh repo list <owner> --limit 500 --json name` 与 manifest 同 owner 条目求差集
+   （大小写不敏感比较）——远端新增 → `add-batch` 拉过来；清单有而远端无 → 追加日期标记到运维目录
+   `pending-removals.md` **提醒，绝不自动删**（删除永远是人 decision）。
+2. **补缺失**：manifest 已登记但磁盘无 `.git` 的仓 → 裸 `git clone <url> <path>` 补回；
+   此时不动 manifest（避免与随后要跑的 update-all 写冲突）。
+3. **update-all**：全量 ff-only + 维护 manifest（同 §1 主表）。
+4. **保守强制（零本地变更）**：update 后仍脏的仓分两类——
+   脏且 `HEAD != origin/<default_branch>` → `reset --hard origin/<branch>` + `clean -fd` 对齐远程
+   （丢弃本地偏离是用户指定政策，不违 §2 红线：丢的是本地偏离，不是改上游内容）；
+   `HEAD == origin/<branch>` 但仍脏 → 结构性残留（大小写碰撞类，见 [pitfalls.md §018](references/pitfalls.md)），
+   **只记录不强制**——硬 reset 消不掉它，还每天白重写整仓。
+
+调度与纪律：cronjob 的 `script` 参数只认**相对 profile 目录的文件名**（绝对路径被拒）→
+在 `<profile>/scripts/` 放薄 wrapper `exec` 运维目录真身脚本，日志/锁文件留运维目录便于用户查看；
+锁文件防重入（锁在且未超时则跳过本轮）；收录类写入（add-batch）与其他收录 runner 共用同一份
+manifest，**串行排程**（见 [pitfalls.md §017](references/pitfalls.md)）。
 
 ---
 
@@ -36,6 +81,7 @@ description: 本地 GitHub 仓库管家技能。管理本地第三方仓库收�
 - **空间受限**：禁止在项目根（`.agents/.env` 声明的路径）之外写任何文件 —— 唯一例外是显式配置的仓库本体落地目录（`GITHUB_KNOWLEDGE_HELPER_REPOS_DIR`，见 [rules.md](references/rules.md) §1）。
 - **唯一事实源**：以 `manifest.json` 为准，原子写入；冲突以 git 实测为准并修正 manifest。
 - **实测答疑**：commit / tag / 版本号必须本地 git 实测，以代码为准；文档引用附带新鲜度（🟢/🟡/🔴）。
+- **外部托管技能**：本技能由外部源仓安装而来（见尾部出处）时，持久变更必须走源仓贡献流（PR 合并后重装收敛），禁止只把沉淀写进安装副本——安装副本是 `install --force` 会覆盖的缓存；详见 [evolution.md](references/evolution.md) §5。
 - 详见硬约束清单：[rules.md](references/rules.md)。
 
 ---

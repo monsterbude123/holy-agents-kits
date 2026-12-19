@@ -30,6 +30,28 @@
 - 目录已存在但未登记 → 不强行覆盖，先问用户（见 rules.md §4 的失败处理原则）
 - 批量收录的顺序执行、已收录跳过、单仓失败不中断 → rules.md §4.9
 
+### 1.1 FORK+ADD — 先 fork 上游，再收录本地
+
+> 适用：用户要求「在我的 GitHub 上 fork 一份，然后同步到本地」。先 FORK 后 ADD；
+> 本地 origin 指向 fork，后续 `update` 拉的是 fork。汇报时主动说明这一点，
+> 并询问是否加 `upstream` remote 以便跟踪上游动态（确认后再动，不擅自加）。
+
+```
+决策树：
+├── 已收录？ → manifest 按 full_name 查；有则直接走 UPDATE（§2）—— 注意 group 聚合仓登记在
+│   <group>/<owner>__<repo> 下而非 <owner>/<repo>，别按 full_name 想当然拼路径
+├── fork 已存在？ → `gh repo view <me>/<repo> --json isFork,parent`（<me> = gh 认证账号）；
+│   存在则跳过 FORK —— 全流程幂等，可安全重跑
+├── FORK → `gh repo fork <owner>/<repo> --clone=false`（不要顺手克隆；克隆是 ADD 步的事）
+├── 验证 fork → `gh repo view <me>/<repo> --json isFork,parent,defaultBranchRef`
+├── ADD → `node scripts/cli.mjs add <me>/<repo>`（同 §1）
+└── 收口验证 → `git -C <本地路径> remote -v` / `branch --show-current` / `log --oneline -3` /
+    `status --porcelain`，确认 manifest 条目 current_commit 与 HEAD 一致；
+    汇报 = fork URL / 本地路径 / HEAD / docs 同步数 / repo_count
+```
+
+- `gh repo view` 的 JSON 没有 `defaultBranchUrl` 字段；默认分支用 `defaultBranchRef.name`。
+
 ## 2. UPDATE — 更新单仓
 
 ```
@@ -81,6 +103,52 @@
 - 数字 / commit / tag 必须实测、来源标注、代码优先 → [rules.md §6](./rules.md)
 - 索引覆盖度核查与假阳性排查 → [doc-verify.md](./doc-verify.md) + [pitfalls.md §012](./pitfalls.md#012-聚合目录-verify-docs-假阳性query-串与索引-path-子串不匹配)
 - 命令面（`--log` / `--tag` / `--show` / `--grab` / `--freshness`） → [commands.md](./commands.md)
+
+### 4.1 核实外部结论 / 上游功能状态调查
+
+> 适用：其他 agent / 用户基于安装态副本或记忆给出仓库布局与功能结论需要你核实，
+> 或需要判断「某功能在上游是否已落地 / 有没有对应 issue」。
+
+```
+决策树：
+├── 权威副本定位
+│   ├── 以 manifest 登记的完整 checkout 为准；绝不用安装态副本核实布局结论 ——
+│   │   安装态副本可能缺 .git 与顶层目录，从它得出的布局结论天然未经验证
+│   ├── 回答前先 `git fetch` + `git rev-list --left-right --count origin/<默认分支>...HEAD` 确认同步状态
+│   └── 历史类查询（git log -- <file> / blame）先探 depth：`git rev-list --count HEAD` 为 1 即浅克隆，
+│       本地历史不可用，改 `gh api "repos/<上游>/commits?path=<file>"`（pitfalls §016）
+├── fork 关系确认 → `gh api repos/<owner>/<repo> --jq '.fork, .parent.full_name'`
+├── 布局断言批量核实 → 存在性循环逐条验证被断言的目录/文件，不转述二手结论：
+│   `for d in <dir>...; do [ -e "$d" ] && echo "EXISTS: $d" || echo "MISSING: $d"; done`
+├── 功能状态调查 → `gh search issues "<词>" --repo <上游>` 找相关 issue，
+│   但**必须读评论**：open issue 可能已有维护者评论说其中一部分已合入 core（经引用的 PR），
+│   只看 issue 状态会把功能误判为「没做」
+├── 落地代码本地验证 → 对评论提到的符号 grep（`grep -n "class X" <file>`），
+│   评论里引用的行号不可信（会随提交漂移）；顺手确认对应测试文件存在
+└── 输出 → 「断言 → 实测结果」对照表 + 修正后的难度/风险判断
+```
+
+- 「实测答疑」红线在此同样生效：功能落地结论必须有本地符号 grep 佐证，不能只靠 issue 标题或二手评论 → [rules.md §6](./rules.md)
+- 上游分支很多时用 `gh api "repos/<上游>/branches?per_page=100&page=N"` 翻页 + grep 过滤，不全量拉取
+
+### 4.2 Issue/PR 活跃度审计（动态表，「为什么是现在」依据）
+
+> 适用：需要给一批上游 issue / PR 出最新活跃度状态 —— 判断贡献窗口、投入优先级、是否「现在」动手。
+> 输出形态：表（编号/状态/优先级/最后动态/一句话现状）+「为什么是现在」依据 + 诚实 caveats。
+
+```
+决策树：
+├── 基础行 → `gh issue view <n> --repo <上游> --json number,title,state,createdAt,updatedAt,labels,comments`
+├── 0 评论但 updatedAt 很新 → `gh api "repos/<上游>/issues/<n>/timeline"` 看改了什么
+│   ├── labeled 事件（triage bot 重新打标）= 上游 triage 关注度信号，比评论数更可靠
+│   └── cross-referenced 事件 → `.source.issue` / `.source.pull_request` 牵出同症状族的
+│       issue 与在途修复 PR；编号可能是 issue 也可能是 PR，按该字段选 view 命令
+│       （对 issue 编号跑 `gh pr view` 会报 Could not resolve to a PullRequest）
+├── 在途修复 → `gh search prs "<症状词>" --repo <上游>`；看 updatedAt + reviewDecision 判窗口开合
+├── 代码侧活跃度（本地浅克隆时）→ `gh api "repos/<上游>/commits?path=<file>&per_page=10"`（pitfalls §016）
+└── caveats 必须写明 → 如 `mergeable: UNKNOWN` 是 GitHub 尚在计算，不断言可合入性；
+    issue 标题不等于功能落地状态（§4.1 读评论规则同样生效）
+```
 
 ## 5. 首次启动自检
 

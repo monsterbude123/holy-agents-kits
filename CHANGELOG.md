@@ -4,6 +4,25 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## Unreleased
+
+> **github-kownledge-helper 安装副本漂移回流** —— self-improvement 流程多日把沉淀直写安装副本
+> （`~/.agents/skills/github-kownledge-helper`），从未进仓；`install --force` 一次即全丢。
+> 按维护纪律（worktree + PR）把全部内容回流母本，并新增演进红线「禁止直写安装副本」。
+
+### 变更
+
+- **`skills/github-kownledge-helper`**：安装副本沉淀回流 ——
+  - SKILL.md：§1 决策表 +4 行（FORK+ADD / 无人值守批量收录 / 每日强一致同步 / 核实外部结论），
+    新增 §1.1 无人值守批量收录·自愈 runner、§1.2 每日强一致同步（均为用户固定要求）
+  - references/workflows.md：+§1.1 FORK+ADD 工作流、§4.1 核实外部结论 / 上游功能状态调查、
+    §4.2 Issue/PR 活跃度审计
+  - references/pitfalls.md：+[015] node 派生 git spawn EPERM、[016] 浅克隆本地历史查询限制、
+    [017] 并行收录进程互踩 manifest
+  - templates/batch-runner.sh 入仓（无人值守批量收录 runner 模板）
+- **references/evolution.md**：§3 升级红线新增「禁止直写安装副本，沉淀必须经 worktree + PR 回流」；
+  §5 演进日志 +1
+
 ## 0.30.4
 
 > **判断栈补上浏览器侧的「取样 + 判定」** —— 社区方案的长处收进我们自己维护的
