@@ -4,25 +4,51 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
-## Unreleased
+## 0.30.6
+
+> **收口两轮外部波次 + 环境型失败沉淀** —— 4 个外部 PR（#171–#174）审查合并（quotePath 缺陷修复 +
+> EXCEPTIONS.md 两次并集解冲突），6 个开放 issue 全清（#158/#166/#167/#168/#169/#170），
+> 开放 issue 与 PR 双清零。
+
+### 变更
 
 > **github-kownledge-helper 安装副本漂移回流** —— self-improvement 流程多日把沉淀直写安装副本
 > （`~/.agents/skills/github-kownledge-helper`），从未进仓；`install --force` 一次即全丢。
 > 按维护纪律（worktree + PR）把全部内容回流母本，并新增演进红线「禁止直写安装副本」。
 
+随本版一并入库的 ghk 漂移回流细则（原 Unreleased，未随 0.30.5 发布）：
+- **`skills/github-kownledge-helper`**：安装副本沉淀回流 ——
+- **references/evolution.md**：§3 升级红线新增「禁止直写安装副本，沉淀必须经 worktree + PR 回流」；
+
+- **skills/gate-craft**：references/casebook.md +案例 16「单跑绿批跑红」的环境型假红——泄入向量
+  （继承 env / 真机配置路径 / 导入期定值常量）+ 结构性隔离修法（conftest 导入期覆盖 + autouse
+  统一改路径常量，不逐用例补 fixture）+ 毒配置真实在场验证法（#166/#168 双案例）
+- **skills/win-shell-craft**：references/pitfalls.md +坑 31——补丁工具对 TEMP 路径半应用
+  （报错但 hunk 已落盘；TEMP 改代码走 PowerShell 行定位手术 + .NET API 绝对路径 + 每步语法验证）
+- **skills/skill-creator-v2**：validate_skill.py 入口 reconfigure(utf-8) 修 cp1252 控制台崩溃（#169）
+- **skills/jev-local-stack**：SKILL.md 240→101 行，细节外迁新 references/usage-playbook.md（#167）
+- **skills/kb-flow**：config --json 用例补 KB_EMBEDDING_MODEL 隔离（#168）
+- **skills/website-helper-skill**：tests/ 增 conftest.py 结构性隔离（#166）
+- **scripts/run-tests.mjs**：批次看门狗改 PER+90s 启动余量（#170）
+- **scripts/gates/rename-sync.mjs**（随 PR #173/#174）：migrated-subtree 子树迁移登记 +
+  core.quotepath=false 修复；EXCEPTIONS.md 新增第三种登记形式
+- **skills/pyramid-orchestration**（随 PR #171）：升格进仓 + Wave-0 审计 17 项落地 + regression-diff.sh
+- **skills/fy-new-api-app-framework / fy-newapi-cli**（随 PR #174）：fork 边界拆分（outfit-demo
+  档案化 + SSOT 口径 + 漂移协调清单）
+- **skills/jev-usage / baidu-netdisk-mcp / git-conflict-craft / human-docs / everything-filesys-index /
+  session-distiller / doc-map-manager / github-issue-loop**（随 PR #172）：金字塔波次 14 票落地
+## 0.30.5
+
+> 冷审发现清零 + github-issue-loop 退出码修复（内容取自发版提交 d8fce5a 的发版清单，
+> 该版发版时漏写本段，随 0.30.6 补记）。
+
 ### 变更
 
-- **`skills/github-kownledge-helper`**：安装副本沉淀回流 ——
-  - SKILL.md：§1 决策表 +4 行（FORK+ADD / 无人值守批量收录 / 每日强一致同步 / 核实外部结论），
-    新增 §1.1 无人值守批量收录·自愈 runner、§1.2 每日强一致同步（均为用户固定要求）
-  - references/workflows.md：+§1.1 FORK+ADD 工作流、§4.1 核实外部结论 / 上游功能状态调查、
-    §4.2 Issue/PR 活跃度审计
-  - references/pitfalls.md：+[015] node 派生 git spawn EPERM、[016] 浅克隆本地历史查询限制、
-    [017] 并行收录进程互踩 manifest
-  - templates/batch-runner.sh 入仓（无人值守批量收录 runner 模板）
-- **references/evolution.md**：§3 升级红线新增「禁止直写安装副本，沉淀必须经 worktree + PR 回流」；
-  §5 演进日志 +1
-
+- **skills/session-distiller**：§8.2a 候选入选硬判据 + 空候选静默（issue #145）
+- **skills/gate-craft**：校准方法论四铁律——文案自足 / 出路实跑下一跳 / 连拦收敛+阈值会话归属 / 遥测分诊（issues #141–#144）
+- **skills/idea-backend**：模板版本钉死改语义钉 + 脚手架写实机版本（issue #138）
+- **scripts/run-tests.mjs**：retry 负载自适应修复（quickTimeoutMs 按实测 spawn 时间自适应）
+- **skills/github-issue-loop**：退出码修复
 ## 0.30.4
 
 > **判断栈补上浏览器侧的「取样 + 判定」** —— 社区方案的长处收进我们自己维护的
