@@ -3,9 +3,8 @@ name: fy-newapi-cli
 description: >-
   Operate a running new-api instance from the terminal with the bundled
   `fy-newapi-cli` admin tool. Use when the user asks to log in to a new-api
-  server, inspect or manage users, channels, API tokens, logs, server
-  options, subscription plans, app products, or OAuth apps, create an API
-  key for an agent, script admin API calls, or
+  server, inspect or manage users, channels, API tokens, logs, or server
+  options, create an API key for an agent, script admin API calls, or
   maintain a new-api deployment without the web dashboard. Also use when a
   task mentions `fy-newapi-cli`, `/cli/authorize`, `~/.fy-newapi-cli/config.json`,
   or a `nap_` personal access token.
@@ -15,9 +14,8 @@ description: >-
 
 `fy-newapi-cli` is a thin HTTP client for the new-api admin API. It never touches
 the database directly and only needs a server URL plus a personal access token
-(PAT). Its source lives in the upstream new-api repo at `cmd/fy-newapi-cli/`
-(not in this skill package); it depends only on the standard
-library and `spf13/cobra`.
+(PAT). This skill covers the generic new-api admin surface; deployment-specific
+extensions are documented by that deployment, not here.
 
 ## Install
 
@@ -25,8 +23,6 @@ library and `spf13/cobra`.
   binary from the package's GitHub release on Windows, macOS, and Linux.
   Installing it as a project dependency also copies the bundled `fy-newapi-cli`
   and `fy-new-api-app-framework` skills to `.agents/skills/` in that project.
-- From source: `go build -o fy-newapi-cli ./cmd/fy-newapi-cli` on macOS/Linux; on
-  Windows the output is `fy-newapi-cli.exe`.
 - PATH (macOS/Linux): if the npm global prefix is not on `PATH`, locate it with
   `npm prefix -g`; the binary is under `<prefix>/bin`.
 
@@ -34,9 +30,8 @@ library and `spf13/cobra`.
 and Linux (no `%APPDATA%` special case). Examples use a POSIX shell; PowerShell
 users pass the same arguments unchanged (`--data` quoting applies).
 
-The server must be the same build that embeds the dashboard, because the login
-flow is served by the web UI. Rebuild and restart the server after changing
-either the frontend or the upstream repo's `controller/cli_auth.go`.
+The login flow is served by the dashboard web UI (`/cli/authorize`), so the
+target server must be a build that embeds the dashboard.
 
 ## Authenticate
 
@@ -74,9 +69,6 @@ channel list | get <id>
 token  list | get <id> | create --name <name> [flags]
 log    list | files | tail <file> | search <keyword>
 option get <key> | update <key>=<value>
-plan   list | create --title <title> | update <id>
-product list | create | update <id> | enable <id> | disable <id> | orders | complete-order <trade_no>
-oauth-app list | get <id> | create | update <id> | delete <id>
 version | self-update [--run]
 api    <METHOD> </path> [--data '<json>' | --data @file.json]
 ```
@@ -105,8 +97,7 @@ are masked. Capture it immediately.
 
 A 403 with `ACCESS_TOKEN_SCOPE_DENIED` means the PAT is valid but under-scoped:
 re-run `auth login` and grant the scope, do not retry. Scope-to-command mapping
-and the preselected set: `references/scopes.md`. `billing:read` / `billing:write`
-are **not** preselected — grant them before using `plan` or `product`.
+and the preselected set: `references/scopes.md`.
 
 ## Safety rules
 
@@ -115,8 +106,8 @@ are **not** preselected — grant them before using `plan` or `product`.
   outside version control.
 - Prefer HTTPS; the token is sent as `Authorization: Bearer <PAT>`.
 - Confirm with the user before destructive or production-wide actions:
-  `option update`, creating/editing channels, deleting tokens,
-  `product complete-order`, and any `api DELETE`/`api PUT`.
+  `option update`, creating/editing channels, deleting tokens, and any
+  `api DELETE`/`api PUT`.
 - Do not bypass the CLI to edit the database, scrape browser cookies, or reuse
   an authorization code. If a scope is missing, re-authorize.
 - Run `auth logout` on shared machines; it removes the active profile only.
@@ -135,8 +126,8 @@ If `auth status` reports `not_logged_in`, run `auth login`. If a call returns
 
 | File | Read when |
 | --- | --- |
-| `references/commands.md` | need an exact flag, a plan/product/oauth-app example, or update semantics |
+| `references/commands.md` | need an exact flag or a worked example |
 | `references/scopes.md` | a call returns 403, or you need to know which scope a command needs |
-| `references/api.md` | the endpoint has no subcommand; OAuth-app raw calls; `self.id` vs `auth.users.id` |
+| `references/api.md` | the endpoint has no subcommand and you need the raw call |
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new
