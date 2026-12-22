@@ -34,8 +34,9 @@
 // 「十二个技能 / 24 个」漂移事故。提案与对抗裁决：.tasks/agent-loop/distill/2026-12-11-{提案,对抗裁决}.md。
 // 自测（真实 git diff，红绿两态）：node scripts/gates/rename-sync.mjs --self-test
 //   ——临时 git 仓造「改名不同步 / 同步 / 整门 SKIP」真实提交，断言 exit 1 / 0 / 0 与段落豁免；
-//   另含子树迁移登记三例：未登记删子树 FAIL（阳性注入证明能失败）/ 迁移路径下旧路径命中仍 FAIL /
-//   登记后删子树 PASS（含兄弟目录同串前缀不排除的陷阱断言）。
+//   另含子树迁移登记五例：未登记删子树 FAIL（阳性注入证明能失败）/ 迁移路径下旧路径命中仍 FAIL /
+//   登记后删子树 PASS（含兄弟目录同串前缀不排除的陷阱断言）；非 ASCII 路径双向（登记排除生效绿 /
+//   旧路径引用报红）——core.quotepath 修复回归闸，2026-12-22。
 //
 // 已知边界：本门只抓「旧名残留」，抓不住「行为断言失实但不点旧名」的文档漂移（如 api.md 曾写的
 // 「EV_STALE_HOURS 超过报 warn」整行无旧名）——那类归审核与声明 ⊇ 实现校验（gate-authoring §九）。
@@ -86,14 +87,22 @@ function readExceptions() {
 
 /** 解析窗口 diff：只减不增的标识符候选 + 被删/改名的旧路径。migratedSubtrees 见头注 §5。 */
 function collectCandidates(range, migratedSubtrees) {
-  const nameStatus = sh("git", ["diff", "--name-status", "-M", range]);
+  // core.quotepath=false（2026-12-22 修复）：git 默认把非 ASCII 路径引号+八进制转义输出，
+  // name-status 的 D/R 旧路径与 --- a/ 前缀解析会拿到 \346... 转义串——残留扫描按字面匹配
+  // 永远打不中真实工作树内容（旧路径残留检查静默假绿），登记路径真包含比较恒 false
+  // （子树登记被静默作废）。显式关掉引号；路径含 " 或控制字符时 git 恒 C 风格转义，
+  // -c 救不了，下面有 fail-closed 兜底报退出码 2，不静默误解析。
+  const nameStatus = sh("git", ["-c", "core.quotepath=false", "diff", "--name-status", "-M", range]);
   if (nameStatus.code !== 0) return { skip: `git diff 失败：${nameStatus.out.trim().slice(0, 120)}` };
   const oldPaths = [];
   for (const line of nameStatus.out.split(/\r?\n/)) {
     const cols = line.split("\t");
-    if ((cols[0] === "D" || /^R\d+/.test(cols[0] || "")) && cols[1]) oldPaths.push(cols[1].replace(/\\/g, "/").replace(/^"|"$/g, ""));
+    if ((cols[0] === "D" || /^R\d+/.test(cols[0] || "")) && cols[1]) {
+      if (/^"/.test(cols[1])) return { fatal: `name-status 输出含引号路径（${cols[1].slice(0, 80)}）——路径含 " 或控制字符时 git 恒 C 风格转义，本门拒绝误解析，退出码 2` };
+      oldPaths.push(cols[1].replace(/\\/g, "/").replace(/^"|"$/g, ""));
+    }
   }
-  const full = sh("git", ["diff", range]);
+  const full = sh("git", ["-c", "core.quotepath=false", "diff", range]);
   if (full.code !== 0) return { skip: `git diff 失败：${full.out.trim().slice(0, 120)}` };
   const addedTokens = new Set();
   const removedByFile = new Map(); // file -> {removed:Set}
@@ -285,6 +294,32 @@ function selfTest() {
     expect("登记后删子树 → exit 0", r.status, 0);
     const outMig3 = (r.stdout || "") + (r.stderr || "");
     cases.push(["兄弟目录同串前缀不排除（排除文件=1）", outMig3.includes("子树迁移排除文件 1"), outMig3.slice(0, 300)]);
+    // 例④⑤（2026-12-22 quotePath 修复配套）：非 ASCII 路径夹具——修复前 git 引号+八进制转义
+    // 使 --- a/ 解析出坏路径（登记恒 false → 中文子树 token 泄成候选）与 name-status 旧路径
+    // 转义串（残留扫描恒打不中 → 旧路径检查假绿）双向失真；修复后两向必须真实工作（④绿⑤红）。
+    put("skills/mig-skill/references/中文目录/旧脚本.py", "import { existsSync } from \"node:fs\";\nexport const zhLegacyToken = () => existsSync(\"x\");\n");
+    put("skills/mig-skill/references/zh-extra.txt", "export const zhExtraUniqueToken123 = 1;\n");
+    git("add", "-A"); git("commit", "-m", "non-ascii fixture");
+    // 例④：登记中文子树后整删（未登记的 zh-extra 同窗删除，保候选 ≥1 以打印排除计数）→ exit 0
+    put("scripts/gates/EXCEPTIONS.md", "# 例外\n\nmigrated-subtree: skills/mig-skill/references/demo-sub3 -> https://example.com/fork-repo\nmigrated-subtree: skills/mig-skill/references/demo-sub2 -> https://example.com/fork-repo\nmigrated-subtree: skills/mig-skill/references/中文目录 -> https://example.com/fork-repo\n");
+    git("rm", "-r", "-q", "skills/mig-skill/references/中文目录");
+    git("rm", "-q", "skills/mig-skill/references/zh-extra.txt");
+    git("add", "-A"); git("commit", "-m", "register zh subtree migration, delete it");
+    r = gate();
+    expect("登记后删非 ASCII 子树 → exit 0", r.status, 0);
+    const outZh1 = (r.stdout || "") + (r.stderr || "");
+    cases.push(["非 ASCII 子树迁移排除生效（排除文件=1）", outZh1.includes("子树迁移排除文件 1"), outZh1.slice(0, 300)]);
+    // 例⑤：另一棵中文子树删除，但旧路径在删除前已被 docs 引用 → 旧路径检查对非 ASCII 照常报红
+    put("skills/mig-skill/references/中文目录2/旧脚本.py", "export const zhTwoToken = 2;\n");
+    put("docs/zh-refs.md", "# 参考\n\n- 详见 skills/mig-skill/references/中文目录2/旧脚本.py。\n");
+    git("add", "-A"); git("commit", "-m", "zh2 fixture with stale-prone doc reference");
+    put("scripts/gates/EXCEPTIONS.md", "# 例外\n\nmigrated-subtree: skills/mig-skill/references/demo-sub3 -> https://example.com/fork-repo\nmigrated-subtree: skills/mig-skill/references/demo-sub2 -> https://example.com/fork-repo\nmigrated-subtree: skills/mig-skill/references/中文目录 -> https://example.com/fork-repo\nmigrated-subtree: skills/mig-skill/references/中文目录2 -> https://example.com/fork-repo\n");
+    git("rm", "-r", "-q", "skills/mig-skill/references/中文目录2");
+    git("add", "-A"); git("commit", "-m", "register zh2 subtree migration, delete it, stale path ref remains");
+    r = gate();
+    expect("旧非 ASCII 路径命中 → exit 1", r.status, 1);
+    const outZh2 = (r.stdout || "") + (r.stderr || "");
+    cases.push(["旧非 ASCII 路径被点名（旧脚本.py）", outZh2.includes("旧脚本.py"), outZh2.slice(0, 300)]);
     // 整门 SKIP
     put("scripts/gates/EXCEPTIONS.md", "# 例外\n\ngate-rename-sync | 2026-12-11 | 自测\n");
     git("add", "-A"); git("commit", "-m", "skip registration");
@@ -334,6 +369,10 @@ function main() {
     process.exit(0);
   }
   const cand = collectCandidates(range, exc.migratedSubtrees);
+  if (cand.fatal) {
+    console.error(`环境错误 ${GATE_ID}：${cand.fatal}`);
+    process.exit(2);
+  }
   if (cand.skip) {
     console.log(`SKIP ${GATE_ID}：${cand.skip}`);
     process.exit(0);
