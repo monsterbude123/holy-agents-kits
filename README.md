@@ -1,6 +1,6 @@
 # holy-agents-kits
 
-> 38 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
+> 39 个可直接加载的 Agent Skill。装完即生效：agent 读 SKILL.md 的 description 判断要不要加载，不需要注册。
 > 一个命令装一个，或一次装多个。
 
 ```bash
@@ -146,6 +146,10 @@ mindmap
       裁决者不等于提出者
       盲区挖掘最高产出
       升版依赖清单防漂移
+    pyramid-orchestration
+      多票 DAG 波次同波零重叠
+      固定角色团队复用与返工归属
+      门禁收口与失败集合差分
     web-harvest
       网页原样搬回本机
       微信文章一等公民
@@ -235,6 +239,7 @@ mindmap
 | `win-shell-craft` | Windows/Git Bash/MSYS 环境跑 agent 任务的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味、printf 与内联脚本转义、usage 切片联动——每条对应真实翻车案例 | 「后台跑测试卡住」「命令挂住」「grep 结果可疑」「脚本转义报错」「Windows 写检查器」 |
 | `gate-craft` | 写检查器/门禁脚本与做代码审计的工程铁律：路径防逃逸真包含、截断视图禁删、活实例探测、selftest 契约、豁免标记双消费者、文档口径四反模式——假阴性比误报贵 | 「写检查器」「门禁脚本」「selftest」「代码审计」「路径防逃逸」「文档口径」 |
 | `adversarial-design-review` | 设计方案/技能/文档的对抗式评审：派红队子代理逐条攻击（任务书工程化：放行禁令/攻击前置/盲区配额）、裁决表定案（裁决者≠提出者）、盲区挖掘；方案升版带依赖章节清单防编辑漂移，AI 评审链要异构 | 「评审架构方案」「方案定稿前审查」「派红队」「方案升版」「对抗评审」 |
+| `pyramid-orchestration` | 金字塔子代理编排：长任务多票施工时主上下文只管 DAG 与门禁——契约先行、同波文件零重叠、固定角色团队复用与返工归属、门禁收口 + 失败集合差分判回归；随附 regression-diff.sh 固化脚本（三态退出码 + 双向自检） | 「把这个长任务拆开派工」「并行施工波次」「这是回归还是既存噪音」「多票编排」 |
 | `kb-distill` | 采集条目蒸馏成 KB 语料：trafilatura 抽正文出 article.md（契约 frontmatter + archive_sha 溯源幂等），assets 随行，图片流文章自动补图集；只做格式归一，与学习解耦 | 「入库知识库」「蒸馏文章」「采集转markdown」「文章入库」 |
 | `kb-rag` | KB 语料语义检索唯一权威（块级召回+标题导航）：双分块（article 按标题、transcript/study-note 按时间窗）、bge 起步可切模型、manifest 幂等增量；search 带 provenance，关键词腿内置（rapidfuzz），--nav 标题级导航 | 「知识库检索」「语义搜索」「kb搜索」「向量检索」 |
 | `kb-mcp` | 知识库 MCP 接口面：kb_search / kb_fetch / kb_stats / kb_list / kb_status / kb_show 六工具薄壳，驻留会话热查询，路径逃逸防护；检索逻辑在 kb-rag、运营逻辑在 kb-flow | 「知识库 MCP」「注册知识库服务器」「kb-mcp」 |
@@ -286,7 +291,7 @@ npx holy-agents-kits install jenkins-cli --force
 
 **卸载**：删除 `~/.agents/skills/<skill-name>` 目录即可。安装器不会写注册表，不会留残留。
 
-## 三十八个技能分别做什么
+## 三十九个技能分别做什么
 ### jev-local-stack —— 决策模型的选型、接入与评测
 
 判断引擎给的是**带校准概率的类型化答案**。这个技能讲三件事：**怎么选一个能接的**（读出方式 / 分布形状 / 题型区分度 / 思考开关）、**怎么用才算高效**（三步自检、三个高频动作的正确顺序）、**达到什么标准才敢让它上生产**（门禁与判断的门槛、命中/误拦/漏放三张数）。
@@ -467,6 +472,12 @@ npx holy-agents-kits install jenkins-cli --force
 
 **边界**：审的是方案/文档，不是代码实现（方案-实现漂移归代码审查）；不质询用户需求本身；规则落盘决策归 vibe-coding-standards。
 
+### pyramid-orchestration —— 金字塔子代理编排
+
+**做什么**：长任务多票施工时主上下文只管 DAG 与门禁——契约先行（派工前定死共享 API 签名/文件清单）、同波并行文件零重叠（附 brief 清单互斥自检命令）、固定角色团队（一个方向一个常驻子代理，返工回原执行者）、末波门禁收口（typecheck/lint/test/失败集合差分四类清单）、批量验证 ≤2 轮。随附 `scripts/regression-diff.sh`：把失败集合差分固化为三态退出码脚本、带双向自检——本技能唯一可机械执行能力。
+
+**边界**：管 `mm-gsd-exec`（单票施工）与 `mm-gsd-verify`（独立验收）之间的派活与波次编排；gaps_found 闭环机制与轮次预算住在 mm-gsd-verify 侧并由那边机器判定，本技能不重复实现；并发上限归宿主 harness 层规定，本技能不设上限；三五张独立小票走轻路径，不起全套仪式。
+
 ### kb-distill —— 采集条目蒸馏成 KB 语料
 
 **做什么**：读 web-harvest 采集条目 → trafilatura 抽正文出 `article.md`（契约 frontmatter + archive_sha 溯源幂等）→ assets 随行、图片引用重写为本地路径；图片流文章自动补图集节。增量扫描有界。
@@ -553,6 +564,7 @@ holy-agents-kits/
 │   ├── win-shell-craft/            SKILL.md + references/（环境坑案例集）
 │   ├── gate-craft/                 SKILL.md + references/（审计翻车案例集）
 │   ├── adversarial-design-review/  SKILL.md + references/（红队任务书模板）
+│   ├── pyramid-orchestration/      SKILL.md + references/ + scripts/（regression-diff.sh + 自检）
 │   ├── kb-distill/                 SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-rag/                     SKILL.md + references/ + scripts/ + tests/ + .env.example
 │   ├── kb-mcp/                     SKILL.md + references/ + scripts/kb_mcp.py + .env.example
@@ -610,7 +622,7 @@ npx holy-agents-kits feedback
 | `everything-filesys-index` | Windows + Node ≥ 20.12（零依赖）；需装 Everything 并开启 HTTP 服务（默认端口 12380，可用 `EV_HOST`/`EV_PORT` 覆盖）；卷容量用 `fs.statfsSync` 读卷元数据，不枚举文件；开了 HTTP 用户名/密码时用 `auth.mjs --set` 写 DPAPI 凭据（明文永不落盘） |
 | `media-study` | 宿主已有的媒体工具（video-agent-kit / video2code / 多模态 ASR / OCR / ffmpeg 降级）；既无 ASR 又无字幕文件时才停下报告 |
 | `kb-distill` · `kb-rag` · `kb-mcp` | Python 环境（`uv run`）；`kb-rag` 与 `kb-mcp` 的检索子进程需装 chromadb 与 sentence-transformers |
-| `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` · `study-plan` · `win-shell-craft` · `gate-craft` · `adversarial-design-review` · `uiux-topology-audit` | 纯方法论/自带脚本技能；死引用/文档底线门禁的脚本模板随 `vibe-coding-standards` 分发，落到项目里再按项目路径改；`codebase-slimming` 的语义判定委托 `vscode-backend`；`uiux-topology-audit` 工具中立，符号级检索由调用方指定语义后端 |
+| `human-docs` · `codebase-slimming` · `session-distiller` · `vibe-coding-standards` · `study-plan` · `win-shell-craft` · `gate-craft` · `adversarial-design-review` · `pyramid-orchestration` · `uiux-topology-audit` | 纯方法论/自带脚本技能；死引用/文档底线门禁的脚本模板随 `vibe-coding-standards` 分发，落到项目里再按项目路径改；`codebase-slimming` 的语义判定委托 `vscode-backend`；`uiux-topology-audit` 工具中立，符号级检索由调用方指定语义后端 |
 
 缺环境时，多数技能仍可先读各自 `references/` 里的做法与排障表；`idea-backend` 没有 IDEA 时同样只能走这条路。
 
