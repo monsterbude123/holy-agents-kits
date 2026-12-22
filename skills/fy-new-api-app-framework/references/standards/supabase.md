@@ -10,8 +10,8 @@ Official docs: [CLI](https://supabase.com/docs/guides/cli) ·
 [Edge Functions](https://supabase.com/docs/guides/functions) ·
 [Next.js SSR auth](https://supabase.com/docs/guides/auth/server-side/nextjs)
 
-Repo background: `../../SKILL.md` (Supabase direct mode),
-`../web/outfit-demo/supabase/migrations/`.
+Repo background: `../../SKILL.md` (Supabase direct mode). Reference migrations:
+archived in this repository's git history — pointer at `../web/outfit-demo/README.md`.
 
 ## 1. CLI Workflow and Migrations
 

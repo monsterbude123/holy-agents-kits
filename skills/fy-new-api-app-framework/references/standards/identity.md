@@ -251,7 +251,8 @@ curl -X DELETE "https://<project>.supabase.co/auth/v1/admin/custom-providers/cus
 
 **RLS**: every business table must have `client_id text not null` and use
 `current_app_client_id()` (security definer function) to isolate rows by
-OAuth app. See `../web/outfit-demo/supabase/migrations/`.
+OAuth app. Reference migrations are archived in this repository's git history — see the
+pointer at `../web/outfit-demo/README.md`.
 
 ### PKCE flow from a Client Component
 
@@ -299,8 +300,9 @@ async function refreshGatewayToken(refreshToken: string): Promise<string> {
 ```
 
 Keep the token in memory (optionally `sessionStorage` keyed by Supabase user
-id), never in `user_metadata`. `../web/outfit-demo/src/lib/gateway-session.ts`
-is the reference implementation and:
+id), never in `user_metadata`. The reference implementation is
+`src/lib/gateway-session.ts` in the git-history-archived reference app (pointer:
+`../web/outfit-demo/README.md`), and it:
 
 | Behavior | Detail |
 |----------|--------|
@@ -340,36 +342,30 @@ The first-owner grant itself is described in `admin-dashboard.md` (section 3.1).
 
 ## 5. Starter template and reference app
 
-`../web/outfit-demo/` is a runnable Next.js App Router app built on the
-starter. It includes a pre-configured Supabase client with OIDC login,
-`src/lib/gateway-session.ts` for token refresh, `src/lib/gateway.ts` for AI relay
-calls (streaming + non-streaming, 401 retry), `supabase/migrations/` with RLS,
-`current_app_client_id()`, and seed data, plus the `user-sync` Edge Function.
+A runnable reference app (Next.js App Router, Supabase direct mode, Ant Design
+admin console) is archived in this repository's git history: it was removed
+from the working tree and the complete snapshot lives in git history — there is
+no separate repository and no new maintenance surface. The pointer file with
+the archive commit and restore command is `../web/outfit-demo/README.md`. It includes a pre-configured Supabase client
+with OIDC login,
+`src/lib/gateway-session.ts` for token refresh, `src/lib/gateway.ts` for AI
+relay calls (streaming + non-streaming, 401 retry), Supabase migrations with
+RLS and `current_app_client_id()`, seed data, plus the `user-sync` Edge
+Function.
 
-| Route | Shows |
-|-------|-------|
-| `/login` | "Sign in with new-api" entry point |
-| `/auth/callback` | Completes the Supabase session after the gateway redirect |
-| `/` | AI outfit generation: business-table multi-select + streaming AI call + write-back to `ai_generations` |
-| `/wardrobe` | PostgREST read with category filter, RLS isolation by `client_id` + `auth.uid()` |
-| `/history` | Previous `ai_generations` records |
-| `/profile` | Gateway user, quota, and account entry points |
-
-Copy it, fill `.env.local`, and run:
+Restore it and run (from repo root; archive commit sha per the pointer file):
 
 ```bash
-cp -r references/web/outfit-demo my-app
+git checkout <archive-sha> -- skills/fy-new-api-app-framework/references/web/outfit-demo/
+cp -r skills/fy-new-api-app-framework/references/web/outfit-demo my-app
 cd my-app
-cp .env.example .env.local   # Supabase values are pre-filled; set NEXT_PUBLIC_GATEWAY_*
 bun install
+# 按恢复出的应用 README 的 Environment Variables 表填写 .env.local
 bun run dev
 bun run build                # verify the production build before deploying
 ```
 
-The bare scaffold is `templates/supabase-app-starter/`; the demo's Supabase
-project already has the schema and seed data applied, so the wardrobe page
-renders 8 official outfits after login. Local verification symptoms and fixes are
-tabulated in `local-acceptance.md`.
+Local verification symptoms and fixes are tabulated in `local-acceptance.md`.
 
 ## 6. Handle logout
 

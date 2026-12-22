@@ -73,7 +73,7 @@ my-app/
 └─ public/ · .env.example · next.config.ts · package.json · tsconfig.json
 ```
 
-`src/lib/supabase/client.ts` uses only the anon/publishable key and is safe in the browser; `server.ts` reads cookies and still uses the anon key unless a route explicitly needs elevated privileges. The `service_role` / secret key is imported only by trusted server code or an Edge Function, never by a Client Component and never with a `NEXT_PUBLIC_` prefix. Business data access goes through Supabase + RLS; if you choose a BFF instead, business tables can live in your own database, but the identity and billing chapters still apply. The runnable reference app follows this layout, with the consumer routes under `(consumer)` route groups and an `admin/` tree for the Ant Design console; see `references/web/outfit-demo/README.md`.
+`src/lib/supabase/client.ts` uses only the anon/publishable key and is safe in the browser; `server.ts` reads cookies and still uses the anon key unless a route explicitly needs elevated privileges. The `service_role` / secret key is imported only by trusted server code or an Edge Function, never by a Client Component and never with a `NEXT_PUBLIC_` prefix. Business data access goes through Supabase + RLS; if you choose a BFF instead, business tables can live in your own database, but the identity and billing chapters still apply. The runnable reference app follows this layout, with the consumer routes under `(consumer)` route groups and an `admin/` tree for the Ant Design console; it is archived in this repository's git history — see the pointer at `references/web/outfit-demo/README.md`.
 
 ## Step 4: Users, Quota, and Payments — endpoint contracts
 
