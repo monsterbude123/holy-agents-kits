@@ -45,7 +45,8 @@ provider's `provider_token`. After one hour every direct AI call would fail with
 Refresh is also the recovery path for a relay `401`: retry once with a fresh
 token, never loop. In BFF mode, `oauthClient.refreshToken(session.refreshToken)`
 returns the rotated pair; store it in place of the old tokens.
-`../web/outfit-demo/src/lib/gateway-session.ts` is the reference implementation.
+The reference implementation is `src/lib/gateway-session.ts` in the git-history-archived
+reference app (pointer: `../web/outfit-demo/README.md`).
 
 When the user logs out of new-api or changes their password, all their tokens
 are immediately invalidated. Handle `401` by re-authenticating; do not keep
