@@ -18,6 +18,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+# cp1252 控制台兜底（issue #169）：Windows 控制台默认按 ANSI 代码页编码 stdout 时，
+# print 含中文的校验报告直接 UnicodeEncodeError 崩溃（pyramid-wave 波 5 个独立观察 + 主上下文
+# 复现：加 PYTHONUTF8=1 即绿 → 纯输出编码问题）。入口强制 UTF-8、不可转字符 replace 容错——
+# 裸跑必绿，不再要求每个调用方自带环境变量。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
+
 from skill_schema import (  # noqa: E402
     DEFAULT_SKILL_MD_MAX_LINES,
     discover_skill_dirs,
