@@ -74,9 +74,11 @@ describe('kb-flow 门面', () => {
   });
 
   it('config --json：全链配置、来源层级与存储目标一次列清', () => {
+    const env = { ...process.env, KB_PYTHON: 'C:/x/python.exe', STORAGE_TARGET_MINIO: 'minio:gss-backup/kb' };
+    delete env.KB_EMBEDDING_MODEL; // 测试隔离（issue #168）：真机用户级设了该键会泄入 spawn env，「未设键标注默认值」假红——显式删掉保断言确定性
     const r = spawnSync(process.execPath, [KB_MJS, 'config', '--json'], {
       encoding: 'utf-8',
-      env: { ...process.env, KB_PYTHON: 'C:/x/python.exe', STORAGE_TARGET_MINIO: 'minio:gss-backup/kb' },
+      env,
     });
     assert.equal(r.status, 0);
     const line = r.stdout.split('\n').filter((l) => l.trim().startsWith('{')).pop();
