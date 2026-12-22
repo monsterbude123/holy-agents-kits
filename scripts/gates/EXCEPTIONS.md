@@ -29,6 +29,12 @@ except-dead-refs: .agents/.env
 # **扫描面白名单**而非 token 豁免，内置在 rename-sync.mjs 的 EXCLUDE 正则（头注 §3）——
 # except- 只认全等 token，此处不登记假 token；旧名 token 级豁免仍用 except-rename-sync: <token>。
 
+# 2026-12-22 issue #151 配套改名豁免：jev-usage 批量核验驱动的旧常量 CRITERIA 在内核同构
+# 重构中拆分为 RELATION_CRITERIA / SUBJECT_CRITERIA（jev-usage 内裸 token 零残留，改名完整）。
+# rename-sync 残留扫描为子串匹配，新常量自身与 jev-bench.py 既有的 REL_CRITERIA（独立标识符，
+# 非本次改名产物、票面范围外）全部构成误报——按门禁阻断文案给出的协议登记 token 豁免。
+except-rename-sync: CRITERIA
+
 ### 机器路径族的豁免走行内标记（不登记在本文件）
 
 `check-doc-hygiene.sh`（human-docs）与 `validate_skill.py` 的 forbid_windows_paths 共用
