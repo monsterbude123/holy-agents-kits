@@ -68,7 +68,7 @@ node "$SK/scripts/model-backup.mjs" migrate --root=<库> --role=llm --include=gg
 | `--role` | 强制角色，覆盖自动判定 |
 | `--include` | 只处理路径里含该关键字的模型 |
 | `--limit` | 只处理前 N 个 |
-| `--password` | zip 口令，默认 `MODEL_BACKUP_PASSWORD`（默认 `ai123456`） |
+| `--password` | zip 口令，默认 `MODEL_BACKUP_PASSWORD`（默认 `ai123456`，**大小写敏感**） |
 | `--keep-packs` | 上传完**不删**本地暂存包（默认删，原件始终不动） |
 | `--dry-run` | 只列计划 |
 

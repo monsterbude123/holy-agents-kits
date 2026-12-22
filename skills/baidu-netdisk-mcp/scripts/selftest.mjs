@@ -537,5 +537,29 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   eq('prune 清单：文件不存在不入列', collectPruneTargets(models, null, () => false).length, 0);
 }
 
+// ---- ledger.mjs：modelCandidates 模糊候选（#165 现象 3：台账未命中报错回显候选，「路径传错」与「数据缺失」一眼可分） ----
+{
+  const { modelCandidates } = await import('./ledger.mjs');
+  const keys = [
+    '/apps/bdpan/model-backup/llm/foo-v3.safetensors',
+    '/apps/bdpan/model-backup/llm/bar-v1.safetensors',
+    '/apps/bdpan/model-backup/diffusion/baz.safetensors',
+  ];
+  // 截断路径形态（Start-Process 按空格切 arguments）：包含命中，完整键回第一候选
+  eq('候选：截断路径 → 包含命中的完整键居首',
+    modelCandidates('/apps/bdpan/model-backup/llm/foo', keys)[0],
+    '/apps/bdpan/model-backup/llm/foo-v3.safetensors');
+  eq('候选：大小写差异不影响命中（Windows 路径大小写不敏感）',
+    modelCandidates('/APPS/BDPAN/MODEL-BACKUP/LLM/FOO-V3.SAFETENSORS', keys)[0],
+    '/apps/bdpan/model-backup/llm/foo-v3.safetensors');
+  eq('候选：同目录键可进候选',
+    modelCandidates('/apps/bdpan/model-backup/llm/other', keys).includes('/apps/bdpan/model-backup/llm/bar-v1.safetensors'), true);
+  eq('候选：完全无关目标 → 空（只回相关候选，不拿全台账刷屏）', modelCandidates('/zzz/nope', keys).length, 0);
+  eq('候选：limit 截断生效', modelCandidates('/apps/bdpan/model-backup/llm/', keys, 2).length, 2);
+  eq('候选：精确命中回自身（居首）', modelCandidates(keys[1], keys)[0], keys[1]);
+  eq('候选：空 target → 空', modelCandidates('', keys).length, 0);
+  eq('候选：空 keys → 空', modelCandidates('/apps/x', []).length, 0);
+}
+
 console.log(`${failed ? 'FAIL' : 'OK'}：${passed} 通过，${failed} 失败`);
 process.exit(failed ? 1 : 0);

@@ -106,3 +106,32 @@ export function collectCoverageGaps(models, modelFilter, listDir) {
   }
   return gaps;
 }
+
+// #165 现象 3：台账键未命中时的模糊候选——「台账里没有这个模型」在台账真没有与
+// 调用方路径被截断（如 PowerShell Start-Process -ArgumentList 按空格切参数）两种
+// 情形下都会出现，候选让「路径传错」与「数据缺失」一眼可分。打分：双向包含=100；
+// 否则公共前缀字符数（≥8 才计——只共享盘符/根斜杠视为无关，不进候选）；
+// 同 basename +50。只回 score>0 的键，按分数降序（同分按字典序，保证确定性），取前 limit 条。
+export function modelCandidates(target, keys, limit = 5) {
+  const MIN_PREFIX = 8;
+  const t = String(target || '').toLowerCase();
+  if (!t) return [];
+  const scored = [];
+  for (const k of keys || []) {
+    const kk = String(k || '').toLowerCase();
+    if (!kk) continue;
+    let score = 0;
+    if (kk.includes(t) || t.includes(kk)) score = 100;
+    else {
+      let i = 0; const n = Math.min(t.length, kk.length);
+      while (i < n && t[i] === kk[i]) i++;
+      score = i >= MIN_PREFIX ? i : 0;
+    }
+    const tb = t.split(/[\\/]/).pop();
+    const kb = kk.split(/[\\/]/).pop();
+    if (tb && kb && tb === kb) score += 50;
+    if (score > 0) scored.push({ k: String(k), score });
+  }
+  scored.sort((a, b) => b.score - a.score || (a.k < b.k ? -1 : (a.k > b.k ? 1 : 0)));
+  return scored.slice(0, Math.max(0, limit)).map((x) => x.k);
+}
