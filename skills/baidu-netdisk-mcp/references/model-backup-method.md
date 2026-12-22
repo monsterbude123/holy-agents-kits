@@ -24,6 +24,12 @@
 
 排除：`.` 开头的隐藏文件、`*.tmp.part0`（未下完的残片）、`.metadata-only/` 目录。
 
+**同前缀 ≠ 附件**：上面的附件规则只认扩展名白名单，同前缀但其它扩展名的文件
+（`X.preview.*.mp4` 预览视频、`X.safetensors.sha256` 旁注、多档预览等）**不会进包**，
+网盘上没有它们的副本。所以**不要按模型目录整目录清空**——目录里剩下的不都是「已备份的」，
+整目录清空会把这些漏网文件永久删掉。删除只走 `prune-local.mjs`（只删台账包覆盖的文件，
+并把未进包的同前缀文件显式报告出来，见 [model-migration.md](model-migration.md)「完整闭环」）。
+
 ## 目录与命名约定
 
 | 用途 | 位置 |
@@ -130,6 +136,9 @@ exec "$(cygpath -u "$(printenv 'ProgramFiles(x86)')")/GnuWin32/bin/zip.exe" "$@"
   别自己枚举文件累加（深层树上少算一半）。见 `dirsize.md`。
 - bdpan 只能操作 `/apps/bdpan/` 目录；命令必须带
   `--agentname / --session-id / --auth-flow cli / --skill-name baidu-drive / --skill-version`。
+- **台账 `verified: skipped` ≠ 校验通过**：>1GB 的包 migrate 会跳过本地 `unzip -t`
+  （`VERIFY_MAX`，大包解密一轮要十几分钟），记的是 `skipped` —— 只表示「没跑」，不表示「通过」。
+  要确认大包真能解开、可还原，得实跑一次 `restore-check.mjs`。
 
 ## 还原流程（灾备）
 
