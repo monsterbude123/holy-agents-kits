@@ -105,7 +105,7 @@ node "$HOME/.agents/skills/jev-usage/scripts/jev-verify-batch.mjs" claims.json
 
 改完驱动先跑它自己的自检（起本地假 shim，不打真实裁判）：`node --test "$HOME/.agents/skills/jev-usage/scripts/test/jev-verify-batch.test.mjs"`。
 
-入参 `claims.json` = `[{ id, claim, evidence }]`；出参 `{ rows: [{ id, verdict, probabilities, confidence }], meta, usage }`。底层打 `POST http://127.0.0.1:8917/`，body `{ state: { content: "<逐条 claim+evidence>" }, questions: { id: { type: "choice", criteria: { supports, contradicts, says_nothing } } } }` —— 与 MCP 工具层最终发出的请求**同构**（可在 shim 的审计日志里逐条核对）。
+入参 `claims.json` = `[{ id?, claim, evidence }]`（id 可省，缺省按内核 fallback 生成 `claim<序号>`；id 必须唯一）。驱动**逐声明各发一次请求**（顺序执行），每次请求与内核 `jev_verify` 的单声明形态同构：打 `POST http://127.0.0.1:8917/`，body `{ state: { purpose, claims: [本条声明], evidence: [本条声明的证据] }, questions: { relation_<id>: choice（supports/contradicts/says_nothing 三档判据）, subject_<id>: noul（同题判断） } }` —— 题面按内核惯例写 `claims[i]`，判据文本与判定合成（含同题降级规则）逐字取自内核，可在 shim 的审计日志里逐条核对。出参 `{ rows: [{ index, id, claim, verdict, probabilities, confidence, same_subject }], meta, usage }`：verdict 与工具层一致（verified / contradicted / unsupported），`index`/`id` 保证 1:1 映射回输入声明；relation 答案缺失或畸形 → `unknown` + `invalid_response`（fail closed，绝不冒充判定），请求失败 → `request_failed`；**任一条 unknown 则退出码 1**（批量产出不可用结果不得冒充成功）。
 
 ### 两条硬要求（两种路径都一样）
 
@@ -114,7 +114,7 @@ node "$HOME/.agents/skills/jev-usage/scripts/jev-verify-batch.mjs" claims.json
 
 ### 读结果
 
-`probabilities.supports` 与 `confidence` 都要看；`shim_meta.mode` 若是 `knowledge-prior`（无证据）一律当线索不当事实；`fallback_defaults>0` 该批判存疑。
+`probabilities.supports` 与 `confidence` 都要看；mode 若是 `knowledge-prior`（无证据；工具层在 `shim_meta`、驱动在 `meta.modes`）一律当线索不当事实；`fallback_defaults>0`（驱动 `meta` 汇总）该批判存疑。
 
 **边界**：决策模型只判「证据是否支持这条声明」，**不判架构取舍**（哪个修法更对、要不要改判据）。取舍仍归主模型/人。子代理留给**语义判断**（拆票切得对不对、action 是不是正确修法、covers 有没有虚认领）。
 
