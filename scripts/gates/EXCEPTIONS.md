@@ -29,6 +29,13 @@ except-dead-refs: .agents/.env
 # **扫描面白名单**而非 token 豁免，内置在 rename-sync.mjs 的 EXCLUDE 正则（头注 §3）——
 # except- 只认全等 token，此处不登记假 token；旧名 token 级豁免仍用 except-rename-sync: <token>。
 
+# pyramid-orchestration M-7 双源收敛（2026-12-22，窗口 9fa5573..b5ee495 误报裁决）：
+# task_append / session_send 是宿主工具名，规则本体从 SKILL.md 收敛到
+# references/role-reuse.md 唯一落点后，role-reuse.md §5/§7 的 4 处命中是**现行机制
+# 说明**而非改名旧名残留。按本文件协议登记单 token 豁免（全等匹配，不扩大扫描面）。
+except-rename-sync: task_append
+except-rename-sync: session_send
+
 ### 机器路径族的豁免走行内标记（不登记在本文件）
 
 `check-doc-hygiene.sh`（human-docs）与 `validate_skill.py` 的 forbid_windows_paths 共用
