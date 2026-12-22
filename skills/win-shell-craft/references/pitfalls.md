@@ -363,3 +363,18 @@ isError 过滤会漏近一半）：
   或改用不带来行号的读取通道。
 - **教训**：与案例 24 同族——工具输出与文件原文之间总隔着一层（控制台有展示偏差、read 有
   行号前缀）；「从工具输出抄来的脚本」第一跑就 SyntaxError 时，先查前缀，别查逻辑。
+
+
+## 31 Edit/apply 类补丁工具对 TEMP 路径半应用：报错但 hunk 已落盘（2026-12-22 实战）
+
+- **当时以为**：编辑工具报错（artifact_reference_invalid）= 这次编辑没生效，换个姿势重试即可。
+- **实际是**：对 TEMP 下的 git worktree 文件用 Edit/apply_patch，工具报错但**部分 hunk 已经
+  写进文件**——`if (...) oldPaths.push(...)` 单行体被改成开了大括号没有闭合的坏结构，
+  后续全量替换全部 ABORT，语法错误要到 `node --check` 才暴露。TEMP 路径不在工具的
+  可编辑白名单里，白名单校验与落盘的先后顺序不保证原子。
+- **教训**：TEMP/worktree 路径改代码**一律 PowerShell 行定位手术**（`-split "`n"` 定行号、
+  数组拼接重组、锚点 `-match` 计数守卫，命中多行就 ABORT）；.NET API（`[System.IO.File]`）
+  必须用**绝对路径**——它用进程 CWD 而不是 PowerShell 当前位置，`Set-Location` 后相对
+  路径照样炸；每步改完 `node --check` / `python -c "import ast..."` 立刻验语法；工具报错后
+  **先核对文件现状**（rg 定位 hunk 是否已落盘）再决定重试还是 `git checkout --` 复原，
+  不盲信「报错 = 没生效」。
