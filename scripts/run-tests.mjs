@@ -39,9 +39,11 @@ const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
 const supportsTestTimeout = nodeMajor > 20 || (nodeMajor === 20 && nodeMinor >= 11);
 const PER_TEST_TIMEOUT_MS = 120_000;
 // 批次看门狗：整批卡死时的兜底（实测正常整批 ~25s）。
-// 2 分钟 = 正常值的 5 倍余量；再长就变成「门禁死卡十分钟、最后只报一句失败」的形态
+// PER+90s（issue #170 修复）：单用例上限本身就是 PER（--test-timeout），批超时若 ≤ PER，
+// 一个跑得慢但合法的用例会把整批一起杀掉——启动/调度开销毫无余量（不变量警告实锤）。
+// 180s = 正常整批的 7 倍；再长就变成「门禁死卡十分钟、最后只报一句失败」的形态
 //（ai-short-studio-monster-2 的同款教训：反馈卡住十分钟纯属浪费生命）。
-const BATCH_TIMEOUT_MS = 2 * 60_000;
+const BATCH_TIMEOUT_MS = PER_TEST_TIMEOUT_MS + 90_000;
 
 const nodeArgs = supportsTestTimeout ? ["--test", `--test-timeout=${PER_TEST_TIMEOUT_MS}`,] : ["--test"];
 
