@@ -118,3 +118,26 @@ it again."），stash@{0} 仍是唯一回退点。
 3. **数据文件分歧拿中间 dump 当恢复源**：JSON locale 值被污染后，拿中间 dump 修会二次污染
    （路径错位/过期内容）；`git merge-file -p ours base theirs` 从三个 git 对象直接重建，判定基准
    用 merge-base 不用对侧（己方 ≡ base ⇒ 对侧胜；己方 ≠ base ⇒ 己方刻意改过）。
+
+## 案例八：批量解完 ≠ 解完——被解文件逐个语义断言（→ 第 3 步批量解完后的语义断言）
+
+来源：2026-12-19/20 大分支合并会话。批量解完冲突、`git diff --check` 冲突标记归零后，
+两类被解文件仍各要一次语义断言才算解完：
+
+- **没有测试 → 针对性形态复核**：`web/build/resilient-preload.ts`——本地宽松正则版是 fork
+  严格字面量版的**匹配超集**，用真实 Vite 8.1.5 的 source 形态与 Bun 序列化形态两种形态
+  复核（正例 + 反例各一）后才敢选边。
+- **有测试 → 解完即跑**：同批 `backend/internal/database/migrations.go` 的迁移号冲突，
+  解完后靠 `go test ./internal/database/ -run TestForkHistory` 语义断言确认。
+
+**教训**：marker 归零只证明文本碰撞解了；合并后的形态对不对，要断言过才算。
+
+## 案例九：合并提交里手写行的来源——`git show <merge> --cc` 逐行说明（→ 第 5 步收尾）
+
+同一会话（2026-12-19/20）：合并提交 `639a0b5c3` 的 `backend/internal/database/migrations.go`
+有两行被 `--cc` 标 `++`（与两个亲代都不同 = 解算时手写）：`CurrentSchemaVersion = 134`
+与 `v134`。
+
+`--cc`（combined diff）只显示与**两个亲代都不同**的行——这些行是解冲突时手写的，每行都要
+能回答「为什么合并器要人写这一行」。后续账本改写工作全靠这两行的来源说明避免误覆盖：
+没有来源说明，后人分不清「合并时手写」与「后续改动引入」。

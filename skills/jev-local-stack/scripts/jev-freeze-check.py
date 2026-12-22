@@ -1,7 +1,10 @@
 # jev-freeze-check: jev-local 判断栈的「生产面一致性与健康」门禁。
 # 生产面唯一真相源 = ZCode config.json → mcp.servers.jev-local.env。
-# 核对三处是否与之一致：运行中的 shim（model / upstream）、config 内部（JEV_MCP_MODEL）、
-# LM Studio 驻留模型（上游为 LM Studio 时：config 指定的模型必须已驻留）。
+# 核对这几处是否与之一致/存活：运行中的 shim（model / upstream）、config 内部（JEV_MCP_MODEL）、
+# LM Studio 驻留模型（上游为 LM Studio 时：config 指定的模型必须已驻留）、
+# command / args 路径存活（issue #151：冻结声明指向已删除目录（如被移除的 nvm 安装目录）时，
+# 会话内 jev 工具全部不可用，而 model/upstream 核对发现不了 —— 绝对路径不存在判 FAIL；
+# 裸 command 不在 PATH 判 WARN，宿主实际启动环境可能不同）。
 # 健康项（只读取数，不改任何状态；显存量法在 jev_hostops.py）：
 #   显存溢出  模型引擎（llama-server）放进共享内存的量 > 1024 MiB → FAIL（缓存溢出到系统内存：推理变慢，并可能拖垮桌面；
 #             正常进程的共享内存只有几十 MiB）
@@ -229,6 +232,41 @@ def wait_until(fn, timeout):
     return fn()
 
 
+def command_path_rows(srv):
+    """command / args 路径存活（issue #151）：冻结声明指向已删除的目录（如被移除的 nvm 安装目录）时，
+    会话内 jev 工具全部不可用，而 model / upstream 核对发现不了。只核对确定是路径的条目：
+    绝对路径直接查文件存在，缺了判 FAIL；裸 command 名按本 shell 的 PATH 解析，找不到判 WARN
+    （宿主实际启动环境可能与本 shell 不同）；相对路径不核对（宿主 cwd 未知）；
+    args 里以 '-' 开头的是旗标不是路径，跳过。"""
+    rows = []
+    cmd = str(srv.get("command") or "").strip()
+    if not cmd:
+        rows.append(("FAIL", "config", "config：mcp.servers.jev-local.command 缺失"))
+    elif os.path.isabs(cmd):
+        if os.path.isfile(cmd):
+            rows.append((" OK ", "config", "config：command 路径存在：%s" % cmd))
+        else:
+            rows.append(("FAIL", "config", "config：command 路径不存在：%s —— 冻结声明指向已删除的路径，"
+                         "会话内 jev 工具会全部不可用；改 config（先备份）再重开宿主会话" % cmd))
+    else:
+        exe = shutil.which(cmd)
+        if exe:
+            rows.append((" OK ", "config", "config：command %s 在 PATH 可解析（%s）" % (cmd, exe)))
+        else:
+            rows.append(("WARN", "config", "config：command %s 不在本 shell 的 PATH —— 宿主实际启动环境可能不同；"
+                         "若会话内 jev 工具不可用，先查这一项" % cmd))
+    for a in srv.get("args") or []:
+        s = str(a)
+        if s.startswith("-") or not os.path.isabs(s):
+            continue
+        if os.path.isfile(s):
+            rows.append((" OK ", "config", "config：args 路径存在：%s" % s))
+        else:
+            rows.append(("FAIL", "config", "config：args 路径不存在：%s —— 冻结声明指向已删除的路径，"
+                         "会话内 jev 工具会全部不可用；改 config（先备份）再重开宿主会话" % s))
+    return rows
+
+
 def shim_path(srv):
     """shim 脚本 = config 的 args[0]（launcher）同目录下的 jev-shim.mjs；找不到返回空串。"""
     args = srv.get("args") or []
@@ -441,6 +479,20 @@ def self_test():
     expect("is_direct 回环+他端口→直连", is_direct("http://127.0.0.1:9999/", {}), True)
     expect("is_direct 非回环→直连", is_direct("http://10.0.0.8:8000/v1/systemone", {}), True)
 
+    # command / args 路径存活（issue #151）：绝对路径查存在；'-' 开头 args 是旗标跳过；
+    # 裸 command 用不存在的名字断言 WARN 分支（不依赖宿主 PATH 里恰好有什么）
+    with tempfile.TemporaryDirectory() as td_paths:
+        good = os.path.join(td_paths, "launcher.mjs")
+        with open(good, "w", encoding="utf-8") as fh:
+            fh.write("// selftest stub\n")
+        r = command_path_rows({"command": sys.executable, "args": [good]})
+        expect("路径存活：command+args 绝对路径存在 → 全 OK", [s for s, _, _ in r], [" OK ", " OK "])
+        r = command_path_rows({"command": os.path.join(td_paths, "gone.exe"), "args": [os.path.join(td_paths, "gone.mjs")]})
+        expect("路径存活：已删除目录的绝对路径 → FAIL（command+args 各一条）", [s for s, _, _ in r], ["FAIL", "FAIL"])
+        r = command_path_rows({"command": "jev-selftest-no-such-binary", "args": ["--flag", os.path.join(td_paths, "gone.mjs")]})
+        expect("路径存活：裸 command 不在 PATH → WARN；'-' args 跳过；缺失 args 路径 → FAIL",
+               [s for s, _, _ in r], ["WARN", "FAIL"])
+
     class Handler(BaseHTTPRequestHandler):
         mode = "ok"
 
@@ -599,6 +651,7 @@ def main():
     model, upstream = env.get("JEV_SHIM_MODEL"), env.get("JEV_SHIM_UPSTREAM")
     if not model or not upstream:
         rows.append(("FAIL", "config", "config：JEV_SHIM_MODEL / JEV_SHIM_UPSTREAM 缺失"))
+    rows.extend(command_path_rows(srv))
     prob = ctx_problem(env)
     if prob:
         rows.append(("FAIL", "config", "config：%s —— 改成如 32768 的正整数，或删掉这个键" % prob))

@@ -89,6 +89,10 @@ requires-optional: [git-selective-branch-sync]
    二次污染）：用 `git merge-file -p ours base theirs` 从三个 git 对象确定性重建；修分歧的判定基准是
    **merge-base 不是对侧**——己方值 ≡ base ⇒ 己方没动过、对侧改动胜；己方值 ≠ base ⇒ 己方刻意改过，
    保留并确认对侧新值是否也要并入。
+   **批量解完后的语义断言**——逐文件解完冲突、`git diff --check` 冲突标记归零 ≠ 解完：marker 清零
+   只证明文本碰撞解了，不证明合并后的形态对。每个被解文件做一次语义断言：有测试/校验的，解完即跑；
+   没有的，至少做一次针对性形态复核（正例 + 反例各一）才算解完（实测 →
+   [real-cases.md](references/real-cases.md) 案例八）。
 
 4. **跑项目自动检查** —— 先摸清项目有哪些自动检查，按典型顺序跑：typecheck → tests → format；
    修掉合并弄坏的东西。冲突解完 ≠ 合并解完，检查绿了才算。
@@ -101,5 +105,8 @@ requires-optional: [git-selective-branch-sync]
 
 5. **收尾** —— 全部暂存并提交（merge）；rebase 则 `git rebase --continue` 续跑，
    直到所有提交重放完毕，不把半截状态留给人。
+   **手写行溯源（`git show <merge> --cc`）**：combined diff 只显示与**两个亲代都不同**的行——
+   这些行就是解算时手写的，每行都要能回答「为什么合并器要人写这一行」；来源说明是后续改动
+   （如账本改写）避免误覆盖的依据（实测 → [real-cases.md](references/real-cases.md) 案例九）。
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new

@@ -99,7 +99,10 @@ ORDER BY m.time_created DESC;
 ## 五、MiniMax Code 宿主语料（#135，2026-12-12 实测）
 
 **真源**：`~/.minimax/v2/sessions/<YYYY>/<MM>/<DD>/<HH-MM-SS-session_*>/messages.jsonl`，
-每行一个 JSON 对象。无 `db.sqlite`，`scripts/extract_signals.py`（§二/§三的 SQL 口径）**对本宿主不适用**。
+每行一个 JSON 对象。无 `db.sqlite`（§二/§三的 SQL 口径对本宿主不适用）；
+`scripts/extract_signals.py` 走 `--sessions-dir <会话目录根>` 适配本宿主（issue #150）：
+递归发现 messages.jsonl 与 snapshots/g\*.jsonl 代际快照，全代际并集 + `message_id` 去重，
+口径与摘要字段见本节末尾「代际快照」段。
 
 ```json
 {
@@ -130,3 +133,28 @@ ORDER BY m.time_created DESC;
 - 一个族内多个子型**各自独立计数**；「同一错 ≥3 次」按独立日 + 独立根因；
 - 目录路径日期过滤后为空就是**空语料**，必须报警，不是「无重复错误」；
 - 窗口内仍有会话在写，数字是扫描时点快照（只增不减），报数必须带快照时刻。
+
+**代际快照（snapshots/g\*.jsonl，#154 实测 2026-12-20）**：
+
+- 每个代际是**互不重叠的时间切片**，不是同一份会话的累积重写：逐代 first/last 时间戳首尾相接
+  （如 g0 收 02:56Z、g1 起 02:56Z）。实测 20 个代际 g0…g19，跨代重复的 `message_id` 仅 **2** 个，
+  `messages.jsonl`（49 行）与快照 **0** 重叠。
+- ⇒ 合并方式 = **全代际并集 + 按 `message_id` 去重 + 按 timestamp 切窗**，不要按「读最新一代」取——
+  实测只读 g18 得 351 条，正确窗口去重后是 **1575** 条；只读最新一代会丢掉绝大部分语料。
+- 切窗前**先逐代测 first/last 时间戳**，确认代际是**切片还是累积**，再决定合并方式（不要按直觉合并）。
+- **时间戳切窗口径**：`messages.jsonl` 行内无时间戳——日期从目录路径 `<YYYY>/<MM>/<DD>/<HH-MM-SS-session_*>`
+  取；`g*.jsonl` 行带可解析时间戳（毫秒/秒 epoch 或 ISO 8601），用它们切窗；无时间戳的行回退目录日期
+  并注明（摘要里的 `snapshot_rows_using_dir_date` / `rows_without_date` 计数）。
+
+`scripts/extract_signals.py --sessions-dir <会话目录根>` 已内置该口径：递归发现 messages.jsonl 与全部
+g\*.jsonl、全代际并集 + `message_id` 去重、`--since/--until` 横跨全部代际、失败原因只取错误信封首部、
+样板句不计、自回显按 `--exclude-echo` 文件名模式剔除；摘要注明输入路径、口径（MCode-message-stream）、
+合并代际数、去重统计与扫描时点快照时间（#150/#154）。
+
+**宿主环境坑（#154 实测，各撞一次）**：
+
+1. **整读被拦**：一次读取该目录下 10 MB 的快照会触发「已拦截大文件整读」；**分段只读**（limit ≈ 30–45 行/次）可过。
+2. **运行中 App 的会话状态目录不可写**：命令或脚本里同时出现该路径与写文件动作 ⇒ 被权限门禁拦
+   （连 `Copy-Item` 纯拷贝也被拦），提示语只允许「**先复制出来再扫**」。
+3. **`grep`/`rg` 对该目录返回空**：默认忽略规则把会话状态目录排除 ⇒ 内容搜索工具不能用来做计数；
+   改用 `Select-String` / `[IO.File]::ReadAllLines` 逐行计数。

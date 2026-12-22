@@ -39,7 +39,7 @@ from kbchunk import (  # noqa: E402
 
 VERSION = "0.1.0"
 COLLECTION = "kb_chunks"
-SKIP_DIRS = {".kb", ".docmap", ".git", "node_modules", "images"}
+SKIP_DIRS = {".kb", ".docmap", ".git", "node_modules", "images", ".trash", ".obsidian", ".claudian"}
 DOC_TYPE_RE = re.compile(r"^doc_type:\s*\"?([\w-]+)\"?\s*$", flags=re.M)
 DOMAIN_RE = re.compile(r"^domain:\s*\"?([^\"\n]*)\"?\s*$", flags=re.M)
 ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
@@ -357,11 +357,17 @@ def main() -> None:
             for c in chunks
         ]
         texts = [c.text for c in chunks]
-        # fastembed 返回 ndarray 列表；sentence-transformers 返回 ndarray → 统一成 list[list[float]]
-        embeds = ([v.tolist() for v in model.embed(texts)] if backend == "fastembed"
-                  else model.encode(texts, normalize_embeddings=True).tolist())
-        # 显式用 KB 模型编码——不传会被 chroma 默认嵌入器（384 维）接管，与查询维度错位
-        collection.upsert(ids=ids, embeddings=embeds, documents=texts, metadatas=metas)
+        if chunks:
+            # fastembed 返回 ndarray 列表；sentence-transformers 返回 ndarray → 统一成 list[list[float]]
+            embeds = ([v.tolist() for v in model.embed(texts)] if backend == "fastembed"
+                      else model.encode(texts, normalize_embeddings=True).tolist())
+            # 显式用 KB 模型编码——不传会被 chroma 默认嵌入器（384 维）接管，与查询维度错位
+            collection.upsert(ids=ids, embeddings=embeds, documents=texts, metadatas=metas)
+        else:
+            # 0 字节 / 仅 frontmatter 的文件切不出 chunk：空 embeddings 会让 upsert 抛错、整轮索引中断（issue #159）。
+            # 只跳过 chunk upsert——下面的标题向量照常写（否则 titles_need_fix 永远为真，每轮全量重建标题），
+            # manifest 照常记（chunk_ids 为空）→ 下轮该文件 sha 未变即跳过，不会反复重处理。
+            log(f"跳过 chunk upsert（切不出 chunk：0 字节或仅 frontmatter）: {rel}")
         # 标题级向量（nav 语义模式用）：唯一写点（正文 upsert 时顺带刷新，不做第二次遍历）
         tvec = list(model.embed([title or rel]))[0].tolist()
         titles_col.upsert(ids=[f"{rel}::title"], embeddings=[tvec], documents=[title or rel],

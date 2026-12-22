@@ -481,9 +481,9 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   rmSync(dir, { recursive: true, force: true });
 }
 
-// ---- ledger.mjs：三道关共用的台账纯函数（#79 选代表统一 / #80 纯函数回归） ----
+// ---- ledger.mjs：三道关共用的台账纯函数（#79 选代表统一 / #80 纯函数回归 / #161 分片与截断口径） ----
 {
-  const { pickRepresentative, isRealTransfer, groupEntries, matchExpect, collectPruneTargets } = await import('./ledger.mjs');
+  const { pickRepresentative, isRealTransfer, groupEntries, matchExpect, collectPruneTargets, collectCoverageGaps } = await import('./ledger.mjs');
   const mk = (over) => ({ ts: 't0', remote: '/r/m.zip', model: 'D:\\m\\m.safetensors', files: [{ original: 'm.safetensors', sha256: 's1' }], bytes: 100, upload_speed_bps: 10, ...over });
 
   eq('代表：单条真传', pickRepresentative([mk({})]).ts, 't0');
@@ -497,17 +497,68 @@ eq('值里有等号', parseArgs(['--k=a=b'])['k'], 'a=b');
   eq('分组：坏行计数不静默', bad, 1);
   eq('分组：缺键行不进组', groups.size, 1);
 
-  const expect = new Map([['/r/m.zip', mk({ bytes: 100 })]]);
-  const r1 = matchExpect(new Map([['m.zip', 60], ['m.zip.001', 40]]), expect, '/r');
-  eq('匹配：本体+分片求和 → 无缺失', r1.missing.length, 0);
-  eq('匹配：本体+分片求和 → 无不符', r1.mismatch.length, 0);
-  eq('匹配：缺分片 → 大小不符', matchExpect(new Map([['m.zip', 50]]), expect, '/r').mismatch.length, 1);
-  eq('匹配：整键缺失 → missing', matchExpect(new Map(), expect, '/r').missing.length, 1);
+  // #161 分片口径：分片集取代表记录 remotes（真传过的那几卷），
+  // 不是「远端同 base 的 .NNN 全求和」—— 旧备份遗留的分卷会污染求和 → 假「大小不符」。
+  const expectShards = new Map([['/r/m.zip', mk({ bytes: 100, remotes: ['/r/m.zip.001', '/r/m.zip.002'] })]]);
+  const r1 = matchExpect(new Map([['m.zip.001', 60], ['m.zip.002', 40], ['m.zip.003', 999]]), expectShards, '/r');
+  eq('匹配：按台账 remotes 分片集求和 → 无缺失', r1.missing.length, 0);
+  eq('匹配：旧遗留分片 .003 不在 remotes 里 → 不进求和，无不符', r1.mismatch.length, 0);
+  eq('匹配：缺分片 → 大小不符', matchExpect(new Map([['m.zip.001', 50]]), expectShards, '/r').mismatch.length, 1);
+  eq('匹配：整键缺失 → missing', matchExpect(new Map(), expectShards, '/r').missing.length, 1);
+  // 老式单文件记录（无 remotes）：只比基名本身，远端杂散 .NNN 不求和
+  const expectPlain = new Map([['/r/m.zip', mk({ bytes: 100 })]]);
+  eq('匹配：无 remotes 记录 → 只比基名（杂散分片不污染求和）',
+    matchExpect(new Map([['m.zip', 100], ['m.zip.001', 40]]), expectPlain, '/r').mismatch.length, 0);
+
+  // #161 截断口径：所在目录没被完整枚举（未下钻/触上限）→ unchecked，不算 missing；
+  // 不传 coverage 时全部按可核对处理（向后兼容）。
+  const expectDeep = new Map([['/r/a/b/c/d/e.zip', mk({ bytes: 10, remotes: ['/r/a/b/c/d/e.zip'] })]]);
+  const rCov = matchExpect(new Map(), expectDeep, '/r', { coveredDirs: new Set(['']) });
+  eq('截断：未扫全目录内的条目 → 进 unchecked', rCov.unchecked.length, 1);
+  eq('截断：unchecked 不计入 missing', rCov.missing.length, 0);
+  const rCov2 = matchExpect(new Map(), expectDeep, '/r', { coveredDirs: new Set(['', 'a/b/c/d']) });
+  eq('扫全的目录里真缺 → 仍算 missing', rCov2.missing.length, 1);
+  eq('不传 coverage → 全部按可核对处理', matchExpect(new Map(), expectDeep, '/r').missing.length, 1);
+
+  // #162 覆盖度缺口：同前缀但没进包 files[].original 的文件要被列出来（只报告）。
+  const gapModels = new Map([['D:\\m\\m.safetensors', mk({ files: [
+    { original: 'm.safetensors', sha256: 's1' }, { original: 'm.preview.jpeg', sha256: 's2' }] })]]);
+  const listNames = () => ['m.safetensors', 'm.preview.jpeg', 'm.preview.mp4', 'm.safetensors.sha256', 'other.safetensors'];
+  const gaps = collectCoverageGaps(gapModels, null, listNames);
+  eq('覆盖度缺口：命中 1 个模型', gaps.length, 1);
+  eq('覆盖度缺口：列出未进包的同前缀文件（不同前缀的不进来）',
+    JSON.stringify(gaps[0].files), JSON.stringify(['m.preview.mp4', 'm.safetensors.sha256']));
+  eq('覆盖度缺口：全部进包时无缺口', collectCoverageGaps(gapModels, null, () => ['m.safetensors', 'm.preview.jpeg']).length, 0);
+  eq('覆盖度缺口：模型过滤与 collectPruneTargets 同口径', collectCoverageGaps(gapModels, 'D:\\other\\m.safetensors', listNames).length, 0);
 
   const models = new Map([['D:\\m\\m.safetensors', mk({})]]);
   eq('prune 清单：存在即入列', collectPruneTargets(models, null, () => true).length, 1);
   eq('prune 清单：模型过滤', collectPruneTargets(models, 'D:\\other\\x.safetensors', () => true).length, 0);
   eq('prune 清单：文件不存在不入列', collectPruneTargets(models, null, () => false).length, 0);
+}
+
+// ---- ledger.mjs：modelCandidates 模糊候选（#165 现象 3：台账未命中报错回显候选，「路径传错」与「数据缺失」一眼可分） ----
+{
+  const { modelCandidates } = await import('./ledger.mjs');
+  const keys = [
+    '/apps/bdpan/model-backup/llm/foo-v3.safetensors',
+    '/apps/bdpan/model-backup/llm/bar-v1.safetensors',
+    '/apps/bdpan/model-backup/diffusion/baz.safetensors',
+  ];
+  // 截断路径形态（Start-Process 按空格切 arguments）：包含命中，完整键回第一候选
+  eq('候选：截断路径 → 包含命中的完整键居首',
+    modelCandidates('/apps/bdpan/model-backup/llm/foo', keys)[0],
+    '/apps/bdpan/model-backup/llm/foo-v3.safetensors');
+  eq('候选：大小写差异不影响命中（Windows 路径大小写不敏感）',
+    modelCandidates('/APPS/BDPAN/MODEL-BACKUP/LLM/FOO-V3.SAFETENSORS', keys)[0],
+    '/apps/bdpan/model-backup/llm/foo-v3.safetensors');
+  eq('候选：同目录键可进候选',
+    modelCandidates('/apps/bdpan/model-backup/llm/other', keys).includes('/apps/bdpan/model-backup/llm/bar-v1.safetensors'), true);
+  eq('候选：完全无关目标 → 空（只回相关候选，不拿全台账刷屏）', modelCandidates('/zzz/nope', keys).length, 0);
+  eq('候选：limit 截断生效', modelCandidates('/apps/bdpan/model-backup/llm/', keys, 2).length, 2);
+  eq('候选：精确命中回自身（居首）', modelCandidates(keys[1], keys)[0], keys[1]);
+  eq('候选：空 target → 空', modelCandidates('', keys).length, 0);
+  eq('候选：空 keys → 空', modelCandidates('/apps/x', []).length, 0);
 }
 
 console.log(`${failed ? 'FAIL' : 'OK'}：${passed} 通过，${failed} 失败`);

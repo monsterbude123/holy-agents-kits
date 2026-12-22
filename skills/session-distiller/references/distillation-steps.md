@@ -254,3 +254,28 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_warden_table.py" --
    「语料可数 / 会话内确认」两栏；
 4. 事件清单落证据包（每条带时间戳与出处游标），候选只从证据包里长出来——证据包里没有的
    不写进候选；环境事实类（根因第五档 → apology-diagnosis.md）单独标档，不占 ≥3 门槛。
+
+### 11.4 MCode 会话语料计数纪律（issue #154 订正记录：三条纪律）
+
+MCode 宿主（`~/.minimax/v2/sessions/`）消息流计数——三条纪律全部来自真实订正事故（草稿前两轮
+数字全部作废，逐条见 #154 口径订正记录），违反任何一条都会把次数放大数倍：
+
+1. **事件单位要先定义再计数**：一条 toolResult 记一次；失败原因只取**错误信封首部**
+   （`PTC child … failed with CODE` / `tool message: "…"` / `completed with exit code`），
+   **不扫全文**——别的工具打印出来的正文里出现的同名关键字不是根因（订正事故④：归桶时读了
+   stdout 正文而不是失败子工具自身的信封）。宿主样板句 `do not assume its side effect completed`
+   是失败的**伴随文本**，永不是独立根因（订正事故②：实测全量 146 条消息 / 218 次命中——
+   命中密度 ≠ 事件数）。
+2. **排除自回显**：分析过程中 `read`/`write` 会把自己刚写的文档正文回显进 toolResult，
+   按文件名模式剔除后再计数（订正事故③：窗口内 **66** 条 toolResult 命中
+   `distill-2 / candidates-2026-12-20 / FINAL-REPORT` 等文件名，全语料 69）。引用计数时
+   **必须写清「窗口内」还是「全语料」**——两个数不同（66 vs 69），混用 = 虚假的确信度。
+3. **切窗要覆盖全部代际**：快照代际（`snapshots/g*.jsonl`）实测是**互不重叠的时间切片**
+   （订正事故①：只读最新一代 g18 得 351 条，正确窗口去重后 **1575** 条）。切窗前先逐代测
+   first/last 时间戳，确认代际是**切片还是累积**，再决定合并方式：切片 ⇒ 全代际并集 +
+   按 `message_id` 去重。
+
+计数仍落 §11.1 的两栏口径（「语料可数 / 会话内确认」，分开计数不合并凑数，任一栏达标即入选）；
+语料定位、schema 与代际语义见 [corpus-locating.md](corpus-locating.md) §五；脚本内置实现见
+`scripts/extract_signals.py --sessions-dir`（事件单位 = 去重后消息、只取信封首部、样板句不计、
+自回显剔除、空语料报警、摘要带扫描时点快照时间）。

@@ -68,7 +68,7 @@ node "$SK/scripts/model-backup.mjs" migrate --root=<库> --role=llm --include=gg
 | `--role` | 强制角色，覆盖自动判定 |
 | `--include` | 只处理路径里含该关键字的模型 |
 | `--limit` | 只处理前 N 个 |
-| `--password` | zip 口令，默认 `MODEL_BACKUP_PASSWORD`（默认 `ai123456`） |
+| `--password` | zip 口令，默认 `MODEL_BACKUP_PASSWORD`（默认 `ai123456`，**大小写敏感**） |
 | `--keep-packs` | 上传完**不删**本地暂存包（默认删，原件始终不动） |
 | `--dry-run` | 只列计划 |
 
@@ -140,6 +140,7 @@ node "$SK/scripts/prune-local.mjs" --dir=$WORK           # 默认 dry-run，只�
 node "$SK/scripts/prune-local.mjs" --dir=$WORK --yes     # 真删
 #    三道关：① 远端与台账逐条对得上（独立路径）② 本地文件 sha256 == 包内 manifest 记的
 #    ③ 台账里有「真传过字节」的记录。只删**模型文件**（含同名附件），目录结构保留。
+#    另会报告「同前缀未进包文件」（[warn] 覆盖度缺口）——它们**不会被删、网盘上也没有副本**。
 
 # ④ 抽查恢复：取回几个模型，独立校验还原出来的 sha256
 node "$SK/scripts/restore-check.mjs" --model=<台账里记的本地路径> --dir=$WORK
@@ -150,6 +151,16 @@ node "$SK/scripts/restore-check.mjs" --model=<台账里记的本地路径> --dir
 `verify-remote` 用 openapi `list` 另走一遍远端（字段用 `isdir` 判定目录 ——
 用 `dir` 字段就不会下钻，实测踩过），按路径分组求和再与台账比对。
 **只核了大小**：网盘的 md5 是闭源变种、本地对不上，内容完整性要靠 ④ 的还原校验兜底。
+
+**覆盖度缺口：不要按模型目录整目录清空**。③ 只删台账包内清单（`files[]`）覆盖的文件；
+源目录里同前缀但没进包的文件（预览视频、sha256 旁注等）**网盘上没有副本**，
+prune 会把它们显式报告出来但不删。整目录手动清空会把这些漏网文件永久删掉 ——
+要么用 prune，要么先单独确认包外文件。
+
+**台账 `verified: skipped` ≠ 包能解开**：>1GB 的包 migrate 跳过本地 `unzip -t`
+（`VERIFY_MAX`），记 `skipped` —— 只表示「跳过」，不表示「通过」。
+③ 的 sha256 比对能证明「文件对得上」，但证明不了「包能解开」，两者是不同的失败面；
+真要确认大包可还原，得实跑一次 ④ 的 restore-check。
 
 **④ 的三种形态都要试**（分卷路径各不相同）：
 

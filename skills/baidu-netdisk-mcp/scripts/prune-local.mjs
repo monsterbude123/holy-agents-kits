@@ -15,13 +15,13 @@
 // 删的只是**模型文件**（含同名附件），目录结构保留 —— 结构本身不占地方，删了反而难恢复。
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { parseArgs, human } from './args.mjs';
-import { pickRepresentative, isRealTransfer, groupEntries, collectPruneTargets } from './ledger.mjs';
+import { pickRepresentative, isRealTransfer, groupEntries, collectPruneTargets, collectCoverageGaps } from './ledger.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const opt = parseArgs(process.argv.slice(2));
@@ -66,6 +66,19 @@ for (const [k, list] of groups) {
 if (bad) say(`[warn] 台账有 ${bad} 行解析失败（已跳过）`);
 
 const targets = collectPruneTargets(models, opt.model, existsSync);
+
+// #162 覆盖度缺口报告（**只报告，删除行为零变化**）：prune 只删包内 files[] 清单里的文件，
+// 源目录里同前缀但没进包的文件（预览视频 / sha256 旁注等）会留在原地，且网盘上没有副本 ——
+// 不显式报出来，「prune 核对通过 = 清干净了」就是错觉（实测 48 个模型里 15 个有）。
+// 目录读不了 → 当空跳过：报告路径不挡删除主流程。
+const gaps = collectCoverageGaps(models, opt.model, (d) => {
+  try { return readdirSync(d).filter((n) => statSync(join(d, n)).isFile()); } catch { return []; }
+});
+if (gaps.length) {
+  say(`[warn] ${gaps.length} 个模型有未进包的同前缀文件（prune 不会删它们，网盘上没有副本，不要按模型目录整目录清空）：`);
+  for (const g of gaps) say(`  ${g.model} → ${g.files.join(', ')}`);
+}
+
 if (!targets.length) { say('没有可删的本地文件（模型可能已经清过了）'); process.exit(0); }
 
 // ---- ②③ 逐个核对 sha256 ----

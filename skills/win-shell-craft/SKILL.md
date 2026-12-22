@@ -1,6 +1,6 @@
 ---
 name: win-shell-craft
-description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工、edit 锚点失配、CRLF 行尾、复跑孤儿互等。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符、grep 壳函数、MSYS /tmp、python -c、模块顶层副作用。
+description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工、edit 锚点失配、CRLF 行尾、复跑孤儿互等。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符、grep 壳函数、MSYS /tmp、python -c、模块顶层副作用、Start-Process ArgumentList、ArgumentList 空格截断、裸 ~ 展开、dir /AL、File Not Found、回收站两段式、Clear-RecycleBin、释放空间、read 行号前缀、回写 SyntaxError。
 owns: [win-shell-craft]
 requires-skills: []
 requires-optional: [gate-craft]
@@ -35,8 +35,12 @@ requires-optional: [gate-craft]
 | SQL/断言文本经多层引号传 `bash -lc` | **NEVER** 把含引号 SQL 塞进外层单引号串——内层引号被剥，SQL 语义静默改变（双写 `''` 经 eval 同被剥）；**MUST** 宿主侧先算数值、脚本只比数字，复杂 SQL 落文件 `-f` |
 | PowerShell 拿 `-replace` 往命令串里填占位符 | **NEVER** 用短占位符（如 `TS`）——`-replace` 默认**大小写不敏感**且替换整条命令串里的全部命中，会把参数名一起改坏（实测把 ffmpeg `fontsize=22` 改成 `fon56ize=22` → `Error applying option 'fon56ize'`）；**MUST** 用 `-creplace`、`.Replace()`（.NET 方法，区分大小写），或占位符用 `__TS__`/`%%TS%%` 这种不会与参数名撞车的形式 |
 | PowerShell 跑内联 python（`python -c`） | **NEVER** 内联代码含正则字符类/嵌套同种引号/`$` 变量/`%` 环境变量——PS 解析层先吃掉，Python 收到的不是原码，SyntaxError 与真实病因错位；**MUST** 落 `%TEMP%\<name>.py` 再跑，或只用「单层双引号包裹+内层单引号+`r''` 原始路径」的简单形态 |
+| PowerShell 给子进程传含空格路径（`Start-Process -ArgumentList`） | **NEVER** 指望数组元素自动引用——含空格会被切成两个参数，子进程报「文件不存在」指向数据缺失而数据是好的；**MUST** 逐元素加引号，或改调用运算符 `&` 直传变量（不做二次切分，含空格路径有效） |
+| PowerShell 参数位置传字面量 `~` | **NEVER** 裸传——裸 `~` 被展开成用户目录；**MUST** 单引号或双引号包住（实测加哪种引号都不展开，关键是别裸传） |
+| `cmd /c dir <路径> /AL /S /B` 查链接返回 File Not Found | **MUST** 判读为「无 reparse point」的正常返回，用有链接目录的对照组证明命令语义有效；**NEVER** 对可能不存在的路径跑 `/S`——路径不存在时退化成整盘扫描挂死 >20 s，**MUST** 先 `Test-Path -LiteralPath` 并加超时 |
 | Windows 可恢复删除（`rm -- <目标>`；实测自 ZCode 系宿主，非通用） | **MUST** 单条顶层命令、目标写字面路径——命令里带管道/`;`/`&&`/重定向/后续语句会被判「非 targets-only」拒绝；目标必须在**会话工作区内**（区外一律被拒，区外残留只能本地排除/登记，删不得）；查路由用 `Get-Command rm -All`，`rm --help` 也会被权限层拦（实测四形态：A 带管道拒/B 单条过/C 区外拒/D --help 拦） |
 | MiniMax Code 宿主可恢复删除（#136，2026-12 实测） | **MUST** 用带哈希后缀的 launcher **绝对路径** + 单目标 + 无管道：`& '~\.minimax\bin\mavis-trash-<哈希>.cmd' '<绝对路径>'`（同目录多份哈希后缀并存，先 `ls` 选定再调）；**NEVER** 照宿主拒绝文案点名的无哈希 `mavis-trash.cmd` 去试——实跑被拒，照文案试必再拒一轮（文案与可跑形态不一致是反复撞墙根因）；**NEVER** 用 `rm -- <目标>`——本宿主 PowerShell 下判「targets-only trash marker」拒，与上行 rm 形态不等价，勿跨宿主搬形态 |
+| 可恢复删除后**释放空间** | **MUST** 两段式：① 送回收站（launcher `&` 直传字面绝对路径，一条命令一个目标）；② `Clear-RecycleBin -DriveLetter <盘> -Force` 才真正放行——回收站与被删文件同盘，送回收站**不释放空间**（实测标称 194.02 GB、卷可用只 +170.9 GB）；批量删除每累计一批清一次（回收站上限按盘不同会卡住后续删除）；清空会连带清掉该盘**之前遗留**垃圾——执行前单独告知并授权 |
 | 同一条命令内先切工作目录再写/删 | **NEVER**——cwd 变更后写/删目标无法被安全验证，宿主安全策略直接拒（成因解释；怎么判定由门禁做）；**MUST** 写文件走写入工具、命令内保持原工作目录再写/删 |
 | 长任务输出走 `cmd | tail -N` 管道 | **NEVER** 把 tail 的中间沉默当「挂死」——管道攥着输出到 EOF 才吐，任务在正常跑也表现为 0 字节（实测假死 111 分钟）；**MUST** 后台长任务输出**直接重定向到文件**、不接管道（汇报给该文件绝对路径、逐轮读尾部；真要过滤先落盘再筛），并巡查**真状态源**（容器内进程/DB 计数/端口），不是被缓冲的日志 |
 | 前台 `sleep ≥25s` 的等待 | **NEVER** 用一串短 sleep 拼出长等待绕拦截——执行环境/工具层会拦（不是 OS 行为）；**MUST** 轮询循环（`until <check>; do sleep 2; done`）放后台任务，或把等待写进被验证脚本内部 |
@@ -55,6 +59,9 @@ requires-optional: [gate-craft]
 - **以为**：`pkill -f '<标记串>'` 只杀目标进程。**实际**：同一条命令行里含同款字样的执行 shell 一起被杀（退出 143）。**教训**：清理标记一律 `[x]` 括号化或先落 PID。
 - **以为**：ffmpeg 报 `No such file or directory` 是输入文件丢了。**实际**：MSYS 前缀 `/d/…` Windows 程序不认；改成绝对 `/d/…` 仍失败，最终写「清单同目录的相对文件名」才通。**教训**：跨 MSYS→原生边界先 `cygpath -w` 或用相对路径；清单类路径按清单所在目录解析。 <!-- doc-hygiene:allow -->
 - **以为**：容器里没有 ffmpeg 是项目缺依赖、准备装包。**实际**：二进制在宿主（MSYS2 full build）；容器里 `@ffmpeg-installer` 只剩 `lib/`+manifest 的空壳。**教训**：找二进制按 宿主→容器→node_modules 三段查，安装包验真身。
+- **以为**：批量校验里样本 rc=1 = 这个包坏了，准备据此做删除决策。**实际**：`Start-Process -ArgumentList` 不自动引用，含空格路径被切成两个参数，子进程报「台账里没有这个模型」——数据是好的，调用方式错了。**教训**：「失败」必须能区分「数据有问题」和「调用方式有问题」；报错指向数据缺失而路径含空格，先查参数层。
+- **以为**：`cmd dir /AL` 返回 `File Not Found` = 命令写错。**实际**：「该目录没有 reparse point」的正常返回，同一命令在有链接的目录会列出 junction。**教训**：用对照组证明「返回为空 = 真的没有」，不要靠猜；「查询无结果」与「查询错了」各要有一个反向对照。
+- **以为**：宿主 read 工具返回的文本就是文件原文，直接回写成脚本（.mjs）就能跑。**实际**：每行带 `N: ` 行号前缀，逐字回写后前缀被当成代码，运行报 `SyntaxError`（2026-12-21 实测）。**教训**：带行号的工具输出不是文件原文——回写要恢复原文（剥前缀）或改用不带来行号的读取通道。
 
 ## 判定式自检（交付前逐条问）
 
@@ -73,6 +80,8 @@ requires-optional: [gate-craft]
 13. Windows 删除：`rm --` 单条顶层+目标在工作区内确认过了吗（带管道/后续语句=拒，区外=拒）？MiniMax Code 宿主改走 mavis-trash launcher 形态了吗（`rm --` 在那边必拒）？命令内切过 cwd 吗（切了就别在本命令里写/删）？
 14. 进程内 mock 服务被子进程访问：spawn 用异步+await 了吗？收尾 close mock/kill 子进程了吗？
 15. 门禁/长链卡住：分清「真挂死 / 环境饱和 / 管道缓冲假象」了吗？单用例超时看门狗与隔离单跑做了没有？
+16. PowerShell 传参给子进程：含空格路径逐元素加引号（或 `&` 直传）了吗？`~` 加引号了吗？`dir /AL` 空返回有对照组吗、`/S` 前 `Test-Path`+超时做了吗？
+17. 删除后释放空间：走了两段式（送回收站 → `Clear-RecycleBin`）吗？清空会连带清掉盘上遗留垃圾——告知并授权了吗？
 
 细节案例与定位手法 → [references/pitfalls.md](references/pitfalls.md)。
 

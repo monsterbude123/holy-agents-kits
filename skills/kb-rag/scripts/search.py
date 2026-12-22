@@ -36,7 +36,7 @@ OVERFETCH = 4      # 过取倍数：过滤前多取 top*4 倍
 OVERFETCH_MIN = 20  # 过取下限：top 小时也保证候选池够大
 # 两腿边界：关键词腿的目录跳过集，必须与 ingest.SKIP_DIRS 同集（tests/test_leg_parity.py 机械对账）。
 # 曾因单边多跳 "study/" 造成 media-study 产物只进向量腿的静默不一致（2026-12 实测）。
-LEG_SKIP_DIRS = {".kb", ".docmap", ".git", "node_modules", "images"}
+LEG_SKIP_DIRS = {".kb", ".docmap", ".git", "node_modules", "images", ".trash", ".obsidian", ".claudian"}
 
 
 def load_env_file(path: Path) -> None:
