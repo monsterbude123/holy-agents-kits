@@ -47,6 +47,29 @@ except-dead-refs: .agents/.env
 # 格式：migrated-subtree: <仓根相对路径> -> <目标仓 URL 或说明>（路径不含空格；# 开头行是注记不登记）
 # 示例（假设，非真实登记）：# migrated-subtree: <仓内路径> -> https://github.com/<org>/<repo>
 
+# 2026-12-22 fork 边界收口配套（issues #155–#158，分支 fork-boundary-split）：b50d050 从
+# fy-newapi-cli 正文与 references 移除 fork 私有段落（outfit-demo 相关命令面、fork 仓路径）
+# 时，被删行里出现的网关 API 字段名 / OAuth 配置键 / 环境变量名构成「只减不增」候选。
+# 它们的残留在 fy-new-api-app-framework 的契约文档（api-contract / billing /
+# admin-dashboard / supabase / local-acceptance / playbook）与 scripts/bootstrap.* 里
+# 均为独立在用语汇——不是对已删内容的引用，删除即破坏框架文档与脚本本身。
+# 按 a94e000（except-rename-sync: CRITERIA）先例逐 token 登记（门禁阻断文案给出的出路）。
+except-rename-sync: ai_model_whitelist
+except-rename-sync: app_admins
+except-rename-sync: app_quota
+except-rename-sync: app_used_quota
+except-rename-sync: price_amount
+except-rename-sync: quota_amount
+except-rename-sync: trade_no
+except-rename-sync: redirect_uri
+except-rename-sync: redirect_uris
+except-rename-sync: public_client
+except-rename-sync: NEXT_PUBLIC_GATEWAY_BASE_URL
+except-rename-sync: supabase_project_ref
+# usage_error：fy-newapi-cli 自身的退出码分类（exit 3），commands.md「token create flags」
+# 节是活文档；b50d050 删除的是同文件的重复段落行，非引用已删内容（同批误报，逐 token 登记）。
+except-rename-sync: usage_error
+
 ### 机器路径族的豁免走行内标记（不登记在本文件）
 
 `check-doc-hygiene.sh`（human-docs）与 `validate_skill.py` 的 forbid_windows_paths 共用
