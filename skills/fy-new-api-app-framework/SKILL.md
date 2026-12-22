@@ -1,6 +1,6 @@
 ---
 name: fy-new-api-app-framework
-description: Development framework for building an external Web app against new-api — identity (OAuth 2.0/OIDC), AI relay, quota/top-up/subscription billing, plus a reference outfit demo app (Next.js + Supabase + Vercel).
+description: Development framework for building an external Web app against new-api — identity (OAuth 2.0/OIDC), AI relay, quota/top-up/subscription billing. The runnable reference app is archived in this repository's git history; this skill points at the restore pointer instead of carrying it.
 ---
 
 # new-api App Development Framework (Web)
@@ -34,7 +34,9 @@ This file is the contract and index; read the matching file before implementing 
 | Quota, `userinfo`, PAT, sessions, payments, credits (Step 4) | `references/standards/billing.md` |
 | Security checklist and token lifecycle, in full | `references/standards/security.md` |
 | Local acceptance: Cloudflare Tunnel and Supabase URL config | `references/standards/local-acceptance.md` |
-| Runnable demo app / vendor provenance | `references/web/outfit-demo/README.md`, `references/vendor/README.md` |
+| Reference demo app — git-history archive, restore pointer | `references/web/outfit-demo/README.md` |
+| Vendor provenance | `references/vendor/README.md` |
+| Skill single-source-of-truth rules and fork-side sync obligations | `references/drift-coordination.md` |
 | Environment self-check and bootstrap scripts | `scripts/check-env.*`, `scripts/bootstrap.*` |
 
 ## Prerequisites
@@ -53,12 +55,16 @@ Deliver an external App from zero to production in this order. Every step has a 
 1. **Create the new-api sub-project and the App repo.** `fy-newapi-cli` creates the OAuth app, scopes, and quota pool; `gh repo create` creates the sub-App repository. Confirm `client_id` (`nac_...`) and redirect URIs before moving on.
 2. **Create the Supabase and Vercel projects.** Supabase CLI (`supabase init`, `supabase link --project-ref <ref>`, `supabase db push`) and Vercel CLI (`vercel link`); run Step 0's bootstrap/self-check so the `custom:newapi` provider and `GATEWAY_PUBLIC_URL` issuer agree.
 3. **Develop the sub-App and deploy a test environment.** Build against Supabase (auth + RLS, Edge Functions, Storage), deploy a preview/staging environment with `vercel`, and verify login, relay, and billing there.
-4. **Configure plans, products, and the payment callback.** `fy-newapi-cli plan create/update` and `product create/update` define App-scoped plans/products; wire the payment return/callback URL so `waffo_pancake`/online checkouts can confirm and credit the App pool.
+4. **Configure plans, products, and the payment callback.** `fy-newapi-cli plan create/update` and `product create/update` define App-scoped plans/products (these are extension commands on fork-built servers; their exact flags are preserved in this repository's git history — see the pointer file and Documentation Boundaries below); wire the payment return/callback URL so `waffo_pancake`/online checkouts can confirm and credit the App pool.
 5. **Go live.** `vercel --prod` promotes the verified environment. Update the three origins together (Vercel production domain, OAuth redirect + post-logout URIs, Supabase Site URL + redirect allow list) in one change window.
 
-### fy-newapi-cli updates must sync the skills (mandatory)
+### Skill distribution and single source of truth
 
-The `fy-newapi-cli` npm package bundles **both** this skill and `fy-newapi-cli` through the upstream repo's `cmd/fy-newapi-cli/npm/scripts/prepare-skill.js`, whose `SKILLS` array is `['fy-newapi-cli', 'fy-new-api-app-framework']`. Every time a `fy-newapi-cli` command or its behavior changes, update both `SKILL.md` files in the same change; never ship a CLI carrying an older skill.
+The `fy-newapi-cli` npm package ships installed copies of **both** this skill and
+`fy-newapi-cli` into consuming projects. This repository's `skills/` directory is
+the single source of truth for the skill documents; the fork-side packaging
+obligation, the drift check, and verification commands live in
+`references/drift-coordination.md`.
 
 ## Step 0: Environment Bootstrap
 
@@ -75,7 +81,7 @@ new-api is the OIDC identity provider; your app never stores new-api passwords. 
 - **Public or confidential, decide once**: a server that can keep a secret uses a confidential client (BFF, `client_secret` server-only); an SPA or mini-program uses a public client (`public_client = true`, no secret, PKCE mandatory). Never enable public mode for a server-side app.
 - Generate `state`, `nonce`, and the PKCE `code_verifier` on the server, keep them in HttpOnly / `Secure` / `SameSite=Lax` cookies, and validate `state` and the verifier on the callback.
 - Supabase direct mode: the provider identifier must be exactly `custom:newapi`; the gateway must already be publicly reachable over HTTPS with an issuer equal to its public base URL **before** the provider is created; the app's redirect URI is `https://<project>.supabase.co/auth/v1/callback`.
-- Supabase does not refresh a custom provider's token: refresh through `POST <gateway>/oauth/token` when less than 60 s remain of the 1 hour TTL (threshold per outfit-demo `gateway-session.ts`), store the rotated refresh token, sign out on `invalid_grant`, and revoke the refresh token on logout.
+- Supabase does not refresh a custom provider's token: refresh through `POST <gateway>/oauth/token` when less than 60 s remain of the 1 hour TTL, store the rotated refresh token, sign out on `invalid_grant`, and revoke the refresh token on logout.
 
 ## Step 3: AI Relay Calls
 
@@ -146,5 +152,21 @@ Non-negotiables: secrets stay server-side, `state` / PKCE are validated on callb
 | `api:write` | Non-read AI endpoints (chat, images, embeddings, ...) and plan/product/top-up checkout |
 
 These scopes belong to OAuth access tokens only. Dashboard PATs use a separate catalog (`profile:*`, `wallet:*`, `billing:*`, ...); list it with `GET /api/user/access_tokens/scopes`. Per-App model restriction (`ai_model_whitelist`) and scope details: `references/playbook.md` § Scopes Reference.
+
+## Documentation Boundaries (SSOT)
+
+哪个事实住哪、谁引用谁（2026-12-22 立，issues #156 / #157 / #158）：
+
+| 事实 | 唯一落点 | 谁引用谁 |
+|------|----------|----------|
+| new-api 通用管理操作（login / user / channel / token / log / option / version / self-update / api 直通） | 本仓 `skills/fy-newapi-cli/` 技能 | 所有使用方；本技能不复制其正文 |
+| fork 构建/运行文档与参考实现（outfit-demo 应用、fork 服务器构建、fork 私有命令面 plan/product/oauth-app 的细节） | 本仓 git 历史：参考实现已自工作树移除、完整快照在历史；fork 私有命令面 = fy-newapi-cli references 收口前最后完整版本 | 本仓技能文档**只指路、不复制**；恢复方式见 `references/web/outfit-demo/README.md` |
+| 本仓技能文档正文（含本技能） | 本仓 `skills/` 目录（唯一事实源） | fork 仓打包侧从本仓取用打包，不得反向回写（对账与校验命令见 `references/drift-coordination.md`） |
+
+规则：
+
+- kit 技能文档只指向、不复制 fork 实现细节；需要细节时按指针从本仓 git 历史恢复查阅。
+- fork 构建/运行文档与参考实现以本仓 git 历史为档案，不入工作树、不另建外部仓；恢复方式见指针文件。
+- 修订技能文档只改本仓；fork 侧的同步义务与漂移校验见 `references/drift-coordination.md`。
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new
