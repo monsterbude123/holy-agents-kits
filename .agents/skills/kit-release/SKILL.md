@@ -59,6 +59,7 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 | 刚 publish 完 `npm view` 还是旧版 | CDN 传播延迟 | 等几分钟重验，别重复 publish |
 | 装完 sha256 与发布包不一致 | 装错来源（工作树复制 / npx 树被 `file:` 链接污染 / install 与 pack 版本不同） | 查 npx 树是否 registry 来源 → 清掉污染树 → 用 `npx <pkg>@<同一版本>` 重装，对同一 tarball 重新核对（多出的 npm 剥离还原件不算差异，权威口径见 §npx 语义） |
 | 不知道本机装的是哪个版本 / 不知道有没有新版 | 装机副本无版本标记（根因） | `check-update`（§更新检测与自动更新）；老机器先 `update --all` bootstrap |
+| 每天该有的更新提醒没发出来 | 通知命令自己挂了（`check-update` 只记 stderr，不改退出码） | 看 `check-update` 的 stderr 里的「通知命令失败」；退出码仍是 `10` ⇒ 新版确实在，只是通知通道坏了 |
 
 ## 一键复检
 
@@ -97,7 +98,7 @@ npx holy-agents-kits@latest list         # 技能数与内容 = 本仓库 skills
 ### `check-update`（只读，不写任何文件）
 
 ```bash
-holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json]
+holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json] [--notify-cmd <cmd>]
 ```
 
 - 读 `<安装目录>/.kits-state.json`（缺文件 ⇒ `installed=unknown`）。
@@ -120,6 +121,37 @@ holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json]
 > **查不到 ≠ 无更新**：registry 不可达 / 超时 / 404 一律 `exit 2` 并给出具体原因。
 > 把它当成「无更新」静默放过 = 更新检测形同虚设（这正是本机制要消灭的那类静默失败）。
 
+### 通知钩子（`check-update --notify-cmd`）
+
+检测逻辑只有一份，通知通道各接各的——宿主（Windows toast / hermes / slack / 邮件…）
+自己写通知命令即可，不必各写一套「有没有新版」的判断。
+
+```bash
+holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json] [--notify-cmd <cmd>]
+```
+
+- **触发时机**：判定「有东西可装」时（`update_available=true`：`relation=older` 本机更旧，
+  或 `installed=unknown` 状态缺失）才执行 `<cmd>`；`relation=equal` / `relation=newer`
+  ⇒ **不执行**（无需更新就别打扰人）。
+- **stdin 契约**：把检测结果以 `key=value` 行喂给它的 **stdin**，内容与 `check-update`
+  自己的 stdout **逐字相同**（同一份文本，`--json` 时就是那份 JSON）：
+
+  ```
+  installed=0.30.6
+  latest=0.30.7
+  relation=older
+  update_available=true
+  skills=39
+  package=holy-agents-kits
+  ```
+
+- **退出码不受通知失败影响**：通知命令退出码非 0、或根本起不来，**都只记 stderr**，
+  `check-update` 的退出码照旧（`0` / `10` / `2`）。通知是副业，检测才是主业——
+  通知挂了不许把「有新版」这个事实吞掉。
+- `--notify-cmd` 传空串 / 纯空格 ⇒ `exit 2`（参数非法），且**不执行任何外部命令**。
+- 通知命令**不许改动安装目录里的任何文件**（我们不把安装目录路径喂给它，也不代它写）。
+- 不给 `--notify-cmd` ⇒ 行为与从前完全一致（不执行任何外部命令）。
+
 ### `update`（覆盖更新）
 
 ```bash
@@ -138,8 +170,9 @@ holy-agents-kits update [--dir <path>] [--all] [--dry-run]
 ### 每日自动更新的正确用法（兜底）
 
 ```bash
-# 1) 先查（只读）
-npx holy-agents-kits@latest check-update --json    # exit 0 / 10 / 2
+# 1) 先查（只读）；有新版时顺带通知宿主（通知失败不影响退出码）
+npx holy-agents-kits@latest check-update --json --notify-cmd "my-notify.sh"
+#    exit 0 / 10 / 2 —— 10 = 有可装的新版本（通知命令已拿到 key=value 的 stdin）
 # 2) 有新版才更（钉明确版本）
 V=<registry 上的最新版本>
 npx holy-agents-kits@$V update
@@ -151,6 +184,10 @@ npx holy-agents-kits@$V update
 - **update 必须钉明确版本**：`npx holy-agents-kits@<明确版本> update`——
   裸包名会命中旧副本（见 §npx 语义），拿旧包执行 update = 把机器按回旧版。
 - **exit 2 不许静默**：检查失败要报出来（重试 / 人工介入），不许记成「无更新」。
+- **通知走 `--notify-cmd`**：每日任务把 `--notify-cmd` 指向自己的通知脚本，
+  脚本从 stdin 读 `key=value` 行（`installed` / `latest` / `relation` / `update_available`…）
+  决定发什么通知——检测逻辑只留一份（`check-update`），通知通道各接各的。
+  通知脚本挂了不影响 `check-update` 的退出码，但**退出码非 0 仍要有人看**（那是通知通道坏了）。
 - 老机器（状态文件缺失）⇒ `check-update` 给 `installed=unknown` + `exit 10`，
   走一次 `update --all` bootstrap（装齐本包技能并写状态）。
 

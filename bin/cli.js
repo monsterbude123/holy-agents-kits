@@ -6,6 +6,7 @@ const os = require("os");
 const path = require("path");
 const http = require("http");
 const https = require("https");
+const { spawnSync } = require("child_process");
 const { fileURLToPath } = require("url");
 
 const SKILLS_DIR = path.join(__dirname, "..", "skills");
@@ -22,6 +23,8 @@ const STATE_FILE = ".kits-state.json";
 const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 // registry 查询超时：查不到必须报失败（exit 2），不许静默当成「无更新」
 const REGISTRY_TIMEOUT_MS = 10000;
+// 通知钩子（--notify-cmd）的执行超时：通知命令起不来/挂住都不许改 check-update 的退出码
+const NOTIFY_TIMEOUT_MS = 10000;
 // 机器相关的产物不进包：node_modules / .venv 的路径是绝对路径，拷到别的机器就是坏的
 // （装完跑 `scripts/setup-env.sh install-deps --lang <lang>` 在本机重建）
 const SKIP_NAMES = new Set(["node_modules", "__pycache__", ".git", ".venv", ".mypy_cache", ".ruff_cache", ".pytest_cache", ".env"]);
@@ -42,7 +45,7 @@ function usage() {
 用法:
   holy-agents-kits list
   holy-agents-kits install <skill...> [--dir <path>] [--force]
-  holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json]
+  holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json] [--notify-cmd <cmd>]
   holy-agents-kits update [--dir <path>] [--all] [--dry-run]
   holy-agents-kits feedback
 
@@ -51,6 +54,8 @@ function usage() {
   --force           目标已存在时覆盖（install）
   --registry <url>  registry 根地址（check-update，默认 ${DEFAULT_REGISTRY}；测试可指向本地假 registry）
   --json            check-update 用 JSON 输出（同一组字段）
+  --notify-cmd <cmd>  check-update 判定「有新版可装」时执行 <cmd>，把 key=value 检测结果喂给它的 stdin
+                     （通知命令跑挂了**不改** check-update 的退出码，只记 stderr）
   --all             update 更新本包提供的全部技能（首次装机 / 状态丢失后的 bootstrap）
   --dry-run         update 只打印计划，不落盘
   -h, --help        显示本帮助
@@ -69,6 +74,7 @@ function usage() {
   npx holy-agents-kits install jenkins-cli
   npx holy-agents-kits install jenkins-cli jenkins-controller --dir .agents/skills
   npx holy-agents-kits check-update --json
+  npx holy-agents-kits check-update --notify-cmd "my-notify.sh"   # 有新版时通知宿主
   npx holy-agents-kits update
   npx holy-agents-kits feedback`);
 }
@@ -383,6 +389,7 @@ function parseArgs(argv) {
     force: false,
     registry: null,
     json: false,
+    notifyCmd: null,
     all: false,
     dryRun: false,
   };
@@ -407,6 +414,10 @@ function parseArgs(argv) {
       const value = rest[++i];
       if (!value) throw new Error("--registry 需要一个地址");
       opts.registry = value;
+    } else if (arg === "--notify-cmd") {
+      const value = rest[++i];
+      if (!value) throw new Error("--notify-cmd 需要一条非空命令");
+      opts.notifyCmd = value;
     } else if (arg.startsWith("-")) {
       throw new Error("未知参数：" + arg);
     } else if (!opts.command) {
@@ -427,6 +438,8 @@ function rejectIllegalFlags(opts, allowed, label) {
   if (opts.dryRun && !allowed.dryRun) bad.push("--dry-run");
   if (opts.json && !allowed.json) bad.push("--json");
   if (opts.registry && !allowed.registry) bad.push("--registry");
+  // notifyCmd 用 null 当「没给」的哨兵：空串是「给了但是非法」，不能当没给
+  if (opts.notifyCmd !== null && !allowed.notifyCmd) bad.push("--notify-cmd");
   if (!bad.length) return null;
   return label + " 不接受这些参数：" + bad.join("、");
 }
@@ -547,6 +560,43 @@ function cmdInstall(opts) {
 }
 
 /**
+ * 执行通知命令（`check-update --notify-cmd <cmd>` 钩子）。
+ *
+ * 契约（三条都是硬的）：
+ *  1. 检测结果以 `key=value` 行喂给它的 **stdin**（与 check-update 自己的 stdout 同格式）；
+ *  2. **通知命令跑挂了不许改 check-update 的退出码** —— 失败只记 stderr（宿主可自己再判）；
+ *  3. 通知命令不许改动目标目录任何文件 —— 我们不把目标目录路径喂给它，也不代它写任何东西。
+ *
+ * 返回 {ok, reason}：ok=false 时 reason 是人话原因（记进 stderr 用）。
+ */
+function runNotifyCmd(cmd, stdinText) {
+  let r;
+  try {
+    r = spawnSync(cmd, {
+      shell: true,
+      input: stdinText,
+      encoding: "utf-8",
+      timeout: NOTIFY_TIMEOUT_MS,
+      windowsHide: true,
+    });
+  } catch (err) {
+    return { ok: false, reason: "起不来：" + (err && err.message ? err.message : String(err)) };
+  }
+  if (r.error) {
+    const code = r.error.code ? "（" + r.error.code + "）" : "";
+    return { ok: false, reason: "起不来" + code + "：" + r.error.message };
+  }
+  if (r.signal) {
+    return { ok: false, reason: "被信号 " + r.signal + " 杀掉（超时上限 " + NOTIFY_TIMEOUT_MS + "ms）" };
+  }
+  if (r.status !== 0) {
+    const tail = String(r.stderr || "").trim();
+    return { ok: false, reason: "退出码 " + r.status + (tail ? "：" + tail : "") };
+  }
+  return { ok: true, reason: "" };
+}
+
+/**
  * check-update —— 只读检查「有没有新版可装」，**不写任何文件**。
  *
  * 退出码（硬约定，调用方脚本依赖，不许改）：
@@ -559,14 +609,21 @@ function cmdInstall(opts) {
  *   equal  同版     → 无需更新
  *   newer  本机更新 → 无需更新
  *   unknown 装机状态缺失，无法比较 → 按「有内容可装」处理（exit 10）
+ *
+ * --notify-cmd 钩子：判定「有东西可装」（update_available=true）时执行通知命令，
+ * 把与 stdout 同格式的 key=value 行喂给它的 stdin。通知命令失败**不改**本命令的退出码。
  */
 async function cmdCheckUpdate(opts) {
-  const illegal = rejectIllegalFlags(opts, { registry: true, json: true }, "check-update");
+  const illegal = rejectIllegalFlags(opts, { registry: true, json: true, notifyCmd: true }, "check-update");
   if (illegal) {
     console.error(illegal);
     return 2;
   }
-  const target = path.resolve(opts.dir);
+  // 参数非法要**先**判：通知命令为空 ⇒ exit 2，不许先跑完网络查询再报参数错
+  if (opts.notifyCmd !== null && !opts.notifyCmd.trim()) {
+    console.error("check-update 失败：--notify-cmd 需要一条非空命令（空串非法）");
+    return 2;
+  }  const target = path.resolve(opts.dir);
   let pkg;
   try {
     pkg = packageInfo();
@@ -619,15 +676,23 @@ async function cmdCheckUpdate(opts) {
     skills: skillCount,
     package: pkg.name,
   };
-  if (opts.json) {
-    console.log(JSON.stringify(payload));
-  } else {
-    console.log("installed=" + payload.installed);
-    console.log("latest=" + payload.latest);
-    console.log("relation=" + payload.relation);
-    console.log("update_available=" + String(payload.update_available));
-    console.log("skills=" + payload.skills);
-    console.log("package=" + payload.package);
+  // stdout 与通知命令的 stdin 用**同一份文本**：契约是「同格式」，同源最省心也不会漂
+  const stdoutText = opts.json
+    ? JSON.stringify(payload) + "\n"
+    : "installed=" + payload.installed + "\n" +
+      "latest=" + payload.latest + "\n" +
+      "relation=" + payload.relation + "\n" +
+      "update_available=" + String(payload.update_available) + "\n" +
+      "skills=" + payload.skills + "\n" +
+      "package=" + payload.package + "\n";
+  process.stdout.write(stdoutText);
+
+  // 通知钩子：只在「有东西可装」时叫它；通知失败不改退出码（只记 stderr）
+  if (opts.notifyCmd !== null && updateAvailable) {
+    const res = runNotifyCmd(opts.notifyCmd, stdoutText);
+    if (!res.ok) {
+      console.error("通知命令失败（不影响 check-update 的退出码）：" + res.reason);
+    }
   }
   return updateAvailable ? 10 : 0;
 }
@@ -765,6 +830,7 @@ module.exports = {
   readVersionFromPayload,
   copyDir,
   restoreNpmStripped,
+  runNotifyCmd,
 };
 
 // 直接执行才跑主流程（require 进来时只取工具函数，测试用）

@@ -48,10 +48,15 @@ function cleanup(dir) {
 // spawnSync 会把事件循环堵死，假 registry 永远回不了包（实测每例拖满 10s 超时）。
 function runCli(args, opts = {}) {
   return new Promise((resolve, reject) => {
+    const { env: envOverride, ...rest } = opts;
+    // 通知钩子（--notify-cmd）走 shell，命令里的裸 `node` 必须在 PATH 里能找到
+    // ⇒ 把 node 自己的目录顶到 PATH 最前（Windows 的 PATH 大小写不敏感，按原键名改）
+    const env = withNodeOnPath({ ...process.env, ...(envOverride || {}) });
     const child = spawn(process.execPath, [CLI, ...args], {
       cwd: ROOT,
       windowsHide: true,
-      ...opts,
+      env,
+      ...rest,
     });
     let stdout = "";
     let stderr = "";
@@ -64,6 +69,14 @@ function runCli(args, opts = {}) {
     child.on("error", reject);
     child.on("close", (code) => resolve({ status: code, stdout, stderr }));
   });
+}
+
+/** 把 node 自己的目录顶到 PATH 最前（Windows 下按现有键名改，不制造 PATH/Path 重复键）。 */
+function withNodeOnPath(base) {
+  const out = { ...base };
+  const key = Object.keys(out).find((k) => k.toLowerCase() === "path") || "PATH";
+  out[key] = path.dirname(process.execPath) + path.delimiter + (out[key] || "");
+  return out;
 }
 
 /** 跑「假发布包」的安装器（不涉及 HTTP server，可以同步跑）。 */
@@ -133,6 +146,40 @@ function makeFakePackage(dir, version, skills) {
 
 function fakePkgCli(dir, version, skills) {
   return makeFakePackage(dir, version, skills);
+}
+
+/**
+ * 造一个「假通知命令」：把 stdin 收到的内容**原样**写进 notified.txt，再按 exitCode 退出。
+ * 刻意往 stdout 吐一句话 —— 用来证明 check-update 的 stdout 没被通知命令的输出污染。
+ */
+function makeNotifier(dir, exitCode = 0) {
+  const script = path.join(dir, "notify.mjs");
+  const out = path.join(dir, "notified.txt");
+  fs.writeFileSync(
+    script,
+    [
+      "import fs from 'node:fs';",
+      "let d = '';",
+      "process.stdin.on('data', (c) => { d += c; });",
+      "process.stdin.on('end', () => {",
+      `  fs.writeFileSync(${JSON.stringify(out)}, d);`,
+      "  process.stdout.write('notify-noise-must-not-pollute-check-update-stdout\\n');",
+      `  process.exit(${exitCode});`,
+      "});",
+      "",
+    ].join("\n")
+  );
+  return { script, out };
+}
+
+/**
+ * 拼通知命令的命令行。
+ * 用**裸** `node`（第一个 token 不加引号）是有讲究的：cmd.exe /d /s /c 会剥掉整串的首尾引号，
+ * 第一个 token 带引号且路径含空格时会被剥坏（`"C:\Program Files\node.exe" x` → `C:\Program Files\node.exe" x`）。
+ * 裸 node + 引号包脚本路径 ⇒ 首 token 不带引号 ⇒ cmd 不剥，首尾引号正好配对。
+ */
+function notifyCommand(script) {
+  return `node "${script}"`;
 }
 
 // ══ A. install 写版本标记 ═════════════════════════════════════════════
@@ -480,5 +527,216 @@ test("C5 update：状态里的技能已不在本包 ⇒ skipped=... reason=not-i
   } finally {
     cleanup(target);
     cleanup(pkgRoot);
+  }
+});
+
+// ══ D. check-update 的通知钩子（--notify-cmd） ═════════════════════════
+
+test("D1 --notify-cmd：有新版可装时被调用、stdin 拿到与检测结果一致的 key=value 行；relation=equal 时不被调用", async () => {
+  const target = tmpdir("notify-target");
+  const ndir = tmpdir("notify-cmd");
+  const reg = await startRegistry({ version: "9.9.9" });
+  try {
+    const { script, out } = makeNotifier(ndir);
+    const write = (version) =>
+      fs.writeFileSync(
+        path.join(target, STATE_FILE),
+        JSON.stringify({ package: PKG.name, version, installedAt: "2026-01-01T00:00:00.000Z", skills: ["a", "b"] })
+      );
+
+    // 有新版可装（relation=older，update_available=true）⇒ 通知命令必须被调用
+    write("1.0.0");
+    const listingBefore = fs.readdirSync(target).sort().join(",");
+    const r = await runCli([
+      "check-update",
+      "--dir",
+      target,
+      "--registry",
+      reg.base,
+      "--notify-cmd",
+      notifyCommand(script),
+    ]);
+    assert.equal(r.status, 10, "有新版可装必须 exit 10（stderr:" + r.stderr + "）");
+    assert.ok(fs.existsSync(out), "通知命令必须被调用（它该把 stdin 落盘）");
+
+    // 通知命令拿到的 key=value 行必须与检测结果一致
+    const notified = kv(fs.readFileSync(out, "utf8"));
+    assert.equal(notified.installed, "1.0.0");
+    assert.equal(notified.latest, "9.9.9");
+    assert.equal(notified.relation, "older");
+    assert.equal(notified.update_available, "true");
+    assert.equal(notified.skills, "2");
+    assert.equal(notified.package, PKG.name);
+
+    // 「与 check-update 自己的 stdout 同格式」= 逐字相同
+    assert.equal(fs.readFileSync(out, "utf8"), r.stdout, "通知命令的 stdin 必须与 stdout 逐字一致");
+
+    // 通知命令自己的输出不许污染 check-update 的 stdout
+    assert.equal(Object.keys(kv(r.stdout)).length, 6, "stdout 只许有那 6 个 key=value 行");
+    assert.ok(!r.stdout.includes("notify-noise"), "通知命令的 stdout 不许混进 check-update 的 stdout");
+
+    // 走了通知钩子也不许写目标目录任何文件
+    assert.equal(fs.readdirSync(target).sort().join(","), listingBefore, "check-update 不许新增/删除目标目录文件");
+
+    // relation=equal ⇒ 无需更新 ⇒ 不调用通知命令
+    fs.rmSync(out, { force: true });
+    write("9.9.9");
+    const r2 = await runCli([
+      "check-update",
+      "--dir",
+      target,
+      "--registry",
+      reg.base,
+      "--notify-cmd",
+      notifyCommand(script),
+    ]);
+    assert.equal(r2.status, 0, "同版必须 exit 0");
+    assert.equal(kv(r2.stdout).relation, "equal");
+    assert.ok(!fs.existsSync(out), "relation=equal 时不许调用通知命令");
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+    cleanup(ndir);
+  }
+});
+
+test("D2 --notify-cmd：通知命令跑挂了（退出码非 0 / 起不来）⇒ check-update 的退出码不变，失败记进 stderr", async () => {
+  const target = tmpdir("notify-fail");
+  const ndir = tmpdir("notify-fail-cmd");
+  const reg = await startRegistry({ version: "9.9.9" });
+  try {
+    fs.writeFileSync(
+      path.join(target, STATE_FILE),
+      JSON.stringify({ package: PKG.name, version: "1.0.0", installedAt: "2026-01-01T00:00:00.000Z", skills: [] })
+    );
+
+    // 通知命令自己退出 1
+    const { script } = makeNotifier(ndir, 1);
+    const r = await runCli([
+      "check-update",
+      "--dir",
+      target,
+      "--registry",
+      reg.base,
+      "--notify-cmd",
+      notifyCommand(script),
+    ]);
+    assert.equal(r.status, 10, "通知命令失败**不许**改 check-update 的退出码");
+    assert.match(r.stderr, /通知命令失败/, "通知失败必须记进 stderr");
+    assert.match(r.stderr, /退出码 1/, "stderr 必须说清通知命令的退出码");
+    assert.equal(kv(r.stdout).relation, "older", "stdout 不许被通知失败影响");
+
+    // 通知命令根本起不来（不存在的命令）
+    const r2 = await runCli([
+      "check-update",
+      "--dir",
+      target,
+      "--registry",
+      reg.base,
+      "--notify-cmd",
+      "kits-no-such-notify-command-xyz",
+    ]);
+    assert.equal(r2.status, 10, "通知命令起不来也不许改 check-update 的退出码");
+    assert.match(r2.stderr, /通知命令失败/, "起不来也必须记进 stderr");
+    assert.equal(kv(r2.stdout).relation, "older", "stdout 不许被通知失败影响");
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+    cleanup(ndir);
+  }
+});
+
+test("D3 --notify-cmd：空串 / 纯空格 ⇒ exit 2（参数非法），且不许执行任何外部命令", async () => {
+  const target = tmpdir("notify-bad");
+  const ndir = tmpdir("notify-bad-cmd");
+  const reg = await startRegistry({ version: "9.9.9" });
+  try {
+    fs.writeFileSync(
+      path.join(target, STATE_FILE),
+      JSON.stringify({ package: PKG.name, version: "1.0.0", installedAt: "2026-01-01T00:00:00.000Z", skills: [] })
+    );
+    const { out } = makeNotifier(ndir);
+
+    const r = await runCli(["check-update", "--dir", target, "--registry", reg.base, "--notify-cmd", ""]);
+    assert.equal(r.status, 2, "空通知命令必须 exit 2");
+    assert.match(r.stderr, /--notify-cmd 需要一条非空命令/, "必须报「通知命令为空」这个具体原因");
+    assert.ok(!/未知参数/.test(r.stderr), "不许报「未知参数」——旧实现报的就是这个，等于没判这件事");
+
+    const r2 = await runCli(["check-update", "--dir", target, "--registry", reg.base, "--notify-cmd", "   "]);
+    assert.equal(r2.status, 2, "纯空格的通知命令必须 exit 2");
+    assert.match(r2.stderr, /--notify-cmd 需要一条非空命令/);
+
+    assert.ok(!fs.existsSync(out), "参数非法时不许执行任何外部命令");
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+    cleanup(ndir);
+  }
+});
+
+test("D4 --notify-cmd 配 --json：stdin 拿到的是同一份 JSON（与 stdout 同格式）", async () => {
+  const target = tmpdir("notify-json");
+  const ndir = tmpdir("notify-json-cmd");
+  const reg = await startRegistry({ version: "9.9.9" });
+  try {
+    fs.writeFileSync(
+      path.join(target, STATE_FILE),
+      JSON.stringify({ package: PKG.name, version: "1.0.0", installedAt: "2026-01-01T00:00:00.000Z", skills: ["x"] })
+    );
+    const { script, out } = makeNotifier(ndir);
+    const r = await runCli([
+      "check-update",
+      "--dir",
+      target,
+      "--registry",
+      reg.base,
+      "--json",
+      "--notify-cmd",
+      notifyCommand(script),
+    ]);
+    assert.equal(r.status, 10);
+    assert.ok(fs.existsSync(out), "通知命令必须被调用");
+    assert.equal(
+      fs.readFileSync(out, "utf8"),
+      r.stdout,
+      "--json 时通知命令的 stdin 必须与 stdout 逐字一致（同格式）"
+    );
+    const obj = JSON.parse(fs.readFileSync(out, "utf8").trim());
+    assert.equal(obj.relation, "older");
+    assert.equal(obj.update_available, true);
+    assert.equal(obj.latest, "9.9.9");
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+    cleanup(ndir);
+  }
+});
+
+test("D5 不给 --notify-cmd 时行为与从前完全一致（不执行任何外部命令）", async () => {
+  const target = tmpdir("notify-none");
+  const reg = await startRegistry({ version: "9.9.9" });
+  try {
+    fs.writeFileSync(
+      path.join(target, STATE_FILE),
+      JSON.stringify({ package: PKG.name, version: "1.0.0", installedAt: "2026-01-01T00:00:00.000Z", skills: ["x"] })
+    );
+    const r = await runCli(["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(r.status, 10);
+    const out = kv(r.stdout);
+    assert.equal(out.installed, "1.0.0");
+    assert.equal(out.latest, "9.9.9");
+    assert.equal(out.relation, "older");
+    assert.equal(out.update_available, "true");
+    assert.equal(out.skills, "1");
+    assert.equal(out.package, PKG.name);
+    assert.equal(r.stderr, "", "没给 --notify-cmd 时不许有任何 stderr 噪音");
+    // stdout 格式是硬契约（调用方脚本按行解析）⇒ 逐字钉住
+    assert.equal(
+      r.stdout,
+      "installed=1.0.0\nlatest=9.9.9\nrelation=older\nupdate_available=true\nskills=1\npackage=" + PKG.name + "\n"
+    );
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
   }
 });
