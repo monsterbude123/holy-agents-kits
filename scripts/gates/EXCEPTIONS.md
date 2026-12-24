@@ -93,6 +93,15 @@ except-rename-sync: session_send
 # 非本次改名产物、票面范围外）全部构成误报——按门禁阻断文案给出的协议登记 token 豁免。
 except-rename-sync: CRITERIA
 
+# session_：会话命名的通用前缀（目录模式 `<HH-MM-SS-session_*>`、`session_id` / `session_expired` 等）。
+# 2026-12-24：改写 session-distiller 的语料口径文档时删掉了含 `<会话>-session_*` 的路径示例行，
+# 该 token 在其余技能与仓库内备份目录里是独立在用的词，不是对已删内容的引用（同 CRITERIA 先例）。
+except-rename-sync: session_
+
+# message_id：会话库 schema 字段名（`part(id, message_id, session_id, …)`），kit 内 ZCode 口径段、
+# jev-local-stack 等技能与仓库内备份目录里都是独立在用的字段名，不是对已删内容的引用。
+except-rename-sync: message_id
+
 ### 机器路径族的豁免走行内标记（不登记在本文件）
 
 `check-doc-hygiene.sh`（human-docs）与 `validate_skill.py` 的 forbid_windows_paths 共用

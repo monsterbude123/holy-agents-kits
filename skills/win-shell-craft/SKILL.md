@@ -51,7 +51,7 @@ requires-optional: [gate-craft]
 
 | PowerShell 里写路径变量 | **NEVER** 把 `$HOME`/`$env:` 放单引号里——pwsh 单引号是纯字面量，命令会跑在字面路径 `'$HOME\...'` 上，报「找不到路径」并得出假阴性（实测把凭据文件误判为不存在，绕了两轮）；**MUST** 双引号让变量展开，或直接写本会话宿主已展开的绝对路径；远端/子 shell 自行展开时用双引号内转义 `\$HOME` |
 | `run_code` 载荷里要塞长文档或带反引号的正文 | **NEVER** 把带反引号的多行正文直接写进 JS 模板串——反引号截断模板串，报 `Missing } in template expression` / `Unexpected token '}'` 这类无行号的语法错，白烧一轮（同一载荷今天错两次）；**MUST** 长文本走 `inputs` 对象或落文件再读，载荷里只留纯逻辑 |
-| bash / 脚本去取宿主 App 自身状态目录（会话历史、后台任务、凭据库） | **MUST** 只做**纯读**（脚本只 print、不写文件）——实测读 21.3 MB 快照成功；**NEVER** 在同一命令/脚本里「提到该路径 + 写文件」或把它复制出来——权限层按「names it next to a file-writing call」判成写宿主状态并拒（2026-12-24 实测：脚本只写 .local 也被拒、`Copy-Item` 复制也被拒，尽管文案自称可 copy）；**MUST** 把路径放进同目录配置文件（如 corpus.path）由脚本读入、脚本只写 .local；**NEVER** 用 grep/rg 定位该路径——ripgrep 默认跳过隐藏目录，实测对该路径返回空；**MUST** 走只读脚本逐行读或 `Select-String` / `[IO.File]::ReadAllLines` |
+| bash / 脚本去取宿主 App 自身状态目录（会话历史、后台任务、凭据库） | **MUST** 只做**纯读**（脚本只 print、不写文件）——实测读约 21 MB 快照成功；**NEVER** 在同一命令/脚本里「提到该路径 + 写文件」或把它复制出来——权限层按「names it next to a file-writing call」判成写宿主状态并拒（2026-12-24 实测：脚本只写 .local 也被拒、`Copy-Item` 复制也被拒，尽管文案自称可 copy）；**MUST** 把路径放进同目录配置文件（如 corpus.path）由脚本读入、脚本只写 .local；**NEVER** 用 grep/rg 定位该路径——ripgrep 默认跳过隐藏目录，实测对该路径返回空；**MUST** 走只读脚本逐行读或 `Select-String` / `[IO.File]::ReadAllLines` |
 
 ## 反例对照（当时以为 X，实际是 Y）
 

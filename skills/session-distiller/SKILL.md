@@ -142,9 +142,7 @@ MUST / NEVER / ROLLBACK 三类不可协商规则，**每条都要能被机器或
    不发通用问候；输出「无重复错误」= 把「语料不足」伪装成「检查通过」，是静默失败的文案形态。
    **例外：语料为空必须报警**（空语料 ≠ 无候选，见 §11.1），不得以「无候选」静默掩盖。
 5. 聚类后每簇照走五步或错误路径诊断；Step 5.5 对抗门同样适用于多会话复盘产出的提案。
-候选门槛与落点：候选须同时过三道门（半年后仍成立 / 会改变未来行为 / 能落到本次用过的某个 skill 上），
-按「次数 × 影响」排序（次数按独立日口径），落点四选一（改已有 skill / 调 description / 进机器门禁 / 丢弃）——
-细则见 [corpus-locating.md](references/corpus-locating.md) §六。
+6. **候选门槛与落点**：三道门 / 「次数 × 影响」排序 / 落点四选一——细则见 [corpus-locating.md](references/corpus-locating.md) §六。
 
 ```bash
 python "$HOME/.agents/skills/session-distiller/scripts/extract_signals.py" --project <项目路径片段> --since 2026-12-01 --out signals.jsonl
