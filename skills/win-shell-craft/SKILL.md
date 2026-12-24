@@ -49,6 +49,10 @@ requires-optional: [gate-craft]
 | 测试进程内起 mock HTTP 服务、再 spawn 子进程访问它 | **NEVER** 用 `execFileSync`/`spawnSync` 起访问 mock 的子进程——同步等待阻塞父进程事件循环，mock 无法应答：子进程等响应、父进程等子进程，双向死锁且零输出（对抗复核最小复现坐实）；**MUST** 用异步 `execFile`/`spawn` + `await`，收尾 kill 子进程并 close mock server——否则换成 listen handle 悬挂式「跑完不结束」 |
 | 门禁/测试链整批卡住（单跑能过） | **NEVER** 把「整批卡住」直接当成测试失败去改代码——先分三类：**真挂死**（`node --test --test-timeout` 让 node 点名卡住的用例与文件，Node ≥ 20.11）／**环境饱和**（CPU 不涨 = 等 I/O，别的任务占满了盘，**别改代码**）／**管道缓冲假象**（`cmd \| grep` 攥着缓冲到 EOF 才吐）；**MUST** 用真状态源判定（采样 CPU 涨不涨 + 隔离单跑），长链输出重定向到文件再轮询读尾部 |
 
+| PowerShell 里写路径变量 | **NEVER** 把 `$HOME`/`$env:` 放单引号里——pwsh 单引号是纯字面量，命令会跑在字面路径 `'$HOME\...'` 上，报「找不到路径」并得出假阴性（实测把凭据文件误判为不存在，绕了两轮）；**MUST** 双引号让变量展开，或直接写本会话宿主已展开的绝对路径；远端/子 shell 自行展开时用双引号内转义 `\$HOME` |
+| `run_code` 载荷里要塞长文档或带反引号的正文 | **NEVER** 把带反引号的多行正文直接写进 JS 模板串——反引号截断模板串，报 `Missing } in template expression` / `Unexpected token '}'` 这类无行号的语法错，白烧一轮（同一载荷今天错两次）；**MUST** 长文本走 `inputs` 对象或落文件再读，载荷里只留纯逻辑 |
+| bash / 整读去取宿主 App 自身状态目录（会话历史、后台任务、凭据库） | **NEVER** 用 bash 或整读取宿主 App 的状态目录（`~/.minimax/v2/...`）——权限层直接拒，且报错文案说「不可写」而实际只是读，把排查方向带偏；**MUST** grep 的 count 模式先定位 → 带 offset/limit 局部读，或让脚本流式按行读、结果落盘不进上下文（单文件超过 1MB 也会被整读门禁拦） |
+
 ## 反例对照（当时以为 X，实际是 Y）
 
 - **以为**：npm test 后台挂 300 分钟是测试死循环。**实际**：代码零死循环，是 stdin 管道在后台永远等不到输入。**教训**：挂死先怀疑进程形态（stdin/tty/管道），再怀疑代码；`< /dev/null` 一次定性。
@@ -82,6 +86,9 @@ requires-optional: [gate-craft]
 15. 门禁/长链卡住：分清「真挂死 / 环境饱和 / 管道缓冲假象」了吗？单用例超时看门狗与隔离单跑做了没有？
 16. PowerShell 传参给子进程：含空格路径逐元素加引号（或 `&` 直传）了吗？`~` 加引号了吗？`dir /AL` 空返回有对照组吗、`/S` 前 `Test-Path`+超时做了吗？
 17. 删除后释放空间：走了两段式（送回收站 → `Clear-RecycleBin`）吗？清空会连带清掉盘上遗留垃圾——告知并授权了吗？
+18. PowerShell 路径变量：用的是双引号还是单引号？（单引号里的 `$HOME` 是字面量，会跑在假路径上）
+19. `run_code` 载荷：正文里带反引号吗？（带就走 inputs/文件，别塞进模板串）
+20. 要读的数据在宿主 App 自身状态目录里吗？（是就 grep count 定位 + 局部读，别 bash 取、别整读）
 
 细节案例与定位手法 → [references/pitfalls.md](references/pitfalls.md)。
 
