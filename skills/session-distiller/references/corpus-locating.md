@@ -96,6 +96,35 @@ ORDER BY m.time_created DESC;
 
 ---
 
+## 五、MCode 宿主适配（2026-12-24 实测，Windows + MiniMax Code）
+
+> §一 那套 ZCode 路径在 MCode 上不成立；下面是本机实测口径。
+
+- **语料真源**：`~/.minimax/v2/sessions/<年>/<月>/<日>/<会话>-session_*/snapshots/g*.jsonl`。
+  每行一条 message，顶层 `message_id` / `turn_id`，`message` 内含 `role` / `content` / `timestamp`。
+- **去重键 = 顶层 `message_id`**（实测 11 个文件 3535 行 → 3530 唯一，跨文件仅 5 条重复）。
+- **快照不是累计历史**：各 generation 之间几乎不重叠（与 g10 的交集均为 0）→ **不会**像 §三 的滚动窗口那样虚高；
+  但这条结论必须**实测确认**，不能照搬 §三。
+- **时间戳是毫秒 epoch**（实测 1797007691xxx）：算独立日要先 /1000，否则全部落到 "?"。
+- **权限层**：**纯读放行**（脚本只 print 不写文件，实测读 19.6 MB 成功）；同一脚本/命令里「出现该路径 + 写文件」
+  或复制出来 → 拒。正解：路径写进同目录配置文件，脚本只读配置、只写 .local（细节 → `win-shell-craft` 案例 33）。
+- **角色分布**：`toolResult` / `assistant` / `custom`。`custom` 是宿主注入的 system-reminder，**不是**会话内容——
+  统计错误事件时必须排除，否则「后台任务完成提醒」会压过真实报错（实测 91 条噪声）。
+- **错误事件口径**：只数 `toolResult` 里命中错误标记的记录；同一类错误按**独立日 + 独立根因（归一首行）**双口径统计。
+
+## 六、复盘候选的门槛与落点选择（用户口径，2026-12-24 实践）
+
+- **三道门槛（缺一即丢）**：① 半年后仍成立；② 会改变未来行为；③ 能落到本次用过的某个 skill 上。
+- **排序**：次数 × 影响。次数按独立日口径（不按原始命中行数），影响面大者优先。
+- **落点四选一**：改已有 skill / 调 description / 进机器门禁 / 丢弃。
+- **能机器判定的进机器门禁，不写进 skill 正文**（正文只写判据与反例）。
+- **语料为空必须报警**（见 §三 末段），不许输出「无重复错误」。
+- **本次实例**：jv 系列 13 个工作簇的裁决表与落点去重表见会话工作区
+  `.local/plans/2026-12-24-经验蒸馏裁决表-jev系列.md`；计数脚本 `.local/probes/recap-count.py`
+  （产出 `recap-signatures.md` / `recap-clusters.md` / `recap-events.tsv`，语料为空时打印「语料为空」并 exit 2）。
+
+---
+
 ## 五、MiniMax Code 宿主语料（#135，2026-12-12 实测）
 
 **真源**：`~/.minimax/v2/sessions/<YYYY>/<MM>/<DD>/<HH-MM-SS-session_*>/messages.jsonl`，
