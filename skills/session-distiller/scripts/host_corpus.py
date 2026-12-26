@@ -46,6 +46,9 @@ REQUIRED_TABLES = ("session", "message", "part")
 # 候选宿主（顺序 = 探测优先级：当前宿主在前）。不含 rune —— 它没有 session 表（H3）。
 HOST_ORDER = ("opencode", "zcode")
 
+# 单次 join 取数的行数上限（不许无界全表扫；超了就是「查不全」，调用方要能看见）
+MAX_JOIN_ROWS = 20000
+
 
 def host_candidates(home: Path | None = None) -> list[tuple[str, Path]]:
     """返回 [(宿主名, 库路径)]，顺序即优先级。"""
@@ -165,6 +168,36 @@ def latest_session_time(path: str | Path) -> str:
         return str(row[0])
 
 
+def earliest_session_time(path: str | Path) -> str:
+    """库里**最早**一条 session 的 time_created（ISO8601）；查不到返回空串。
+
+    用途（第十四封 D8 的例外）：语料会话若**创建早于库最早可用时刻**，
+    说明这个库被轮转/重建过 ⇒ 「查不到语料」不能判红，只能记 unavailable。
+    """
+    try:
+        uri = Path(path).resolve().as_uri() + "?mode=ro"
+        con = sqlite3.connect(uri, uri=True)
+        try:
+            row = None
+            for table in ("session_v2", "session"):
+                try:
+                    row = con.execute("select min(time_created) from %s" % table).fetchone()
+                except sqlite3.Error:
+                    continue
+                if row and row[0]:
+                    break
+        finally:
+            con.close()
+    except Exception:
+        return ""
+    if not row or not row[0]:
+        return ""
+    try:
+        return datetime.fromtimestamp(float(row[0]) / 1000.0, tz=timezone.utc).isoformat()
+    except Exception:
+        return str(row[0])
+
+
 def corpus_facts() -> dict:
     """给上层用的事实包：当前宿主的语料真源 + 探测明细（不抛异常，失败写进 error）。"""
     cands = host_candidates()
@@ -183,6 +216,131 @@ def corpus_facts() -> dict:
     return chosen
 
 
+def _normalize_workspace(value: str) -> str:
+    """工作区 join key 归一（与 check_recall.normalize_workspace 同口径，别造第二套）。
+
+    编排器给的 workspace 形如 `<uuid>::C:/path/to/worktree` ⇒ 取 `::` 后段；
+    库里的 directory 形如 `C:/path/to/worktree` ⇒ 正斜杠 + 去尾斜杠 + 小写。
+    """
+    text = str(value or "").strip()
+    if "::" in text:
+        text = text.split("::", 1)[1].strip()
+    text = text.replace("\\", "/")
+    while len(text) > 1 and text.endswith("/"):
+        text = text[:-1]
+    return text.lower()
+
+
+def _ms_to_iso(value) -> str:
+    """epoch 毫秒 → ISO8601（UTC）；取不到返回空串（不当 0，不假装有时刻）。"""
+    if value is None:
+        return ""
+    try:
+        return datetime.fromtimestamp(float(value) / 1000.0, tz=timezone.utc).isoformat()
+    except Exception:
+        return ""
+
+
+def _session_table(con) -> str:
+    """会话表名（opencode 形态 = session_v2；zcode 形态 = session）。取不到 ⇒ session。"""
+    try:
+        names = {r[0] for r in con.execute(
+            "select name from sqlite_master where type='table'")}
+    except sqlite3.Error:
+        names = set()
+    for table in ("session_v2", "session"):
+        if table in names:
+            return table
+    return "session"
+
+
+def sessions_by_workspace(workspace: str, db_path: str | Path) -> list[dict]:
+    """按**工作区目录** join 语料会话（只读）⇒ 第十四封 D8 的取数面。
+
+    实测依据（opencode 库）：`session_v2.directory` = 会话工作目录，
+    与编排器 worker-list 的 `workspace`（`::` 后段）同形 ⇒ 按目录 join 命中。
+    `session_v2.parent_id` 全为 NULL ⇒ 按父子链接找子代理**不可用**，别走那条路。
+
+    返回 `[{session_id, created_at, updated_at, parts_count, last_part_at}]`，
+    按创建时刻升序；查不到 ⇒ 空列表（调用方自己判「没命中」，不许假装有语料）。
+    库打不开 ⇒ 抛异常（调用方自己决定降级，不静默当「没有语料」）。
+    """
+    target = _normalize_workspace(workspace)
+    if not target:
+        return []
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True)
+    try:
+        table = _session_table(con)
+        hits: list[tuple[str, object, object]] = []
+        # 有界取数：WHERE 把候选收到同一目录 + LIMIT 兜底（不许无界全表扫）
+        sql = ("select id, directory, time_created, time_updated from %s "
+               "where rtrim(replace(lower(directory), char(92), '/'), '/') = ? "
+               "limit %d" % (table, MAX_JOIN_ROWS))
+        for sid, directory, created, updated in con.execute(sql, (target,)):
+            hits.append((str(sid), created, updated))
+        if not hits:
+            # SQL 口径没命中（库里的目录写法更花）⇒ 退到归一化扫描（仍有上限）
+            for sid, directory, created, updated in con.execute(
+                    "select id, directory, time_created, time_updated from %s limit %d"
+                    % (table, MAX_JOIN_ROWS)):
+                if _normalize_workspace(directory) != target:
+                    continue
+                hits.append((str(sid), created, updated))
+        if not hits:
+            return []
+        counts: dict[str, tuple[int, object]] = {}
+        try:
+            for sid, cnt, last in con.execute(
+                    "select session_id, count(*), max(time_created) from session_part "
+                    "where session_id in (%s) group by session_id"
+                    % ",".join("?" * len(hits)),
+                    [h[0] for h in hits]):
+                counts[str(sid)] = (int(cnt or 0), last)
+        except sqlite3.Error:
+            counts = {}          # 没有 part 表 ⇒ 语料行数为 0（可见，不当命中）
+        out: list[dict] = []
+        for sid, created, updated in hits:
+            cnt, last = counts.get(sid, (0, None))
+            out.append({
+                "session_id": sid,
+                "created_at": _ms_to_iso(created),
+                "updated_at": _ms_to_iso(updated),
+                "parts_count": cnt,
+                "last_part_at": _ms_to_iso(last),
+            })
+        out.sort(key=lambda row: (row["created_at"] or "", row["session_id"]))
+        return out
+    finally:
+        con.close()
+
+
+def session_created_at(session_id: str, db_path: str | Path) -> str:
+    """按 session id 查会话创建时刻（ISO8601）；查不到 ⇒ 空串。
+
+    用途：机制生效时刻 T（第十四封 §一）= 协调者会话的创建时刻——
+    台账文件名就是协调者 session id（`ses_xxx.jsonl`）⇒ 按 id 查库拿 T。
+    """
+    sid = str(session_id or "").strip()
+    if not sid:
+        return ""
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True)
+    try:
+        names = {r[0] for r in con.execute(
+            "select name from sqlite_master where type='table'")}
+        for table in ("session_v2", "session"):
+            if table not in names:
+                continue
+            row = con.execute("select time_created from %s where id = ?" % table,
+                              (sid,)).fetchone()
+            if row and row[0]:
+                return _ms_to_iso(row[0])
+        return ""
+    finally:
+        con.close()
+
+
 def _make_db(path: Path, tables: tuple[str, ...]) -> Path:
     con = sqlite3.connect(str(path))
     try:
@@ -190,6 +348,27 @@ def _make_db(path: Path, tables: tuple[str, ...]) -> Path:
             con.execute("create table if not exists %s (id text primary key, time_updated integer)" % t)
         if "session" in tables:
             con.execute("insert into session (id, time_updated) values ('ses_x', 1767225600000)")
+        con.commit()
+    finally:
+        con.close()
+    return path
+
+
+def _make_corpus_db(path: Path, sessions: list[tuple[str, str, int]],
+                    parts: list[tuple[str, str, int]]) -> Path:
+    """造一个「按工作区 join 语料」的离线库（session_v2 + session_part）。"""
+    con = sqlite3.connect(str(path))
+    try:
+        con.execute("create table session_v2 (id text primary key, directory text, "
+                    "time_created integer, time_updated integer)")
+        con.execute("create table session_part (message_id text, session_id text, "
+                    "ordinal integer, type text, time_created integer)")
+        for sid, directory, created in sessions:
+            con.execute("insert into session_v2 values (?,?,?,?)",
+                        (sid, directory, created, created + 1000))
+        for mid, sid, created in parts:
+            con.execute("insert into session_part values (?,?,?,?,?)",
+                        (mid, sid, 1, "text", created))
         con.commit()
     finally:
         con.close()
@@ -261,10 +440,53 @@ def selftest() -> int:
         names = [h for h, _ in host_candidates(Path("/nonexistent-home"))]
         expect(names == ["opencode", "zcode"], "候选顺序 = opencode → zcode")
 
+        # ⑨ 按工作区目录 join 语料会话（第十四封 D8 取数面）
+        corpus_db = _make_corpus_db(
+            root / "corpus.db",
+            [("ses_w1", "C:/wt/alpha", 1798200000000),
+             ("ses_w2", "C:/wt/beta", 1798300000000)],
+            [("m1", "ses_w1", 1798200001000), ("m2", "ses_w1", 1798200002000)])
+        rows = sessions_by_workspace("C:/wt/alpha", corpus_db)
+        expect(len(rows) == 1 and rows[0]["session_id"] == "ses_w1",
+               "按工作区目录 join ⇒ 命中该目录下的语料会话，实际=%s" % rows)
+        expect(rows and rows[0]["parts_count"] == 2,
+               "命中会话的语料行数应为 2，实际=%s" % (rows[0]["parts_count"] if rows else None))
+        expect(rows and rows[0]["created_at"].startswith("2026-12-"),
+               "命中会话应带创建时刻（LB），实际=%s" % (rows[0]["created_at"] if rows else None))
+        expect(rows and rows[0]["last_part_at"] >= rows[0]["created_at"],
+               "语料尾部时刻（UB）不该早于创建时刻，实际=%s" % (rows[0] if rows else None))
+        # `::` 前缀形态（编排器给的 workspace）也必须命中同一个键
+        expect(len(sessions_by_workspace("ec0b1::C:/wt/alpha", corpus_db)) == 1,
+               "带 `::` 前缀的 workspace 必须命中同一个语料会话")
+        expect(sessions_by_workspace("C:/wt/nowhere", corpus_db) == [],
+               "目录对不上 ⇒ 空列表（不假装有语料）")
+
+        # ⑩ 按 session id 查创建时刻（T = 协调者会话创建时刻）
+        created = session_created_at("ses_w1", corpus_db)
+        expect(created.startswith("2026-12-"),
+               "按 session id 应查到创建时刻，实际=%r" % created)
+        expect(session_created_at("ses_missing", corpus_db) == "",
+               "查不到的 session ⇒ 空串（不返回 0 时刻）")
+
+        # ⑪ 库打不开 ⇒ 抛异常（调用方自己降级，不静默当「没有语料」）
+        try:
+            sessions_by_workspace("C:/wt/alpha", root / "not-a-db.db")
+            expect(False, "库打不开 ⇒ 必须抛异常")
+        except sqlite3.Error:
+            expect(True, "库打不开 ⇒ 抛异常（调用方自己降级）")
+
+        # ⑫ 库里最早可用时刻（D8「库被轮转/重建 ⇒ unavailable 不判红」的判据输入）
+        earliest = earliest_session_time(corpus_db)
+        expect(earliest.startswith("2026-12-") and earliest <= rows[0]["created_at"],
+               "最早可用时刻应不晚于最早那条会话的创建时刻，实际=%r" % earliest)
+        expect(earliest_session_time(root / "not-a-db.db") == "",
+               "打不开的库 ⇒ 最早时刻为空串（不返回 0 时刻）")
+
     if failures:
         print("host_corpus 自检失败：\n  - " + "\n  - ".join(failures), file=sys.stderr)
         return 1
-    print("host_corpus 自检：显式指定/指定宿主/自动探测 + 缺表拒收 + 探测不到明确报错 + 候选顺序全过")
+    print("host_corpus 自检：显式指定/指定宿主/自动探测 + 缺表拒收 + 探测不到明确报错 + 候选顺序 + "
+          "按工作区 join 语料会话 + 按 session id 查创建时刻全过")
     return 0
 
 

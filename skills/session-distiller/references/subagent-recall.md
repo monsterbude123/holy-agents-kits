@@ -234,21 +234,31 @@ worker **自己把回报写成文件**才是承重墙——文件不受 transcri
 
 ## 四、召回对账（三数对账 + 集合差 + 双向差集）
 
-### 4.1 三个数（外加一个召回数）
+### 4.1 三个数（外加两个召回数）
 
 | 数 | 定义 |
 |---|---|
 | 派发数 | 台账里 `dispatch_id` 去重计数（`status ∈ {dispatched, linked, done}`；`cancelled` 不计） |
 | 回报数 | 上面那些里 `status == "done"` 且 `report_path` 存在**且可读**的计数 |
 | 落库数 | 蒸馏裁决表「来源」列里出现过的 `dispatch_id` 去重计数 |
-| 召回数（附加数） | 台账里 `status ∈ {linked, done}` 且 `orca_session_id` **能在 `orca agent list --json` 里查到**的计数（= 枚举命中数） |
+| `recalled_session`（会话召回数） | 台账里 `status ∈ {linked, done}` 且 `orca_session_id` **能在 `orca agent list --json` 里查到**的计数（= **枚举**命中数） |
+| `recalled_corpus`（语料召回数） | 派工的**工作区**能在宿主语料库里 join 到会话（语料会话存在）的计数（= **语料**命中数） |
 | 未核实会话数（附加数） | 召回了但**当前枚举里查不到**的会话（`unverified_session`）——**报告项，不判红**，见 J9 |
+
+**两个召回数不许混成一个数**（第十四封 §五）：`recalled_session` 问的是「会话枚举里还在不在」
+（活视图，有界），`recalled_corpus` 问的是「语料库里有没有这个 worker 的会话」（落库事实）。
+旧字段 `recalled`（含义不清：一个数同时被当成这两件事）已删除——不许复活。
 
 **派发数 = 回报数 = 落库数** 必须成立（三个数都按 dispatch_id 去重算），
 任一不等 ⇒ 脚本非零退出，并逐条点名差在哪。
 
 「有回报但没落库的派工（漏蒸）」与「派工在裁决表里没有任何来源行（漏蒸）」是**两个独立口径**，
 分别报、分别点名——前者是「产出没进库」，后者是「来源锚缺失」。
+
+⚠️ **「有回报但没落库」的集合口径是 `回报数 − 落库数`**（J12），**不是** `派发数 − 落库数`：
+一个「既没回报也没落库」的派工只该被「缺回报的派工」与 J4 点名；
+若把它也算进「有回报但没落库」，同一条 dispatch 会被两条**语义相反**的消息同时点名
+（文案说「有回报」，实际没有）⇒ 自相矛盾的判词比没有判词更坏。
 
 ### 4.2 集合差，不是计数差（Kb manager 的一手教训）
 
@@ -288,12 +298,52 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 `--worker-read <核验结果.json>`（转录召回核验结果；省略则**不核验**，输出标 `worker_read:"skipped"`）、
 `--probe-worker-read`（现场逐个跑 `worker-read --dispatch`，台账里的本会话派工，页数上限 `--max-pages`，默认 5）。
 
-- stdout：一行 JSON `{ok, dispatched, reported, distilled, recalled, linked, transcript_recalled,
-  transcript_unreadable, transcript_truncated, transcript_pages, rows_by_dispatch,
-  main_agent_rows, pending_dispatch, unlinked_dispatch, orchestrator, agent_list, worker_read,
-  out_of_scope, unverified_session, problems}`；
+#### 4.5.1 两路输入的分工（不许含糊）
+
+| 参数 | 是什么 | 会不会改变「派发集合」 |
+|---|---|---|
+| `--orchestrator` | 编排器派工集合 = **事实源**（谁真的派过工） | **会**（决定派发数与 J7 双向差集） |
+| `--dispatch-facts` | 每个派工的**附加事实**（时间界 / 状态 / 宿主 / 工作区 / 语料会话） | **不会**（**补充**：只补事实，不增不减派工） |
+
+`--dispatch-facts` 吃三种形态（自动识别）：
+
+```jsonc
+// ① 映射形：dispatch_id → 事实
+{ "ctx_xxx": { "lb": "2026-12-26T10:00:00+08:00", "ub": "2026-12-26T10:30:00+08:00" } }
+// ② 列表形：每条一个事实（字段名可用别名）
+[{ "dispatch_id": "ctx_xxx", "run_id": "run_x", "host": "local",
+   "corpus_session_created_at": "…", "worker_read_ub": "…",
+   "workspace": "wt::<repo>/wt", "state": "succeeded", "liveness": "exited" }]
+// ③ 包一层形
+{ "ok": true, "result": { "dispatchFacts": [ { "dispatchId": "ctx_xxx", "lb": "…" } ] } }
+```
+
+- 别名：`lb` ≡ `corpus_session_created_at`（语料会话创建时刻），`ub` ≡ `worker_read_ub`（语料尾部上界）。
+- **状态类字段（state / liveness / outcome / host / workspace / run_id）以 facts 为准**，
+  与编排器取值冲突时记进 `dispatch_facts_conflicts`（**点名，不静默**）。
+- facts 里有、编排器没有的 id ⇒ 记 `dispatch_facts_only`（**不进派发集合**，不许凭空多出一个派工）。
+- 读不了事实文件 ⇒ **非零退出 + 明确报错**（不许静默跳过）。
+
+#### 4.5.2 机制生效时刻与语料探测
+
+- `--mechanism-since <ISO8601>`：显式给 D1 的阈值 T。省略时的取值优先级：
+  台账文件名就是协调者 session id（`ses_xxx.jsonl`）⇒ 查该会话在语料库里的创建时刻；
+  否则退回台账并集 `min(started_at)`（此时输出里的 `threshold_note` 会明说「阈值随台账漂移」）。
+- `--no-corpus`：跳过语料探测（离线夹具用：自检不许碰真库）。跳过时 `corpus_status:"skipped"`、
+  `recalled_corpus:0`；探测不到真源时 `corpus_status:"unavailable: …"`（**不回退到别的库**）。
+- 语料探测**只读**，**永远不影响退出码**——它只补 `recalled_corpus` 与 D1 的时间界。
+
+- stdout：一行 JSON `{ok, dispatched, reported, distilled, recalled_session, recalled_corpus,
+  linked, rows_by_dispatch, main_agent_rows, pending_dispatch, unlinked_dispatch, orchestrator,
+  orchestrator_scope, orchestrator_run, orchestrator_dispatch_count, orchestrator_known_count,
+  agent_list, agent_count, worker_read, transcript_recalled, transcript_unreadable,
+  transcript_truncated, transcript_pages, out_of_scope, unverified_scope, unverified_session,
+  ignored_dispatch, threshold, threshold_source, threshold_note, scope_by_dispatch,
+  session_evicted, session_evicted_detail, unverifiable_host, corpus_status, corpus_hit,
+  dispatch_facts_status, dispatch_facts_count, dispatch_facts_conflicts, dispatch_facts_only,
+  problems}`；
 - 退出码：0 = 对平；1 = 有缺口（三数不等 / 双向差集有缺口 / 来源锚缺失 / 回报不可读 / 回报缺段 /
-  踩坑账或证据为空 / 踩坑账某条缺三要素 / 转录召回被截断）；2 = 用法错；
+  踩坑账或证据为空 / 踩坑账某条缺三要素 / 转录召回被截断 / D3 判定会话被回收）；2 = 用法错；
 - 判据指向**可观测事实**（行数、集合成员、文件是否存在、段落是否为空），不靠 prose。
 
 ### 4.6 判据清单（改动判据时逐条对账）
@@ -312,6 +362,25 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 | J9b | 召回了但当前枚举里查不到的会话 | 记进 `unverified_session` 并点名（**不红**：枚举是有界活视图） |
 | J10 | 转录召回截断：`worker-read` 的 warnings 里有截断信号 ⇒ 该派工的转录召回不完整 | 点名该 `dispatch_id`（**红**），除非裁决表里显式标注「仅取到尾部 N 条」（标注须与该 id 同行、措辞显式指认转录——泛用词不算） |
 | J11 | 死路小节（第 4 段 `### 死路`）必须被**明确回答**：整段留空 ⇒ 判红；写「无」⇒ 判绿 | 点名「缺第 4 段的『死路』小节」/「『死路』小节为空」/「仍是模板占位符未填」 |
+| J12 | 「有回报但没落库」的集合口径 = **回报数 − 落库数**（严格含义：确实有回报、确实没落库） | 一条 dispatch 被「缺回报」与「有回报但没落库」**同时**点名 ⇒ 自相矛盾（判红，但问题在判词） |
+| J13 | 域判定（D1）与会话回收（D3）：D1 三档 `out_of_scope_pre_mechanism` / `in_domain` / `undetermined`（**只有 LB 能证明在域内**）；D3 四条**同时**成立（`status==linked` ∧ `liveness==live` ∧ 未截断 ∧ host 在 `hostScope` 内）⇒ 会话在枚举里查不到 = 召回链真的断了 | D3 判红时点名该 `dispatch_id`；D1 结论报在 `scope_by_dispatch`（**可见，不判红**） |
+
+**J12 为什么值得单列一条**：判词与集合必须对得上——文案说「有回报」，集合就得是 `reported − distilled`。
+写成 `dispatch − distilled` ⇒ 「既没回报也没落库」的派工会被两条语义相反的消息同时点名，
+读判词的人根本不知道哪个是真的（**自相矛盾的判词比没有判词更坏**）。
+⇒ 脚本里这一行有**源码哨兵**（`missing_landing` 必须写成 `reported_ids − distilled_ids`），
+谁改回去自检立刻红。
+
+**J13 的两条口径（宁可不红，不许假红）**：
+
+- **D1 域判定**：`UB` 已知且 `UB < T` ⇒ `out_of_scope_pre_mechanism`（可见，不判红）；
+  `LB` 已知且 `LB >= T` ⇒ `in_domain`（**只有 LB 能证明在域内**，UB 只能证明在域外）；
+  其它（含 `T` 查不到）⇒ `undetermined`（可见，不判红）。
+- **D3 会话回收**：会话在枚举里查不到**不等于**召回链断了——只有**四条同时成立**才判红：
+  `status == linked` ∧ `liveness == live` ∧ 转录未截断 ∧ host 在本次枚举的 `hostScope` 内。
+  任一条**查不到**（未知）⇒ 视同未成立 ⇒ **不判红**；`hostScope` 未知（agent list 里没这一段）
+  ⇒ 第四条永远不成立 ⇒ D3 恒不判红（`unverifiable_host` 里点名「第四条判不了」）。
+  `status == done` 的派工**不参与** D3（worker 正常结束就会掉出枚举，不是被回收）。
 
 **J9 的口径为什么这么定（实测，不是推测）**：`orca agent list --json` 当前只列 `kind:"chat"` 的
 会话（2026-12-26 当天实测 40 条，会话数随时间变），已释放的 worker 会从列表里掉出，但
@@ -353,6 +422,22 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 - ⚠️ 本机 opencode.db **能 join 出「worker 是哪个 opencode2 会话」**（`session_v2.directory` = worker 工作区），
   但这些会话在同库 `message`/`part` 表里 **0 行** ⇒ **拿不到 worker 对话正文**。
   别把「从 opencode.db 读 worker 正文」当成方案——那是另一条路（辅源 transcript，见 §三）。
+
+#### 五.1 语料 join（召回对账怎么用它）
+
+`scripts/host_corpus.py` 是语料真源的**唯一**实现，对账脚本只调它（不另写一份探测）：
+
+| API | 回答什么问题 | 用在哪 |
+|---|---|---|
+| `sessions_by_workspace(workspace, db_path)` | 这个工作区在语料库里对应哪些会话（按 `created_at` 排序） | D8：语料里有没有这个 worker 的会话 ⇒ `recalled_corpus` |
+| `session_created_at(session_id, db_path)` | 这个会话什么时候建的 | D1 的阈值 T（台账文件名 = 协调者 session id 时） |
+
+- **join 键 = worker-list 的 `workspace` 去掉 `::` 之后的那半**（编排器给的是
+  `工作区名::绝对路径`，语料库 `session_v2.directory` 存的是绝对路径那一半）。
+- 同一个目录在语料库里**可能有多个会话**（同一目录被复用）⇒ join 返回**列表**，
+  取「第一个 `parts_count > 0` 的会话」当作 worker 会话，别拿「最新一个」当答案。
+- 语料 join 是**只读**的，**永远不影响退出码**——它只补 `recalled_corpus` 与 D1 的时间界；
+  语料不可得 ⇒ `corpus_status:"unavailable: …"`（**明确报，不静默回退到别的库**）。
 
 ---
 
