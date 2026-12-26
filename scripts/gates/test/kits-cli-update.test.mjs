@@ -169,6 +169,29 @@ async function startRedirectRegistry(location, pkgName = PKG.name) {
   return { server, base: `http://127.0.0.1:${port}`, hits: () => hits };
 }
 
+/**
+ * 慢速重定向 registry：每个请求先睡 delayMs 再回 302（自指 /hop）。
+ * 用途：验证「超时是整条命令的总预算」——每跳都慢时，总耗时必须被总预算卡住，
+ * 而不是「每跳一个 timeout」累加（D5）。
+ */
+async function startSlowRedirectRegistry(delayMs) {
+  let hits = 0;
+  const server = http.createServer((req, res) => {
+    hits++;
+    setTimeout(() => {
+      try {
+        res.writeHead(302, { Location: "/hop" });
+        res.end();
+      } catch {
+        /* 服务端已关（测试收尾）——忽略 */
+      }
+    }, delayMs);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  return { server, base: `http://127.0.0.1:${port}`, hits: () => hits };
+}
+
 /** 造一个「假发布包」：独立 package.json（可控版本）+ 假技能目录 + 真实安装器。 */
 function makeFakePackage(dir, version, skills) {
   fs.rmSync(path.join(dir, "skills"), { recursive: true, force: true }); // 重造前清干净（模拟「新版少了一个技能」）
@@ -585,6 +608,19 @@ function breakSkillMd(target, name) {
   fs.writeFileSync(path.join(p, "not-a-file.txt"), "这是个目录，不是 SKILL.md 文件");
 }
 
+/**
+ * 把目标目录里的 <skill> 整个换成**文件** ⇒ 复制必失败（EEXIST），
+ * 且该技能在磁盘上「查不到」（`<skill>/SKILL.md` 不存在）。
+ *
+ * 这是 D1 复现链的**原始形状**：只有这种形状才能让「按磁盘实况重算技能集合」
+ * 真的把坏掉的技能抹掉（换成目录时 SKILL.md 仍存在，抹不掉 ⇒ 测不出 D1）。
+ */
+function breakSkillDir(target, name) {
+  const p = path.join(target, name);
+  fs.rmSync(p, { recursive: true, force: true });
+  fs.writeFileSync(p, "这不是目录，是文件");
+}
+
 test("C6 update 部分失败 ⇒ exit 1 + 状态版本不推进 + check-update 仍报「有可装的新版本」", async () => {
   const pkgRoot = tmpdir("partial-pkg");
   const target = tmpdir("partial-target");
@@ -906,6 +942,206 @@ test("D10 自指 Location ⇒ exit 2 + 请求次数有上限（不许无限自�
     assert.ok(
       reg.hits() <= 6,
       "请求次数必须有上限（实测 " + reg.hits() + " 次）——没有上限就是无限自我重定向，CLI 永不退出"
+    );
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+  }
+});
+
+// ══ R. 冷上下文审查 D1–D5 的黑盒回归 ══════════════════════════════════
+//
+// R1（D1，major）：部分失败后坏掉的技能不许从 state.skills 里消失 ——
+//   它消失 ⇒ 下次 update 根本不碰它 ⇒ 却因「本次没失败」把版本推上去 ⇒
+//   状态重新说谎（check-update 报 relation=equal，每日闭环永远不再重试它）。
+// R2（D2）：失败分支的处置建议必须**可执行**（照做不许必然 exit 2）。
+// R3（D3）：文案不许无条件声称「check-update 会报 exit 10」——三种真实结果都要说。
+// R4（D4）：install 路径与 update 共用同一套判定（跳过 ≠ 装不上，但同样不许推进版本）。
+// R5（D5）：registry 超时是**整条命令的总预算**，不是每跳重置。
+
+test("R1 部分失败后坏掉的技能不许从 state.skills 消失 ⇒ 下次 update 仍会重试它（状态不许说谎）", async () => {
+  const pkgRoot = tmpdir("d1-pkg");
+  const target = tmpdir("d1-target");
+  const reg = await startRegistry({ version: "2.0.0" }, "fake-kits");
+  try {
+    // ① 装 v1（alpha + beta）
+    const cliV1 = fakePkgCli(pkgRoot, "1.0.0", { alpha: "# alpha v1\n", beta: "# beta v1\n" });
+    const r0 = runFakeCli(cliV1, ["install", "alpha", "beta", "--dir", target]);
+    assert.equal(r0.status, 0, "旧版本 install 失败：" + r0.stderr);
+    assert.deepEqual(readState(target).skills, ["alpha", "beta"], "前置：两个技能都在状态里");
+
+    // ② 把 beta 弄坏：整个换成**文件** ⇒ 复制必失败 + 磁盘上查不到（D1 复现链的原始形状）
+    breakSkillDir(target, "beta");
+
+    // ③ 用 v2 更新 ⇒ beta 失败
+    const cliV2 = fakePkgCli(pkgRoot, "2.0.0", { alpha: "# alpha v2\n", beta: "# beta v2\n" });
+    const r1 = runFakeCli(cliV2, ["update", "--dir", target]);
+    assert.equal(r1.status, 1, "部分失败必须 exit 1：" + r1.stderr);
+
+    // ④ 关键断言：beta 不许从状态里消失（它还在等重试），版本不许推进
+    const s1 = readState(target);
+    assert.deepEqual(s1.skills, ["alpha", "beta"], "坏掉的技能不许从状态里消失（D1 的本体）");
+    assert.equal(s1.version, "1.0.0", "部分失败时版本不许推进");
+
+    // ④b beta 还是旧内容时，check-update 不许报 relation=equal（那会掩盖它没修好）
+    const cu1 = await runFakeCliAsync(cliV2, ["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(cu1.status, 10, "beta 还没修好 ⇒ check-update 必须仍报「有可装的新版本」：" + cu1.stderr);
+    assert.equal(kv(cu1.stdout).relation, "older");
+
+    // ⑤ 排障：beta 恢复成正常目录（内容仍是 v1）
+    fs.rmSync(path.join(target, "beta"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(target, "beta"), { recursive: true });
+    fs.writeFileSync(path.join(target, "beta", "SKILL.md"), "# beta v1\n");
+
+    // ⑥ 再 update ⇒ beta 必须**真的**被更新到 v2（它还在更新集合里）
+    const r2 = runFakeCli(cliV2, ["update", "--dir", target]);
+    assert.equal(r2.status, 0, "排障后重试必须成功：" + r2.stderr);
+    assert.equal(
+      fs.readFileSync(path.join(target, "beta", "SKILL.md"), "utf8"),
+      "# beta v2\n",
+      "beta 必须被真正更新到 v2（它没从更新集合里消失）"
+    );
+    const s2 = readState(target);
+    assert.equal(s2.version, "2.0.0", "全部刷齐后版本才推进");
+    assert.deepEqual(s2.skills, ["alpha", "beta"]);
+
+    // ⑦ 此时 relation=equal 是**真话**（beta 确实是 v2），不是掩盖
+    const cu2 = await runFakeCliAsync(cliV2, ["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(cu2.status, 0);
+    assert.equal(kv(cu2.stdout).relation, "equal");
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+    cleanup(pkgRoot);
+  }
+});
+
+test("R2 失败分支的处置建议必须可执行：照 stderr 做（重试 update --all）不许必然 exit 2", async () => {
+  const pkgRoot = tmpdir("d2-pkg");
+  const target = tmpdir("d2-target");
+  try {
+    // 目标目录里放一个坏掉的 beta（SKILL.md 是目录）⇒ 复制必失败；且**没有旧状态**
+    fs.mkdirSync(path.join(target, "beta"), { recursive: true });
+    breakSkillMd(target, "beta");
+
+    const cli = fakePkgCli(pkgRoot, "2.0.0", { alpha: "# alpha\n", beta: "# beta\n" });
+    const r = runFakeCli(cli, ["update", "--all", "--dir", target]);
+    assert.equal(r.status, 1, "部分失败必须 exit 1：" + r.stderr);
+    assert.match(r.stderr, /未写装机状态文件/, "没装齐就不许写「已装版本」这个事实");
+    assert.match(r.stderr, /重试 update --all/, "处置建议必须写明 --all（无 --all 会因状态缺失 exit 2）");
+
+    // 没有状态文件且不给 --all ⇒ 必然 exit 2（这正是处置建议必须写 --all 的原因）
+    const plain = runFakeCli(cli, ["update", "--dir", target]);
+    assert.equal(plain.status, 2, "无状态且无 --all 必须 exit 2（所以建议里必须有 --all）：" + plain.stderr);
+
+    // 照 stderr 的建议做：先排障，再重试 update --all ⇒ 必须能跑通
+    fs.rmSync(path.join(target, "beta"), { recursive: true, force: true });
+    const retry = runFakeCli(cli, ["update", "--all", "--dir", target]);
+    assert.equal(retry.status, 0, "照 stderr 的建议重试必须跑得通（而不是必然 exit 2）：" + retry.stderr);
+    assert.equal(readState(target).version, "2.0.0", "装齐后状态才写本包版本");
+  } finally {
+    cleanup(target);
+    cleanup(pkgRoot);
+  }
+});
+
+test("R3 部分失败后的文案必须与真实行为一致：三种 check-update 结果都要说，不许无条件声称 exit 10", async () => {
+  const pkgRoot = tmpdir("d3-pkg");
+  const target = tmpdir("d3-target");
+  const reg = await startRegistry({ version: "2.0.0" }, "fake-kits");
+  try {
+    const cliV1 = fakePkgCli(pkgRoot, "1.0.0", { alpha: "# alpha v1\n", beta: "# beta v1\n" });
+    assert.equal(runFakeCli(cliV1, ["install", "alpha", "beta", "--dir", target]).status, 0);
+    breakSkillMd(target, "beta");
+
+    const cliV2 = fakePkgCli(pkgRoot, "2.0.0", { alpha: "# alpha v2\n", beta: "# beta v2\n" });
+    const r = runFakeCli(cliV2, ["update", "--dir", target]);
+    assert.equal(r.status, 1, r.stderr);
+
+    // 文案必须同时说清三种真实结果（older/exit 10、equal/exit 0、损坏/exit 2）
+    assert.match(r.stderr, /relation=older/, "文案必须说清「registry 有新版 ⇒ relation=older + exit 10」");
+    assert.match(r.stderr, /relation=equal/, "文案必须说清「registry 最新版 == 状态版本 ⇒ relation=equal + exit 0」");
+    assert.match(r.stderr, /exit 2/, "文案必须说清「状态文件损坏 ⇒ exit 2」");
+    assert.doesNotMatch(
+      r.stderr,
+      /check-update 会继续报有可装的新版本(?!.*relation=equal)/,
+      "不许再无条件声称「check-update 会继续报有可装的新版本」（D3）"
+    );
+
+    // 真实行为 ①：registry 有新版 ⇒ relation=older + exit 10
+    const cuOlder = await runFakeCliAsync(cliV2, ["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(cuOlder.status, 10, "registry 有新版 ⇒ exit 10：" + cuOlder.stderr);
+    assert.equal(kv(cuOlder.stdout).relation, "older");
+
+    // 真实行为 ②：registry 最新版 == 状态版本（1.0.0）⇒ relation=equal + exit 0
+    const regSame = await startRegistry({ version: "1.0.0" }, "fake-kits");
+    try {
+      const cuEqual = await runFakeCliAsync(cliV2, ["check-update", "--dir", target, "--registry", regSame.base]);
+      assert.equal(cuEqual.status, 0, "registry 最新版 == 状态版本 ⇒ exit 0（不是 exit 10）：" + cuEqual.stderr);
+      assert.equal(kv(cuEqual.stdout).relation, "equal");
+    } finally {
+      await closeRegistry(regSame.server);
+    }
+
+    // 真实行为 ③：状态文件损坏 ⇒ exit 2（检查失败，不等于「无需更新」）
+    fs.writeFileSync(path.join(target, STATE_FILE), "{broken json");
+    const cuBroken = await runFakeCliAsync(cliV2, ["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(cuBroken.status, 2, "状态文件损坏 ⇒ exit 2：" + cuBroken.stderr);
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+    cleanup(pkgRoot);
+  }
+});
+
+test("R4 install 跳过（已存在、未 --force）⇒ 不许推进状态版本，且 skipped= 与 failed= 分开记", async () => {
+  const pkgRoot = tmpdir("d4-pkg");
+  const target = tmpdir("d4-target");
+  const reg = await startRegistry({ version: "2.0.0" }, "fake-kits");
+  try {
+    // ① 先装 v1 的 alpha
+    const cliV1 = fakePkgCli(pkgRoot, "1.0.0", { alpha: "# alpha v1\n" });
+    const r0 = runFakeCli(cliV1, ["install", "alpha", "--dir", target]);
+    assert.equal(r0.status, 0, r0.stderr);
+    assert.equal(readState(target).version, "1.0.0");
+
+    // ② 用 v2 装 alpha + beta：alpha 已存在 ⇒ 跳过（不是「装不上」）
+    const cliV2 = fakePkgCli(pkgRoot, "2.0.0", { alpha: "# alpha v2\n", beta: "# beta v2\n" });
+    const r1 = runFakeCli(cliV2, ["install", "alpha", "beta", "--dir", target]);
+    assert.equal(r1.status, 1, "跳过按仓内既有约定仍返回 1：" + r1.stderr);
+    assert.match(r1.stdout, /skipped=alpha reason=already-exists/, "跳过的措辞必须与 failed= 分开");
+    assert.doesNotMatch(r1.stdout, /failed=alpha/, "跳过的技能不许被记成 failed=");
+    assert.match(r1.stderr, /跳过/, "人话提示仍要保留（仓内既有约定）");
+
+    // ③ 关键断言：alpha 还是旧内容 ⇒ 状态不许说 2.0.0；技能集合不许缩水
+    const s = readState(target);
+    assert.equal(s.version, "1.0.0", "alpha 没刷到本版本 ⇒ 状态版本不许推进（D4）");
+    assert.deepEqual(s.skills, ["alpha", "beta"], "技能集合不许缩水");
+
+    // ④ 状态停在旧版本 ⇒ check-update 仍报「有可装的新版本」（每日闭环会重试 alpha）
+    const cu = await runFakeCliAsync(cliV2, ["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(cu.status, 10, "状态停在旧版本 ⇒ exit 10：" + cu.stderr);
+    assert.equal(kv(cu.stdout).relation, "older");
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+    cleanup(pkgRoot);
+  }
+});
+
+test("R5 registry 超时是整条命令的总预算（不是每跳重置）⇒ 慢重定向链总耗时受预算约束，且仍 exit 2", async () => {
+  const target = tmpdir("d5-target");
+  // 每跳先睡 4s 再回 302 ⇒ 每跳重置的话总耗时会到 30s 量级（6 跳 × 5s）
+  const reg = await startSlowRedirectRegistry(4000);
+  try {
+    const t0 = Date.now();
+    const r = await runCli(["check-update", "--dir", target, "--registry", reg.base]);
+    const elapsed = Date.now() - t0;
+    assert.equal(r.status, 2, "超时必须是 exit 2（退出码集合不许变）：" + r.stderr);
+    assert.ok(elapsed >= 9000, "应当确实等到预算耗尽（实测 " + elapsed + "ms）");
+    assert.ok(
+      elapsed < 16000,
+      "总耗时应受**总预算**约束（实测 " + elapsed + "ms）——每跳重置会到 30s 量级（D5）"
     );
   } finally {
     await closeRegistry(reg.server);

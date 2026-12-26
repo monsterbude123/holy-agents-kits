@@ -11,6 +11,10 @@
 //      「本机生成、不入库」的凭据路径在磁盘上存在时不得误报「豁免无效」；同一登记在
 //      「文件存在 / 不存在」两种机器状态下结论必须一致；token 已入库时**仍**报红
 //      （判红能力在）；并做变异注入（探针换回磁盘口径 ⇒ 首个用例必须翻红）。
+//   5. 判红能力的变异注入守卫（D6）：凡断言「必须报红」的用例，都配一条变异守卫——
+//      hasPath 恒假 / hasDir 恒真 ⇒ 对应用例必须翻红（否则那条用例只是恒真哨兵）。
+//   6. 样本集口径（D7）：被扫描的规则文件集合也按「仓内已入库」取——未入库的本地
+//      草稿命中 glob 时结论不得改变（同一 commit 在不同机器上结论必须一致）。
 //
 // 本文件里的 token 一律用合成名（ZZZ_* / .probe/*），不得出现任何真实登记 token ——
 // 本文件自身在门禁扫描面上，混进真实 token 会污染命中计数。
@@ -385,5 +389,214 @@ test("交叉核验：解析器对三种登记形态的分类正确", () => {
   for (const e of entries) {
     assert.ok(e.hasReason && e.hasHits && e.hasSources, "三段注释必须被解析出来");
     assert.ok(e.sources.length >= 1);
+  }
+});
+
+// ── 6. 判红能力的变异注入守卫（D6）+ 样本集口径（D7） ─────────────────────
+//
+// 背景：已有的「机器无关性」用例只守住了「未入库但文件存在」这一条路径。把
+//   hasPath 改成恒假 / hasDir 改成恒真，仓内全部测试仍然全绿 —— 但门禁对
+//   「token 已入库 ⇒ 豁免确实用不上」这类判红能力已经没了（假绿）。
+// 纪律：凡断言判红能力的用例，都要有对应的变异注入守卫（否则它只是**看起来**
+//   有判红能力）。
+//
+// D7：样本集（被扫描的规则文件集合）也必须按「仓内已入库」取 —— 未入库的本地
+//   草稿一旦命中 glob，就能让结论从红翻绿 ⇒ 结论随本机状态漂移。
+
+const HAS_PATH_ANCHOR = "hasPath: (rel) => files.has(rel) || dirs.has(rel),";
+const HAS_PATH_MUTATION = "hasPath: () => false,";
+const HAS_DIR_ANCHOR = "hasDir: (rel) => dirs.has(rel),";
+const HAS_DIR_MUTATION = "hasDir: () => true,";
+const UNIVERSE_ANCHOR = "const trackedRelsSet = trackedRels(root);";
+const UNIVERSE_MUTATION = "const trackedRelsSet = null;";
+
+/** 在沙箱里跑一份「被变异过的门禁」（源文件改坏 ⇒ 看结论有没有翻）。 */
+function runMutatedGate(root, anchor, mutation) {
+  const src = readFileSync(GATE, "utf8");
+  assert.equal(src.split(anchor).length - 1, 1, "变异锚点必须唯一命中：" + anchor);
+  const patched = src.replace(anchor, mutation);
+  assert.notEqual(patched, src, "变异补丁必须真的改掉代码");
+  const patchedGate = join(root, "scripts", "gates", "exceptions-fresh.mjs");
+  writeFileSync(patchedGate, patched, "utf8");
+  const r = spawnSync(process.execPath, [patchedGate], { cwd: root, encoding: "utf8", timeout: 120_000 });
+  return { status: r.status, out: (r.stdout || "") + (r.stderr || "") };
+}
+
+/**
+ * 沙箱 git 仓：init + 只入库指定路径（未列入的一律留作「未入库草稿」）。
+ * 入库结果当场核对：git 的全局 excludesFile 可能把某个路径挡掉 —— 那样夹具
+ * 就不是「本以为入库了」，测试会因前提不成立而变成假绿。
+ */
+function initSandboxRepo(root, trackedPaths) {
+  const init = spawnSync("git", ["init", "-q", "."], { cwd: root, encoding: "utf8" });
+  assert.equal(init.status, 0, "沙箱 git init 失败：" + (init.stderr || ""));
+  const add = spawnSync("git", ["add", ...trackedPaths], { cwd: root, encoding: "utf8" });
+  assert.equal(add.status, 0, "沙箱 git add 失败：" + (add.stderr || ""));
+  const ls = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" });
+  const listed = new Set(String(ls.stdout || "").split(/\r?\n/).filter(Boolean));
+  for (const p of trackedPaths) {
+    assert.ok(listed.has(p), "沙箱 git 未能入库 " + p + "（被 gitignore 挡掉了？）实际入库=" + JSON.stringify([...listed]));
+  }
+}
+
+const LINK_TOKEN = "../docs/target.md";
+
+/**
+ * LINK 形态夹具：token 是 markdown 链接目标，指向**仓内已入库**的文档。
+ * 为什么单独造一个 LINK 形态：TICK 形态还有「git 里存在同名路径」这条兜底，
+ * hasPath 恒假时它仍会判活 ⇒ TICK 用例抓不住那个变异；LINK 形态没有兜底。
+ */
+function makeLinkTokenFixture() {
+  const root = mkdtempSync(join(tmpdir(), "exc-fresh-link-"));
+  mkdirSync(join(root, "scripts", "gates"), { recursive: true });
+  mkdirSync(join(root, "rules"), { recursive: true });
+  mkdirSync(join(root, "docs"), { recursive: true });
+  writeFileSync(join(root, "rules", "probe.md"), `# 探针\n\n链接 [目标](${LINK_TOKEN}) 到仓内已入库的文档。\n`, "utf8");
+  writeFileSync(join(root, "docs", "target.md"), "# 目标文档\n", "utf8");
+  writeFileSync(join(root, "scripts", "gates", "standards.json"), JSON.stringify({
+    dead_refs: { enabled: true, scan_markdown_links: true, link_globs: ["rules/*.md"], tick_globs: [] },
+  }, null, 2), "utf8");
+  writeRegistry(root, [
+    "# 登记原因：夹具——LINK 形态的 token",
+    "# 命中情况：命中文件 1 / 命中处数 1；性质 B：夹具",
+    "# 出处：rules/probe.md:3",
+    `except-dead-refs: ${LINK_TOKEN}`,
+  ]);
+  initSandboxRepo(root, ["docs/target.md", "rules/probe.md", "scripts/gates/standards.json", "scripts/gates/EXCEPTIONS.md"]);
+  return root;
+}
+
+test("判红能力在（LINK 形态）：token 在仓内已入库内容里可定位 ⇒ 豁免确实用不上 ⇒ 必须报红", () => {
+  const root = makeLinkTokenFixture();
+  try {
+    const res = checkRegistry(root);
+    assert.ok(res.issues.some((i) => i.code === "exc.dead-refs"),
+      "LINK 形态的 token 已入库 ⇒ 必须报红（豁免用不上）；实际=" + JSON.stringify(res.issues));
+    const r = runGate(root);
+    assert.equal(r.status, 1, (r.stdout || "") + (r.stderr || ""));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("变异注入：hasPath 恒假 ⇒ 「LINK 形态已入库」用例必须翻红（证明它不是恒真哨兵）", () => {
+  const root = makeLinkTokenFixture();
+  try {
+    const before = checkRegistry(root);
+    assert.ok(before.issues.some((i) => i.code === "exc.dead-refs"), "前置：未变异时必须报红");
+    const after = runMutatedGate(root, HAS_PATH_ANCHOR, HAS_PATH_MUTATION);
+    assert.equal(after.status, 0,
+      "hasPath 恒假 ⇒ 上面那条用例必须翻红（门禁不再报红 = 判红能力已丢）；输出=" + after.out);
+    assert.doesNotMatch(after.out, /exc\.dead-refs/, "变异后不该再报 exc.dead-refs");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const DIR_MISS_TOKEN = "nosuchdir/local.env";
+
+/** TICK 形态夹具：token 的首段不是仓内目录 ⇒ 按 judge_token 规则不判死引用。 */
+function makeDirMissFixture() {
+  const root = mkdtempSync(join(tmpdir(), "exc-fresh-dirmiss-"));
+  mkdirSync(join(root, "scripts", "gates"), { recursive: true });
+  mkdirSync(join(root, "rules"), { recursive: true });
+  writeFileSync(join(root, "rules", "probe.md"), `# 探针\n\n引用 \`${DIR_MISS_TOKEN}\` 这个路径。\n`, "utf8");
+  writeFileSync(join(root, "scripts", "gates", "standards.json"), JSON.stringify({
+    dead_refs: { enabled: true, scan_markdown_links: true, link_globs: [], tick_globs: ["rules/*.md"] },
+  }, null, 2), "utf8");
+  writeRegistry(root, [
+    "# 登记原因：夹具——token 首段不是仓内目录",
+    "# 命中情况：命中文件 1 / 命中处数 1；性质 B：夹具",
+    "# 出处：rules/probe.md:3",
+    `except-dead-refs: ${DIR_MISS_TOKEN}`,
+  ]);
+  initSandboxRepo(root, ["rules/probe.md", "scripts/gates/standards.json", "scripts/gates/EXCEPTIONS.md"]);
+  return root;
+}
+
+test("判红能力在（TICK 形态）：token 首段不是仓内目录 ⇒ 不判死引用 ⇒ 登记失效报红（exc.dead-refs）", () => {
+  const root = makeDirMissFixture();
+  try {
+    const res = checkRegistry(root);
+    assert.ok(res.issues.some((i) => i.code === "exc.dead-refs"),
+      "首段不是仓内目录 ⇒ 该 token 不判死引用 ⇒ 登记 0 命中 ⇒ 必须报红；实际=" + JSON.stringify(res.issues));
+    const r = runGate(root);
+    assert.equal(r.status, 1, (r.stdout || "") + (r.stderr || ""));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("变异注入：hasDir 恒真 ⇒ 「首段不是目录」用例必须翻红（证明它不是恒真哨兵）", () => {
+  const root = makeDirMissFixture();
+  try {
+    const before = checkRegistry(root);
+    assert.ok(before.issues.some((i) => i.code === "exc.dead-refs"), "前置：未变异时必须报红");
+    const after = runMutatedGate(root, HAS_DIR_ANCHOR, HAS_DIR_MUTATION);
+    assert.equal(after.status, 0,
+      "hasDir 恒真 ⇒ 上面那条用例必须翻红（token 被当成可定位 ⇒ 登记看起来还承重）；输出=" + after.out);
+    assert.doesNotMatch(after.out, /exc\.dead-refs/, "变异后不该再报 exc.dead-refs");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const UNTRACKED_REF_TOKEN = "rules/local.env";
+
+/**
+ * 样本集口径夹具：登记 token 的**唯一引用**在一个**未入库**的本地草稿里。
+ * 仓内已入库的文件（rules/tracked.md）不含该 token。
+ */
+function makeUntrackedRefFixture() {
+  const root = mkdtempSync(join(tmpdir(), "exc-fresh-sample-"));
+  mkdirSync(join(root, "scripts", "gates"), { recursive: true });
+  mkdirSync(join(root, "rules"), { recursive: true });
+  writeFileSync(join(root, "rules", "tracked.md"), "# 已入库的规则文件（不含登记 token）\n", "utf8");
+  writeFileSync(join(root, "rules", "local.md"), `# 本地草稿（未入库）\n\n引用 \`${UNTRACKED_REF_TOKEN}\`。\n`, "utf8");
+  writeFileSync(join(root, "scripts", "gates", "standards.json"), JSON.stringify({
+    dead_refs: { enabled: true, scan_markdown_links: true, link_globs: [], tick_globs: ["rules/*.md"] },
+  }, null, 2), "utf8");
+  writeRegistry(root, [
+    "# 登记原因：夹具——引用只出现在未入库的本地草稿里",
+    "# 命中情况：命中文件 1 / 命中处数 1；性质 B：夹具",
+    "# 出处：rules/tracked.md:1",
+    `except-dead-refs: ${UNTRACKED_REF_TOKEN}`,
+  ]);
+  // 注意：rules/local.md 故意**不入库**
+  initSandboxRepo(root, ["rules/tracked.md", "scripts/gates/standards.json", "scripts/gates/EXCEPTIONS.md"]);
+  return root;
+}
+
+test("样本集口径（D7）：未入库的本地草稿命中 glob ⇒ 不得改变结论（结论只认仓内事实）", () => {
+  const withDraft = makeUntrackedRefFixture();
+  const withoutDraft = makeUntrackedRefFixture();
+  try {
+    rmSync(join(withoutDraft, "rules", "local.md"), { force: true });
+    const a = checkRegistry(withDraft); // 有未入库草稿
+    const b = checkRegistry(withoutDraft); // 没有草稿
+    const codesA = a.issues.map((i) => i.code).sort();
+    const codesB = b.issues.map((i) => i.code).sort();
+    assert.deepEqual(codesA, codesB, "同一 commit 在「有没有未入库草稿」两种状态下结论必须一致");
+    assert.ok(codesA.includes("exc.dead-refs"),
+      "草稿里的引用不进样本集 ⇒ 登记在仓内无命中 ⇒ 报红（exc.dead-refs）；实际=" + JSON.stringify(codesA));
+    const r = runGate(withDraft);
+    assert.equal(r.status, 1, (r.stdout || "") + (r.stderr || ""));
+  } finally {
+    rmSync(withDraft, { recursive: true, force: true });
+    rmSync(withoutDraft, { recursive: true, force: true });
+  }
+});
+
+test("变异注入：样本集退回磁盘口径 ⇒ 「未入库草稿不得改变结论」用例必须翻红", () => {
+  const root = makeUntrackedRefFixture();
+  try {
+    const before = checkRegistry(root);
+    assert.ok(before.issues.some((i) => i.code === "exc.dead-refs"), "前置：未变异时必须报红");
+    const after = runMutatedGate(root, UNIVERSE_ANCHOR, UNIVERSE_MUTATION);
+    assert.equal(after.status, 0,
+      "样本集退回磁盘口径 ⇒ 未入库草稿被扫到 ⇒ 结论翻转（该用例必须翻红）；输出=" + after.out);
+    assert.doesNotMatch(after.out, /exc\.dead-refs/, "变异后不该再报 exc.dead-refs");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

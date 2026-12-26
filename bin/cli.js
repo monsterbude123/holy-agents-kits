@@ -67,12 +67,17 @@ function usage() {
 退出码（check-update，硬约定，调用方脚本依赖）:
   0   无需更新
   10  有可装的新版本
-  2   检查失败（registry 不可达 / 超时 / 404 / 响应非 JSON / state 文件损坏 / 参数非法）
+  2   检查失败（registry 不可达 / 超时（总预算 ${REGISTRY_TIMEOUT_MS}ms，重定向链共享同一预算） / 404 / 响应非 JSON / state 文件损坏 / 参数非法）
 
 退出码（update）:
   0   全部成功
   1   有技能失败（部分成功，已成功的照常生效并写 state）
   2   致命错误（读不到本包 skills/ 源 / state 损坏且未给 --all / 参数非法）
+
+退出码（install）:
+  0   全部成功
+  1   有技能没装到本版本（复制失败 或 已存在被跳过；stdout 里 skipped= / failed= 分开记）
+  2   致命错误（未知 skill 名 / 缺参数 / 状态写入失败）
 
 示例:
   npx holy-agents-kits install jenkins-cli
@@ -284,7 +289,16 @@ function registryPath(name) {
   return String(name).split("/").map(encodeURIComponent).join("%2F");
 }
 
-function httpGetJson(url, timeoutMs, hop = 0) {
+/**
+ * registry 查询：超时是**整条命令的总预算**，不是每跳重置。
+ *
+ * 缘起：req.setTimeout 是**单请求**超时，而每跳重定向都新建一个请求 ⇒ 预算被重置
+ * ⇒ 一条 5 跳链（每跳 5s）的实测耗时 30.2s，远超「registry 查询超时 10s」的口径。
+ * 现在把「剩余预算」沿重定向链往下传（budgetEnd 是绝对截止时刻，全链共享）：
+ * 预算耗尽 ⇒ 立刻失败（调用方 exit 2，退出码集合不变）。
+ */
+function httpGetJson(url, timeoutMs, hop = 0, budgetEnd = null) {
+  const end = budgetEnd === null ? Date.now() + timeoutMs : budgetEnd;
   return new Promise((resolve) => {
     let settled = false;
     const finish = (result) => {
@@ -292,6 +306,12 @@ function httpGetJson(url, timeoutMs, hop = 0) {
       settled = true;
       resolve(result);
     };
+    // 预算已耗尽 ⇒ 不再发请求（否则每跳都能再拖满一个 timeout）
+    const remain = end - Date.now();
+    if (remain <= 0) {
+      finish({ ok: false, reason: "registry 查询超时（总预算 " + timeoutMs + "ms 已耗尽）" });
+      return;
+    }
     let mod;
     try {
       mod = url.startsWith("https:") ? https : http;
@@ -317,7 +337,7 @@ function httpGetJson(url, timeoutMs, hop = 0) {
           finish({ ok: false, reason: "registry 返回了非法的重定向地址：" + res.headers.location });
           return;
         }
-        httpGetJson(next, timeoutMs, hop + 1).then(finish, (err) => {
+        httpGetJson(next, timeoutMs, hop + 1, end).then(finish, (err) => {
           finish({ ok: false, reason: "重定向请求失败：" + (err && err.message ? err.message : String(err)) });
         });
         return;
@@ -340,8 +360,8 @@ function httpGetJson(url, timeoutMs, hop = 0) {
       res.on("end", () => finish({ ok: true, body: Buffer.concat(chunks).toString("utf8") }));
       res.on("error", (err) => finish({ ok: false, reason: "响应读取失败：" + err.message }));
     });
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error("请求超时（" + timeoutMs + "ms）"));
+    req.setTimeout(remain, () => {
+      req.destroy(new Error("请求超时（总预算 " + timeoutMs + "ms，本次剩余 " + remain + "ms）"));
     });
     req.on("error", (err) => finish({ ok: false, reason: "请求失败：" + (err && err.message ? err.message : String(err)) }));
   });
@@ -378,7 +398,8 @@ async function fetchLatestVersion(base, name, timeoutMs = REGISTRY_TIMEOUT_MS) {
   }
   if (!/^https?:\/\//i.test(root)) return { ok: false, reason: "registry 地址不合法：" + root };
   const url = root.replace(/\/+$/, "") + "/" + registryPath(name) + "/latest";
-  const res = await httpGetJson(url, timeoutMs);
+  // 超时 = 整条命令的总预算（重定向链共享同一份，见 httpGetJson 的注释）
+  const res = await httpGetJson(url, timeoutMs, 0, Date.now() + timeoutMs);
   if (!res.ok) return { ok: false, reason: res.reason + "（" + url + "）" };
   try {
     return readVersionFromPayload(res.body);
@@ -502,16 +523,50 @@ function cmdFeedback(opts) {
 }
 
 /**
+ * 状态里的 skills 集合 = **并集**（旧状态 ∩ 本包）∪（本次意图安装的集合 ∩ 本包）。
+ *
+ * 为什么不是「按磁盘实况重算」（D1）：
+ *   某技能的 SKILL.md 复制失败 ⇒ 盘上查不到 ⇒ 按磁盘实况重算就把它从集合里抹掉
+ *   ⇒ 下一次 update 根本不碰它 ⇒ 却因「本次没失败」把版本推上去 ⇒ 状态重新说谎
+ *   （check-update 报 relation=equal，每日闭环永远不再重试那个坏技能）。
+ *   所以：**一个成员都不许因为「这次没装上」而消失**。
+ *
+ * 唯一的例外是「本包已不再提供」（not-in-package）：那不是「装不上」，是本包不再
+ * 供应它 —— 留在集合里只会让每次 update 都白跳一次（C5 的既有行为，保留）。
+ */
+function stateSkills(priorSkills, intendedSkills, available) {
+  const set = new Set();
+  for (const s of priorSkills || []) if (available.includes(s)) set.add(s);
+  for (const s of intendedSkills || []) if (available.includes(s)) set.add(s);
+  return [...set].sort();
+}
+
+/**
+ * 状态里的 version = **地板值**：记录在案的技能里最旧的那一版。
+ *
+ * 不变式：version 必须意味着「记录在 state.skills 里的技能都装到了这一版」——
+ * 做不到就不许推进（宁可停在旧版本，也不许谎报新版本）。
+ *   allAtPkg（本次全部刷到本包版本） ⇒ 本包版本；
+ *   否则 ⇒ min(旧版本, 本包版本)（旧版本更高 = 本机跑的是更旧的包，取本包版本）；
+ *   两者都没有 ⇒ 版本不可知 ⇒ 返回 ""（调用方据此**不写状态文件**）。
+ */
+function stateVersion(allAtPkg, pkgVersion, priorVersion) {
+  if (allAtPkg) return pkgVersion;
+  if (!priorVersion) return "";
+  const c = compareSemver(priorVersion, pkgVersion);
+  if (c === null) return priorVersion; // 版本号不可解析 ⇒ 保守地保留旧值
+  return c <= 0 ? priorVersion : pkgVersion;
+}
+
+/**
  * 写装机状态（install / update 成功后调用）。
  * 只有真的装了东西才写：本次一个技能都没装上时**不覆盖旧状态**
  * （否则会把「本包从没装过」这件事糊到别人的事实上）。
  *
- * versionOverride：写「已装版本」这个事实时用它代替本包版本。
- * update 部分失败时传旧版本号 ⇒ 状态不谎报「已装到新版本」⇒ check-update 继续报有更新。
+ * version / skills 由调用方按「地板值 + 并集」算好传进来（写状态这一步不许
+ * 自己重算 —— 重算就是 D1 那条缺陷的根）。
  */
-function writeInstallState(target, pkg, available, versionOverride) {
-  const version = versionOverride || pkg.version;
-  const skills = installedKitsSkills(target, available);
+function writeInstallState(target, pkg, version, skills, available) {
   const state = {
     package: pkg.name,
     version,
@@ -520,7 +575,22 @@ function writeInstallState(target, pkg, available, versionOverride) {
   };
   writeStateAtomic(target, state);
   console.log("装机状态 → " + path.join(target, STATE_FILE) + "（version=" + version + "，skills=" + skills.length + "）");
+  // 记录在案但盘上不存在的技能 = 上次复制失败的那批：点名，让人知道它还在等重试
+  const present = new Set(installedKitsSkills(target, available || []));
+  const missing = skills.filter((s) => !present.has(s));
+  if (missing.length) {
+    console.error(
+      "注意：状态里记录的 " + missing.join("、") + " 在盘上缺 SKILL.md（上次复制失败）——" +
+      "它们仍在更新集合里，下一次 update 会重试；状态版本因此不会推进到本包版本。"
+    );
+  }
   return state;
+}
+
+/** 读旧状态里可用的两块事实（版本 + 技能集合）；状态缺失/损坏 ⇒ 空。 */
+function priorFacts(st) {
+  if (!st || !st.exists || st.corrupt || !st.state) return { version: "", skills: [] };
+  return { version: st.state.version || "", skills: st.state.skills || [] };
 }
 
 function cmdInstall(opts) {
@@ -544,16 +614,32 @@ function cmdInstall(opts) {
   const target = path.resolve(opts.dir);
   fs.mkdirSync(target, { recursive: true });
 
+  // 两个计数口径**不许混用**：
+  //   failed  = 复制失败（装不上）
+  //   skipped = 目标已存在、未 --force（没装，但也不是装不上）
+  // 两者都意味着「该技能没装到本版本」⇒ 同样不许推进 version、同样不许缩小 skills 集合；
+  // 但它们的 stdout 措辞、stderr 说法必须分开（运维要能一眼分清「坏了」与「没覆盖」）。
   let failed = 0;
+  let skipped = 0;
   let installed = 0;
   for (const name of opts.names) {
     const dest = path.join(target, name);
     if (fs.existsSync(dest) && !opts.force) {
+      skipped++;
+      console.log("skipped=" + name + " reason=already-exists");
       console.error("跳过 " + name + "：已存在于 " + dest + "（加 --force 覆盖）");
-      failed = 1;
       continue;
     }
-    copyDir(path.join(SKILLS_DIR, name), dest, opts.force);
+    try {
+      copyDir(path.join(SKILLS_DIR, name), dest, opts.force);
+    } catch (err) {
+      // 复制失败必须当「装不上」记账，不许裸栈崩掉（那会越出退出码约定、也丢名字）
+      failed++;
+      const reason = String(err && err.message ? err.message : err);
+      console.log("failed=" + name + " reason=" + reason);
+      console.error("安装失败 " + name + "：" + reason);
+      continue;
+    }
     console.log("已安装 " + name + " → " + dest);
     const restored = restoreNpmStripped(dest);
     if (restored.length) {
@@ -569,18 +655,46 @@ function cmdInstall(opts) {
     console.log("反馈入口 → " + dest + "（" + FEEDBACK_URL + "）");
   }
 
-  if (installed > 0) {
-    try {
-      writeInstallState(target, packageInfo(), available);
-    } catch (err) {
-      console.error("装机状态写入失败（" + err.message + "）——技能已装好，但「已装版本」这个事实没落盘，更新检测会认为状态未知");
-      return failed ? failed : 2;
+  // ── 状态怎么写：与 update 共用同一套判定（地板值 + 并集） ──
+  // 「装到本版本」= 本次意图安装的技能全部刷到本包版本（failed=0 且 skipped=0）。
+  // 只要有一个没刷到 ⇒ version 不许推进（否则状态谎报「已装到新版本」）。
+  let pkg;
+  try {
+    pkg = packageInfo();
+  } catch (err) {
+    console.error("install 失败：" + err.message);
+    return 2;
+  }
+  const prior = priorFacts(readState(target));
+  const allAtPkg = failed === 0 && skipped === 0;
+  const version = stateVersion(allAtPkg, pkg.version, prior.version);
+  const skills = stateSkills(prior.skills, opts.names, available);
+  // 本次没装上任何东西时，只有「集合变大了」才值得改状态（把失败/跳过的技能记进去，
+  // 它们才会在后续 update 里被重试）；否则旧状态原样保留（A2：旧状态不许被覆盖）。
+  const added = skills.filter((s) => !prior.skills.includes(s));
+
+  if (installed > 0 || added.length > 0) {
+    if (!version) {
+      // 装不齐 + 没有可保留的旧版本 ⇒ 「已装版本」这个事实不可知 ⇒ 不写状态文件
+      console.error("本次没装齐 ⇒「已装版本」这个事实不可知 ⇒ 未写装机状态文件（.kits-state.json）。");
+      console.error("  ⇒ check-update 会报 installed=unknown + exit 10（不会谎报「无需更新」）。");
+      console.error("  处置：重试 install（已存在的技能补 --force）或 update --all；仍失败则人工介入。");
+    } else {
+      try {
+        writeInstallState(target, pkg, version, skills, available);
+      } catch (err) {
+        console.error("装机状态写入失败（" + err.message + "）——技能已装好，但「已装版本」这个事实没落盘，更新检测会认为状态未知");
+        return failed || skipped ? 1 : 2;
+      }
     }
   } else {
     console.error("本次没有安装任何技能 → 未写装机状态文件（.kits-state.json）。");
     console.error("  若目标目录里已有本包技能但缺状态，用 `update --all` 重建状态并覆盖更新。");
   }
-  return failed;
+  // 退出码（与仓内既有约定一致）：0 = 没装上任何东西之外没有失败；
+  // 1 = 有技能没装到本版本（复制失败 或 已存在被跳过——两者在 stdout 里分开记）；
+  // 2 = 致命错误（未知技能名 / 缺参数 / 状态写入失败）。
+  return failed || skipped ? 1 : 0;
 }
 
 /**
@@ -807,31 +921,41 @@ async function cmdUpdate(opts) {
     }
   }
 
-  // ── 状态怎么写：部分失败时**不推进**「已装版本」 ──
+  // ── 状态怎么写：部分失败时**不推进**「已装版本」，且**不缩小**技能集合 ──
   // 状态文件是 check-update 判断「要不要更新」的唯一机器可读事实源。
   // 把没达成的版本写进去 ⇒ relation=equal / update_available=false
   // ⇒ 每日闭环永远不再重试那个坏掉的技能（状态说谎比没状态更危险）。
-  // 三态：全成功 ⇒ 写本包版本；有失败且有旧状态 ⇒ 保留旧版本号（skills 仍按实况更新）；
-  //       有失败且没有旧状态 ⇒ 干脆不写（状态缺失 = installed=unknown ⇒ 继续报「有可装的」）。
-  const priorVersion =
-    st.exists && st.state && typeof st.state.version === "string" && st.state.version.trim()
-      ? st.state.version
-      : "";
-  if (failed > 0 && !priorVersion) {
+  //
+  // 不变式：version 必须意味着「记录在 state.skills 里的技能都装到了这一版」。
+  //   全部刷到本包版本 ⇒ 写本包版本；
+  //   有失败 ⇒ 地板值 = min(旧版本, 本包版本)（旧版本更高时取本包版本）；
+  //   失败且没有旧版本 ⇒ 版本不可知 ⇒ 干脆不写状态文件（状态缺失 = installed=unknown
+  //   ⇒ check-update 继续报「有可装的」）。
+  // skills 集合 = 并集（旧状态 ∪ 本次意图更新的集合），**一个成员都不许丢**：
+  //   失败技能的 SKILL.md 在盘上查不到 ⇒ 按磁盘实况重算就会把它抹掉 ⇒ 下次 update
+  //   根本不碰它 ⇒ 却因「本次没失败」把版本推上去 ⇒ 状态重新说谎（D1）。
+  const prior = priorFacts(st);
+  const allAtPkg = failed === 0;
+  const version = stateVersion(allAtPkg, pkg.version, prior.version);
+  const skills = stateSkills(prior.skills, plan, available);
+  if (!version) {
     console.error("有 " + failed + " 个技能更新失败（已成功的照常生效）");
-    console.error("  未写装机状态文件（.kits-state.json）：本次没装齐 ⇒「已装版本」这个事实不存在 ⇒ check-update 会继续报有可装的新版本。");
-    console.error("  处置：重试 update；仍失败则人工介入（不许把这次记成「今天无需更新」）。");
+    console.error("  未写装机状态文件（.kits-state.json）：本次没装齐 ⇒「已装版本」这个事实不存在 ⇒ check-update 会报 installed=unknown + exit 10。");
+    console.error("  处置：重试 update --all（无 --all 会因状态缺失 exit 2）；仍失败则人工介入（不许把这次记成「今天无需更新」）。");
     return 1;
   }
   try {
-    writeInstallState(target, pkg, available, failed > 0 ? priorVersion : pkg.version);
+    writeInstallState(target, pkg, version, skills, available);
   } catch (err) {
     console.error("装机状态写入失败：" + err.message);
     return 2;
   }
   if (failed) {
-    console.error("有 " + failed + " 个技能更新失败（已成功的照常生效；状态版本未推进，仍是 " + priorVersion + "）");
-    console.error("  ⇒ check-update 会继续报有可装的新版本 ⇒ 必须重试或人工介入，不许记成「今天无需更新」。");
+    console.error("有 " + failed + " 个技能更新失败（已成功的照常生效；状态版本未推进，仍是 " + version + "）");
+    console.error("  ⇒ check-update 的真实结果有三种，别当成「今天无需更新」：");
+    console.error("     · registry 最新版比状态版本新 ⇒ relation=older + exit 10（必须重试 update）；");
+    console.error("     · registry 最新版 == 状态版本 ⇒ relation=equal + exit 0（版本本就相同，但坏技能仍未修好 ⇒ 仍要重试 update --all 或人工介入）；");
+    console.error("     · 状态文件损坏 ⇒ exit 2（检查失败，不等于「无需更新」）。");
     return 1;
   }
   return 0;
