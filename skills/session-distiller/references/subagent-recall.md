@@ -368,7 +368,7 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 | J10 | 转录召回截断：`worker-read` 的 warnings 里有截断信号 ⇒ 该派工的转录召回不完整 | 点名该 `dispatch_id`（**红**），除非裁决表里显式标注「仅取到尾部 N 条」（标注须与该 id 同行、措辞显式指认转录——泛用词不算） |
 | J11 | 死路小节（第 4 段 `### 死路`）必须被**明确回答**：整段留空 ⇒ 判红；写「无」⇒ 判绿 | 点名「缺第 4 段的『死路』小节」/「『死路』小节为空」/「仍是模板占位符未填」 |
 | J12 | 「有回报但没落库」的集合口径 = **回报数 − 落库数**（严格含义：确实有回报、确实没落库） | 一条 dispatch 被「缺回报」与「有回报但没落库」**同时**点名 ⇒ 自相矛盾（判红，但问题在判词） |
-| J13 | 域判定（D1）与会话回收（D3）：D1 三档 `out_of_scope_pre_mechanism` / `in_domain` / `undetermined`（**只有 LB 能证明在域内**）；**「派工未记账」只有三道闸同时成立才判红**：① `in_domain`（只有 LB 能证明）② 派工**已收尾**（`liveness==exited` 或 `state ∈ {succeeded, stopped, failed, abandoned}`）③ 可归到被检查的这次 run；D3 四条**同时**成立（`status==linked` ∧ `liveness==live` ∧ 未截断 ∧ host 在 `hostScope` 内）⇒ 会话在枚举里查不到 = 召回链真的断了 | D3 判红时点名该 `dispatch_id`；D1 结论报在 `scope_by_dispatch`（**可见，不判红**）；三道闸不全 ⇒ 「派工未记账」**不判红**（记进 `unaccounted_deferred`，可见结论，不假红） |
+| J13 | 域判定（D1）与会话回收（D3）：D1 三档 `out_of_scope_pre_mechanism` / `in_domain` / `undetermined`（**只有 LB 能证明在域内**）；**「派工未记账」只有三道闸同时成立才判红**：① `in_domain`（只有 LB 能证明）② 派工**已收尾**（`liveness==exited` 或 `state ∈ {succeeded, stopped, failed, abandoned}`）③ 可归到被检查的这次 run（**三档**：按构造成立 / 直接比对 / **查不到不判**——口径见下）；D3 四条**同时**成立（`status==linked` ∧ `liveness==live` ∧ 未截断 ∧ host 在 `hostScope` 内）⇒ 会话在枚举里查不到 = 召回链真的断了 | D3 判红时点名该 `dispatch_id`；D1 结论报在 `scope_by_dispatch`（**可见，不判红**）；三道闸不全 ⇒ 「派工未记账」**不判红**（记进 `unaccounted_deferred`，可见结论，不假红） |
 | J14 | 三数对账的**取数域**（D4）：派发数 / 回报数 / 落库数只从**被检查的那一个台账文件**的 `dispatch_ids` 算；别的会话的派工只出现在 D1/D2 的**可见字段**里，不进三数、也不判「漏蒸」 | 三数域被算成「台账 ∪ 编排器可比集」⇒ 派发数随**别人的派工**变化（同一份代码两个时刻两个结论，基线不可复跑） |
 | J15 | 语料存在性（D8）：台账行带 `workspace` ⇒ 按工作区 join 宿主语料库；命中 = 有语料（进 `recalled_corpus`），**不命中 ⇒ 判红并点名**（子代理的活儿没留下语料，召不回来）；两个例外**不判红**：① 台账行自称的语料会话创建时刻**早于**库里最早可用时刻（库被轮转/重建）⇒ `unavailable`；② `status==dispatched` 且在宽限窗口内（派工刚发生）⇒ `pending`；再两道「宁可不红」：域判定 `undetermined`、或不在被检查的这一个台账里 ⇒ 只记可见结论 | 点名那个 join 不到语料的 `dispatch_id`；两个例外与两道「宁可不红」只记可见结论（`corpus_missing_detail` / `corpus_unavailable` / `corpus_pending`） |
 
@@ -383,10 +383,21 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 - **D1 判红的闸（三道同时成立才红）**：「派工未记账」（编排器有、台账无）只有在
   ① **在域内**（`in_domain`——只有 LB 能证明）、② **派工已收尾**（`liveness==exited`
   或 `state ∈ {succeeded, stopped, failed, abandoned}`）、③ **可归到被检查的这次 run**
-  （编排器 scope 的 run == 台账 `run_id`，或该派工的 `runId` == 台账 `run_id`）时判红并点名。
+  （口径见下一条）时判红并点名。
   任一条不成立 ⇒ 只记可见结论（`out_of_scope` / `undetermined`），**不判红**。
   为什么要有第②道：还在跑的派工此刻没有回报可落、台账那一行也可能还没落盘 ⇒ 拿它判「未记账」是假红；
   第③道：别的 run 的派工落到这台账上不是「漏记」，是**串台**。
+- **第③道「可归到被检查的这次 run」怎么判（三档，**宁可不红，不许假红**）**：
+  - **按构造成立**（`same_run=true`）：可比集本来就**按 run 收窄过**（编排器 `scope.source ∈ {bound, flag}`，
+    或用 `--run` 收窄）⇒ 可比集里的派工**按构造就是本 run 的** ⇒ 第③道直接成立，不看 run id。
+  - **直接比对**（`same_run=true/false`）：可比集没收窄过 ⇒ 比对该派工自己的 run id
+    （facts 的 `run_id` / 编排器的 `run_id`/`runId` / worker-show 的 `runId`）与**被检查的这次 run**
+    （编排器 `scope.run` 优先；没有 ⇒ 台账行里的 `run_id`，且**只有一个取值**时才算数）；
+    两者**都已知** ⇒ 相同即成立，不同即**串台**（不是漏记 ⇒ 不判红）。
+  - **不判**（`same_run=null`）：任一 run id **查不到** ⇒ 判断不了 ⇒ 第③道**不成立** ⇒ 不判红。
+    「查不到就不判」是这里的设计取舍（宁可不红），**不是漏判**。
+  ⇒ 三档结果逐条落在 `unaccounted_deferred`（连同 `in_domain` / `terminal` 两闸）：哪一闸没过、为什么没红，
+  **看得见，不静默**。
 - **D3 会话回收**：会话在枚举里查不到**不等于**召回链断了——只有**四条同时成立**才判红：
   `status == linked` ∧ `liveness == live` ∧ 转录未截断 ∧ host 在本次枚举的 `hostScope` 内。
   任一条**查不到**（未知）⇒ 视同未成立 ⇒ **不判红**；`hostScope` 未知（agent list 里没这一段）

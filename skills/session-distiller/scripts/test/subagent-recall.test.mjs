@@ -375,3 +375,31 @@ test('变异注入自证：把正文那两半各改掉一次 ⇒ 上面那条哨
     '改掉「唯一影响退出码」那半时哨兵必须翻红',
   );
 });
+
+// 第③道「可归到被检查的这次 run」的三档口径哨兵——
+//   ① 按构造成立（可比集按 run 收窄过 ⇒ 第③道直接成立）；② 直接比对（run id 都已知 ⇒ 相同即成立、
+//   不同即串台）；③ 查不到不判（任一 run id 查不到 ⇒ 不判红，**宁可不红**，不是漏判）。
+// 为什么要有这条哨兵：run-scoping 是**判据层**改动；「宁可不红」的取舍如果只留在代码里，
+// 下一个人读正文会以为「查不到 run id 也要判红」⇒ 正文必须写清三档。
+// 恒绿防护：下面配一条变异注入自证（删掉「查不到不判」那档 ⇒ 哨兵必须翻红）。
+function assertRunScopeWording(text) {
+  assert.ok(text.includes('按构造成立'), '缺「按构造成立」那档（可比集按 run 收窄过 ⇒ 第③道直接成立）');
+  assert.ok(text.includes('直接比对'), '缺「直接比对」那档（run id 都已知 ⇒ 相同即成立、不同即串台）');
+  assert.ok(text.includes('查不到不判'), '缺「查不到不判」那档（宁可不红，不是漏判）');
+  assert.ok(text.includes('same_run'), '缺 same_run 字段说明（哪一闸没过要看得见）');
+}
+
+test('召回契约：第③道「可归到本次 run」的三档口径必须写在正文（宁可不红的取舍不许只留在代码里）', () => {
+  assertRunScopeWording(read('skills/session-distiller/references/subagent-recall.md'));
+});
+
+test('变异注入自证：删掉「查不到不判」那档 ⇒ 上面那条哨兵必须翻红（不许恒绿）', () => {
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  const mutated = text.replace('查不到不判', '一律判红');
+  assert.notEqual(mutated, text, '变异没生效（正文已不含「查不到不判」）');
+  assert.throws(
+    () => assertRunScopeWording(mutated),
+    /查不到不判/,
+    '删掉「查不到不判」那档时哨兵必须翻红',
+  );
+});
