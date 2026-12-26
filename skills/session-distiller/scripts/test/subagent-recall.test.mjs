@@ -46,6 +46,21 @@ test('召回契约正文在位：台账字段 + 三数对账 + 7 段回报', () 
   assert.ok(text.includes('check_recall.py'), '机械对账脚本引用缺失');
 });
 
+test('召回口径对账（协调者裁决 2026-12-27）：1440 分钟窗口 + 成熟行/尚未回报两侧同口径', () => {
+  // 裁决 2：D8 宽限窗口必须在代码常量与正文里都写明 1440 分钟（不许只写「有窗口」）
+  const code = read('skills/session-distiller/scripts/check_recall.py');
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  assert.ok(code.includes('DEFAULT_PENDING_WINDOW_MINUTES = 1440'),
+    '代码里宽限窗口常量必须是 DEFAULT_PENDING_WINDOW_MINUTES = 1440（改成任意值会被边界用例抓住，但口径也要对得上）');
+  assert.ok(text.includes('1440 分钟'), '正文必须写明「1440 分钟」（不许只写「有窗口」）');
+  // 裁决 3：在跑未回报归「尚未回报」（not_yet_reported），代码字段与正文口径必须同词
+  assert.ok(code.includes('not_yet_reported'), '代码缺 not_yet_reported 字段');
+  assert.ok(text.includes('not_yet_reported'), '正文缺 not_yet_reported 字段口径');
+  assert.ok(text.includes('尚未回报'), '正文缺「尚未回报」口径');
+  // 对账域 = 成熟行（J1/J4 只判 done ∪ 已有回报；在跑行不判漏蒸）
+  assert.ok(text.includes('成熟行'), '正文缺「成熟行」对账域口径');
+});
+
 test('召回契约：三阶段台账（linked 态）+ 链接列字段 + 回报落点', () => {
   const text = read('skills/session-distiller/references/subagent-recall.md');
   // 三阶段：派工 → 链接（回填会话 id）→ 回报落地

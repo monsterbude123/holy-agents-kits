@@ -257,10 +257,15 @@ worker **自己把回报写成文件**才是承重墙——文件不受 transcri
 
 **派发数 = 回报数 = 落库数** 必须成立（三个数都按 dispatch_id 去重算），任一不等 ⇒ 脚本非零退出，并逐条点名差在哪。
 
+**对账域 = 成熟行**（协调者裁决 2026-12-27）：成熟行 = `status=done` ∪ 已有可读回报（`reported_ids`）。
+在跑的派工（`dispatched`/`linked` 且尚无回报）台账里本来就没有回报行，判「缺回报/漏蒸」是假红
+⇒ 归「**尚未回报**」（输出字段 `not_yet_reported`，可见、不判红、不进三数）。
+「缺回报的派工」只判 **done** 行：`status=done` 却既没有回报列、也没有对应报告文件 ⇒ 真缺回报。
+
 「有回报但没落库的派工（漏蒸）」与「派工在裁决表里没有任何来源行（漏蒸）」是**两个独立口径**，分别报、分别点名——前者是「产出没进库」，后者是「来源锚缺失」。
 
 ⚠️ **「有回报但没落库」的集合口径是 `回报数 − 落库数`**（J12），**不是** `派发数 − 落库数`：
-一个「既没回报也没落库」的派工只该被「缺回报的派工」与 J4 点名；
+一个「既没回报也没落库」的 **done** 派工只该被「缺回报的派工」与 J4 点名（在跑的 dispatched/linked 行归 `not_yet_reported`，不判红）；
 若把它也算进「有回报但没落库」，同一条 dispatch 会被两条**语义相反**的消息同时点名
 （文案说「有回报」，实际没有）⇒ 自相矛盾的判词比没有判词更坏。
 
@@ -344,7 +349,7 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
   语料不可得时 D1 的阈值 T 按优先级退回 `--mechanism-since` / 台账 `min(started_at)`（`threshold_source` 如实报来源）。
 
 - stdout：一行 JSON `{ok, dispatched, reported, distilled, recalled_session, recalled_corpus,
-  linked, rows_by_dispatch, main_agent_rows, pending_dispatch, unlinked_dispatch, orchestrator,
+  linked, rows_by_dispatch, main_agent_rows, pending_dispatch, not_yet_reported, unlinked_dispatch, orchestrator,
   orchestrator_scope, orchestrator_run, orchestrator_dispatch_count, orchestrator_known_count,
   agent_list, agent_count, worker_read, transcript_recalled, transcript_unreadable,
   transcript_truncated, transcript_pages, out_of_scope, unverified_scope, unverified_session,
@@ -362,22 +367,22 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 
 | # | 判据 | 失败形态 |
 |---|---|---|
-| J1 | 三数对账：派发数 = 回报数 = 落库数（按 dispatch_id 去重） | 非零退出 + 逐个 dispatch_id 点名差异 |
+| J1 | 三数对账（对账域 = **成熟行**：`status=done` ∪ 已有可读回报）：成熟派发数 = 回报数 = 成熟落库数（按 dispatch_id 去重）；在跑的派工归 `not_yet_reported`（尚未回报，不判红、不进三数） | 非零退出 + 逐个 dispatch_id 点名差异 |
 | J2 | 每个 `done` 的 `report_path` 存在且可读；落点 id == 台账 dispatch_id（比对面 = **落点串**，不比解析后绝对路径；落点串既无 `ctx_` token 也无本派工 id ⇒ 红，见 §1.4） | 点名哪个回报读不到 / 哪个 id 对不上 / 哪个落点没带 id |
 | J3 | 每份回报含 7 段且第 3/5 段非空；**第 5 段逐条**含「当时以为/实际是/教训是」 | 点名缺段/空段/第几条不全 |
-| J4 | 每个派工在裁决表里 ≥1 行（集合语义，不是计数语义） | 点名「有回报但没落库」的 dispatch_id |
+| J4 | 每个**成熟行**派工在裁决表里 ≥1 行（集合语义，不是计数语义；在跑行还没落库是正常的，不判） | 点名「有回报但没落库」的 dispatch_id |
 | J5 | 台账每行是合法 JSON、必填字段齐、status 合法 | 点名行号与缺失字段 |
-| J6 | 台账里仍是 `dispatched`（未链接）的派工 | 点名（本身不判死，但让三数红） |
+| J6 | 台账里仍是 `dispatched`（未链接）的派工 | 点名（**可见面**，本身不判死；在跑未回报归 `not_yet_reported`，不判红） |
 | J7 | 台账 ↔ 编排器**双向差集**（跨 run 记 out_of_scope，不红） | 点名「派工未记账」/「台账与事实源漂移」 |
 | J8 | 来源锚零缺失：每个 `子代理:<id>` ∈ 派发集合 | 点名那个 id（如 `ctx_ghost999`） |
 | J9a | 链接后的派工（`status ∈ {linked, done}`）必须带 `orca_session_id`（召回把手） | 点名缺必填字段 `orca_session_id`（**红**） |
 | J9b | 召回了但当前枚举里查不到的会话 | 记进 `unverified_session` 并点名（**不红**：枚举是有界活视图） |
 | J10 | 转录召回截断：`worker-read` 的 warnings 里有截断信号 ⇒ 该派工的转录召回不完整 | 点名该 `dispatch_id`（**红**），除非裁决表里显式标注「仅取到尾部 N 条」（标注须与该 id 同行、措辞显式指认转录——泛用词不算） |
 | J11 | 死路小节（第 4 段 `### 死路`）必须被**明确回答**：整段留空 ⇒ 判红；写「无」⇒ 判绿 | 点名「缺第 4 段的『死路』小节」/「『死路』小节为空」/「仍是模板占位符未填」 |
-| J12 | 「有回报但没落库」的集合口径 = **回报数 − 落库数**（严格含义：确实有回报、确实没落库） | 一条 dispatch 被「缺回报」与「有回报但没落库」**同时**点名 ⇒ 自相矛盾（判红，但问题在判词） |
+| J12 | 「有回报但没落库」的集合口径 = **回报数 − 落库数**（严格含义：确实有回报、确实没落库）；「既没回报也没落库」只判 **done** 行（在跑的 dispatched/linked 行归 `not_yet_reported`，不判红） | 一条 dispatch 被「缺回报」与「有回报但没落库」**同时**点名 ⇒ 自相矛盾（判红，但问题在判词） |
 | J13 | 域判定（D1）与会话回收（D3）：D1 三档 `out_of_scope_pre_mechanism` / `in_domain` / `undetermined`（**只有 LB 能证明在域内**）；**「派工未记账」只有三道闸同时成立才判红**：① `in_domain`（只有 LB 能证明）② 派工**已收尾**（`liveness==exited` 或 `state ∈ {succeeded, stopped, failed, abandoned}`）③ 可归到被检查的这次 run（**三档**：按构造成立 / 直接比对 / **查不到不判**——口径见下）；D3 四条**同时**成立（`status==linked` ∧ `liveness==live` ∧ 未截断 ∧ host 在 `hostScope` 内）⇒ 会话在枚举里查不到 = 召回链真的断了 | D3 判红时点名该 `dispatch_id`；D1 结论报在 `scope_by_dispatch`（**可见，不判红**）；三道闸不全 ⇒ 「派工未记账」**不判红**（记进 `unaccounted_deferred`，可见结论，不假红） |
 | J14 | 三数对账的**取数域**（D4）：派发数 / 回报数 / 落库数只从**被检查的那一个台账文件**的 `dispatch_ids` 算；别的会话的派工只出现在 D1/D2 的**可见字段**里，不进三数、也不判「漏蒸」 | 三数域被算成「台账 ∪ 编排器可比集」⇒ 派发数随**别人的派工**变化（同一份代码两个时刻两个结论，基线不可复跑） |
-| J15 | 语料存在性（D8）：台账行带 `workspace` ⇒ 按工作区 join 宿主语料库；命中 = 有语料（进 `recalled_corpus`），**不命中 ⇒ 判红并点名**（子代理的活儿没留下语料，召不回来）；两个例外**不判红**：① 台账行自称的语料会话创建时刻**早于**库里最早可用时刻（库被轮转/重建）⇒ `unavailable`；② `status==dispatched` 且在宽限窗口内（派工刚发生）⇒ `pending`；再两道「宁可不红」：域判定 `undetermined`、或不在被检查的这一个台账里 ⇒ 只记可见结论 | 点名那个 join 不到语料的 `dispatch_id`；两个例外与两道「宁可不红」只记可见结论（`corpus_missing_detail` / `corpus_unavailable` / `corpus_pending`） |
+| J15 | 语料存在性（D8）：台账行带 `workspace` ⇒ 按工作区 join 宿主语料库；命中 = 有语料（进 `recalled_corpus`），**不命中 ⇒ 判红并点名**（子代理的活儿没留下语料，召不回来）；两个例外**不判红**：① 台账行自称的语料会话创建时刻**早于**库里最早可用时刻（库被轮转/重建）⇒ `unavailable`；② `status==dispatched` 且在宽限窗口内（派工刚发生，**默认 1440 分钟**）⇒ `pending`；再两道「宁可不红」：域判定 `undetermined`、或不在被检查的这一个台账里 ⇒ 只记可见结论 | 点名那个 join 不到语料的 `dispatch_id`；两个例外与两道「宁可不红」只记可见结论（`corpus_missing_detail` / `corpus_unavailable` / `corpus_pending`） |
 
 **J12 为什么值得单列一条**：判词与集合必须对得上——文案说「有回报」，集合就得是 `reported − distilled`；写成 `dispatch − distilled` ⇒「既没回报也没落库」的派工会被两条**语义相反**的消息同时点名 ⇒ 自相矛盾的判词比没有判词更坏。
 ⇒ 脚本里这一行有**源码哨兵**（`missing_landing` 必须写成 `reported_ids − distilled_ids`），谁改回去自检立刻红。
@@ -467,7 +472,7 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
   取「第一个 `parts_count > 0` 的会话」当作 worker 会话，别拿「最新一个」当答案。
 - 语料 join 是**只读**的；它**唯一**影响退出码的地方是 D8 的语料存在性（判据 J15：
   台账行带 `workspace` 却 join 不到语料会话 ⇒ 判红并点名；例外 = 库被轮转/重建 ⇒ `unavailable`、
-  派工刚发生 ⇒ `pending`；域判定 `undetermined` 与别的会话的派工 ⇒ 只记可见结论）；
+  派工刚发生（在宽限窗口内，默认 1440 分钟）⇒ `pending`；域判定 `undetermined` 与别的会话的派工 ⇒ 只记可见结论）；
   语料不可得（探测不到真源）⇒ `corpus_status:"unavailable: …"`（**明确报，不静默回退到别的库**），
   此时 D8 无 join 结果可判 ⇒ **不影响退出码**（但 D1 的阈值 T 会按优先级退回
   `--mechanism-since` / 台账 `min(started_at)`，`threshold_source` / `threshold_note` 如实报来源）。

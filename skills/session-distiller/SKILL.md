@@ -145,7 +145,7 @@ MUST / NEVER / ROLLBACK 三类不可协商规则，**每条都要能被机器或
 - **派工即记账（三阶段）**：派工落 `dispatched` → 子会话建好后落 `linked`（回填 `orca_session_id` / `workspace`）→ 回报落地后落 `done`（+ 报告路径），同一 `dispatch_id` 以最后一行为准；台账 `.local/subagent-ledger/<session_id>.jsonl`、字段与状态机 → [subagent-recall.md](references/subagent-recall.md)（权威正文）；写侧纪律 → pyramid-orchestration「派工即记账」。
 - **台账不是唯一事实源**：事实源是编排器（`orca orchestration worker-list --json` 的 dispatchId 集合）；对账做**双向差集**——编排器有台账无 = 派工未记账，台账有编排器无 = 台账与事实源漂移，都判红并点名（跨 run 的 id 记 `out_of_scope`，不红）。
 - **回报契约**：固定 7 段 → [templates/subagent-completion-report.md](templates/subagent-completion-report.md)，落点 `<会话工作区>/.local/subagent-reports/<dispatchId>.md`（文件名 id 必须等于台账那一行的 `dispatch_id`）；踩坑账**逐条**写「当时以为/实际是/教训是」，试过的死路写第 4 段「死路」小节。
-- **机械对账**：三数对账（**派发数 = 回报数 = 落库数**，按 `dispatch_id` 去重算、不按裁决表行数算）跑
+- **机械对账**：三数对账（**派发数 = 回报数 = 落库数**，按 `dispatch_id` 去重算、不按裁决表行数算；对账域 = **成熟行** `status=done` ∪ 已有可读回报——在跑的派工归 `not_yet_reported`「尚未回报」，不判红、不进三数）跑
   `python scripts/check_recall.py --ledger <台账.jsonl> --warden <裁决表.md>`——任一不等 ⇒ 非零退出并点名漏蒸的 `dispatch_id`；另判**来源锚零缺失**与**召回链**（链接后必须带 `orca_session_id`；枚举里暂时查不到的只记 `unverified_session`，不判红；转录用 `worker-read --dispatch` 核验，被截断 ⇒ 判红，除非裁决表标注「仅取到尾部 N 条」）；用例：`scripts/test/subagent-recall.test.mjs`（口径哨兵）+ `scripts/test/check-recall-cli.test.mjs`（黑盒 CLI，先红后绿）。
 
 ---

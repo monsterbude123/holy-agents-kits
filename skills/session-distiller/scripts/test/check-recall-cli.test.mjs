@@ -387,7 +387,7 @@ test('红：落库数对不上号（总数相等但换了 dispatch_id）⇒ 漏�
   );
 });
 
-test('红：派工未回报 ⇒ 被点名', () => {
+test('绿：派工还没回报（dispatched）⇒ 归「尚未回报」not_yet_reported，不判红（协调者裁决 2026-12-27）', () => {
   mustHaveScript();
   const fx = buildFixtures();
   writeFileSync(
@@ -402,9 +402,19 @@ test('红：派工未回报 ⇒ 被点名', () => {
     })) + '\n',
     'utf8'
   );
+  // 编排器必须把 ctx_pending 也盖进去（否则台账有、编排器无 ⇒ 假红「台账与事实源漂移」）；
+  // IDS 留在编排器里是为了让夹具 warden 的来源锚仍属于派发集合（否则假红 J8）。
+  // IDS 在编排器有、台账无 ⇒ 「派工未记账」要过三道闸（在域内∧已收尾∧同 run），
+  // 这里 LB 查不到（域判定 undetermined）⇒ 只记可见结论，不判红。
+  writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, ['ctx_pending'])), 'utf8');
   const r = runFixture(fx);
-  assert.notEqual(r.code, 0, '未回报派工必须非零退出');
+  assert.equal(r.code, 0, `在跑未回报的派工应判绿：${JSON.stringify(r.payload.problems)}`);
   assert.deepEqual(r.payload.pending_dispatch, ['ctx_pending']);
+  assert.deepEqual(r.payload.not_yet_reported, ['ctx_pending']);
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('缺回报')),
+    `未回报的在跑派工不许判「缺回报」（裁决 3），实际：${JSON.stringify(r.payload.problems)}`
+  );
 });
 
 test('红：编排器有、台账无 + 在域内 + 已收尾 ⇒ 「派工未记账」被点名', () => {
@@ -832,37 +842,40 @@ test('绿：死路写「无」（显式声明没有死路）⇒ 不判红（与�
   assert.equal(r.code, 0, `死路写「无」不该红：${JSON.stringify(r.payload)}`);
 });
 
-// ── 缺陷 1：「有回报但没落库」不许把「既没回报也没落库」的派工也算进去 ──────────
+// ── 裁决 3：「缺回报」只判 done 行；「有回报但没落库」不许把没回报的也算进去 ──────────
 // 判据语义闸：文案说「有回报」⇒ 集合必须是 reported − distilled（不是 dispatch − distilled）。
 // 写错 ⇒ 同一条派工同时出现在「缺回报」与「有回报但没落库」两条**语义相反**的消息里。
-test('红：既没回报也没落库的派工 ⇒ 只出现在「缺回报」+ J4，不出现在「有回报但没落库」', () => {
+// 协调者裁决 2026-12-27：status=done 却既没回报列也没报告文件 ⇒ 真缺回报（红）；
+// dispatched/linked 未回报 ⇒ 归 not_yet_reported（绿，见上面「绿：派工还没回报」用例）。
+test('红：done 却没回报没落库的派工 ⇒ 只出现在「缺回报」+ J4，不出现在「有回报但没落库」', () => {
   mustHaveScript();
   const fx = buildFixtures();
-  const pending = 'ctx_pending001';
-  // 台账里加一个「已派发、没回报、没落库」的派工；裁决表里没有它 ⇒ J4 必须点名
+  const noreport = 'ctx_noreport1';
+  // 台账里加一个「已 done、回报文件不存在、没落库」的派工；裁决表里没有它 ⇒ J4 必须点名。
+  // ledgerRow 的 report_path 指向 reports/task-<id>.md，buildFixtures 只为 IDS 造了回报文件
+  // ⇒ 这一行的回报文件天然缺失（done 态要求 ended_at/report_path/orca_session_id 齐，schema 满足）。
   writeFileSync(fx.ledger,
     JSON.stringify(ledgerRow(IDS[0])) + '\n'
     + JSON.stringify(ledgerRow(IDS[1])) + '\n'
-    + JSON.stringify({
-      dispatch_id: pending, task_id: 'task_001', agent: 'builder', worktree: 'wt-demo',
-      task_brief: '做一件小事', done_means: DONE_MEANS,
-      started_at: '2026-12-26T10:00:00+08:00', status: 'dispatched',
-    }) + '\n', 'utf8');
-  writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, [pending])), 'utf8');
+    + JSON.stringify(ledgerRow(noreport)) + '\n', 'utf8');
+  writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, [noreport])), 'utf8');
   const r = runFixture(fx);
-  assert.notEqual(r.code, 0, '既没回报也没落库 ⇒ 必须非零退出');
+  assert.notEqual(r.code, 0, 'done 却没回报 ⇒ 必须非零退出');
   assert.ok(
-    r.payload.problems.some((p) => p.includes('缺回报的派工') && p.includes(pending)),
+    r.payload.problems.some((p) => p.includes('缺回报的派工') && p.includes(noreport)),
     `该派工必须出现在「缺回报的派工」里，实际：${JSON.stringify(r.payload.problems)}`
   );
   assert.ok(
-    r.payload.problems.some((p) => p.includes('在裁决表里没有任何来源行') && p.includes(pending)),
+    r.payload.problems.some((p) => p.includes('在裁决表里没有任何来源行') && p.includes(noreport)),
     `该派工必须被 J4 点名，实际：${JSON.stringify(r.payload.problems)}`
   );
   assert.ok(
     !r.payload.problems.some((p) => p.includes('有回报但没落库')),
     `「既没回报也没落库」不许出现在「有回报但没落库」里（语义相反），实际：${JSON.stringify(r.payload.problems)}`
   );
+  // done 行不进「尚未回报」（那是 dispatched/linked 的归处）
+  assert.deepEqual(r.payload.not_yet_reported, [],
+    `done 行不该进 not_yet_reported，实际：${JSON.stringify(r.payload.not_yet_reported)}`);
 });
 
 // ── 缺陷 2：--dispatch-facts 离线入口（补充，不改派工集合） ─────────────────────
