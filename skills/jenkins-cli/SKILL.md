@@ -1,6 +1,6 @@
 ---
 name: jenkins-cli
-description: Jenkins 流水线编写与日常运维：写/生成/校验 Jenkinsfile、选型（Declarative / Scripted / Shared Library）、DooD 挂 docker.sock 构建部署、GitLab 凭据与 webhook、lint 规则分级、pipeline 报错排障。Invoke when 用户要写或改 Jenkinsfile、生成 CI 流水线、scaffold shared library、让 Jenkins 拉代码构建镜像部署容器、配 GitLab webhook/凭据，或排查 pipeline 报错。部署/迁移/切换控制器容器本身用 jenkins-controller 技能。触发词：Jenkinsfile、CI 流水线、DooD、docker.sock、GitLab webhook、shared library、Jenkinsfile lint。
+description: Jenkins 流水线编写与日常运维：写/生成/校验 Jenkinsfile、选型（Declarative / Scripted / Shared Library）、DooD 挂 docker.sock 构建部署、GitLab 凭据与 webhook、lint 规则分级、pipeline 报错排障。Invoke when 用户要写或改 Jenkinsfile、生成 CI 流水线、scaffold shared library、让 Jenkins 拉代码构建镜像部署容器、配 GitLab webhook/凭据，或排查 pipeline 报错。部署/迁移/切换控制器容器本身用 jenkins-controller 技能。触发词：Jenkinsfile、CI 流水线、DooD、docker.sock、GitLab webhook、shared library、Jenkinsfile lint、crumb 403、cookie jar、会话 cookie、构建输出落盘、tail 截断。
 ---
 
 # jenkins-cli：流水线怎么写
@@ -85,6 +85,8 @@ description: Jenkins 流水线编写与日常运维：写/生成/校验 Jenkinsf
 | 流水线卡死、插件装不上、时间差、构建上下文错 | `references/troubleshooting.md` §1 |
 | 构建卡住没报错、触发后重复入队 | `references/troubleshooting.md` §2、§3 |
 | REST 403、Script Console 执行命令 | `references/troubleshooting.md` §4 |
+| 带 crumb 仍 403 / `-c jar` 出来是空的 / 登录会话不落盘 | `references/troubleshooting.md` §4.1、§4.1.1 |
+| 构建测试输出被 `tail -N` 截断、引用了隔夜旧报告 | `references/troubleshooting.md` §4.4 |
 | 部署完还是旧版本、部署后要验证 | `references/pipeline-authoring.md` §2 要点 |
 | 控制器容器 / 鉴权 / nginx / sudo / systemd | **换 `jenkins-controller` 技能** |
 

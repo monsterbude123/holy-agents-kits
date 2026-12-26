@@ -1,6 +1,6 @@
 ---
 name: win-shell-craft
-description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工、edit 锚点失配、CRLF 行尾、复跑孤儿互等。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符、grep 壳函数、MSYS /tmp、python -c、模块顶层副作用、Start-Process ArgumentList、ArgumentList 空格截断、裸 ~ 展开、dir /AL、File Not Found、回收站两段式、Clear-RecycleBin、释放空间、read 行号前缀、回写 SyntaxError。
+description: Windows / Git Bash / MSYS 环境里跑 agent 任务（测试链、检查器、git、临时夹具）的工程坑与铁律：stdin 管道挂死、路径形态互认、正则引擎风味差异、printf 与内联脚本的转义陷阱、usage 切片联动、pkill 自匹配、tail 缓冲假死、sleep 等待拦截、容器内外调试分工、edit 锚点失配、CRLF 行尾、复跑孤儿互等。每条都来自真实翻车案例（最贵的一次：npm 测试链后台挂死 300 分钟），写检查器或跑长链前先过一遍。触发词：Windows、Git Bash、MSYS、后台跑测试、npm 卡住、stdin 挂死、cygpath、ugrep、命令挂住、脚本转义、pkill、tail 缓冲、sleep 等待、容器调试、ffmpeg、concat 清单、二进制查找、后台日志缓冲、mock 死锁、spawnSync、门禁卡住、测试挂死、npm test 卡住、curl 探活、rc=23、-replace、PowerShell 替换占位符、grep 壳函数、MSYS /tmp、python -c、模块顶层副作用、Start-Process ArgumentList、ArgumentList 空格截断、裸 ~ 展开、dir /AL、File Not Found、回收站两段式、Clear-RecycleBin、释放空间、read 行号前缀、回写 SyntaxError、计划任务、Task Scheduler、ScheduledTask、任务计划闪窗口、wscript、VBS 隐藏拉起。
 owns: [win-shell-craft]
 requires-skills: []
 requires-optional: [gate-craft]
@@ -52,6 +52,7 @@ requires-optional: [gate-craft]
 | PowerShell 里写路径变量 | **NEVER** 把 `$HOME`/`$env:` 放单引号里——pwsh 单引号是纯字面量，命令会跑在字面路径 `'$HOME\...'` 上，报「找不到路径」并得出假阴性（实测把凭据文件误判为不存在，绕了两轮）；**MUST** 双引号让变量展开，或直接写本会话宿主已展开的绝对路径；远端/子 shell 自行展开时用双引号内转义 `\$HOME` |
 | `run_code` 载荷里要塞长文档或带反引号的正文 | **NEVER** 把带反引号的多行正文直接写进 JS 模板串——反引号截断模板串，报 `Missing } in template expression` / `Unexpected token '}'` 这类无行号的语法错，白烧一轮（同一载荷今天错两次）；**MUST** 长文本走 `inputs` 对象或落文件再读，载荷里只留纯逻辑 |
 | bash / 脚本去取宿主 App 自身状态目录（会话历史、后台任务、凭据库） | **MUST** 只做**纯读**（脚本只 print、不写文件）——实测读约 21 MB 快照成功；**NEVER** 在同一命令/脚本里「提到该路径 + 写文件」或把它复制出来——权限层按「names it next to a file-writing call」判成写宿主状态并拒（2026-12-24 实测：脚本只写 .local 也被拒、`Copy-Item` 复制也被拒，尽管文案自称可 copy）；**MUST** 把路径放进同目录配置文件（如 corpus.path）由脚本读入、脚本只写 .local；**NEVER** 用 grep/rg 定位该路径——ripgrep 默认跳过隐藏目录，实测对该路径返回空；**MUST** 走只读脚本逐行读或 `Select-String` / `[IO.File]::ReadAllLines` |
+| 计划任务（Task Scheduler）拉起 pwsh/powershell 每次闪控制台窗口 | **NEVER** 假定 action 里的 `-WindowStyle Hidden` 能压住首闪——任务计划程序**先给子进程分配控制台**，该参数要等进程起来之后才生效，暴露的是首次分配那一刻的控制台；**MUST** 把 action 改成 `wscript.exe //B <launcher.vbs>`（wscript 属 GUI 子系统，计划程序不给它分配控制台⇒首闪消失），launcher 内用 `WScript.Shell.Run "<cmd>", 0, False`（窗口样式 0 = 隐藏）拉起 pwsh——双重无窗口，且保留「重启后仍生效」 |
 
 ## 反例对照（当时以为 X，实际是 Y）
 
@@ -89,7 +90,9 @@ requires-optional: [gate-craft]
 18. PowerShell 路径变量：用的是双引号还是单引号？（单引号里的 `$HOME` 是字面量，会跑在假路径上）
 19. `run_code` 载荷：正文里带反引号吗？（带就走 inputs/文件，别塞进模板串）
 20. 要读的数据在宿主 App 自身状态目录里吗？（是就只做纯读：只读脚本逐行读或 Select-String；别在同一命令里既提到该路径又写文件或复制）
+21. 计划任务拉起 pwsh/powershell：action 走 `wscript.exe //B <launcher.vbs>` 了吗（`-WindowStyle Hidden` 压不住首闪）？launcher 内是 `WScript.Shell.Run ..., 0, False`（窗口样式 0）吗？改完 `Start-ScheduledTask` 触发，`LastResult` 是 0 吗？
 
 细节案例与定位手法 → [references/pitfalls.md](references/pitfalls.md)。
+判据断言（形态判定，随仓内测试链跑）→ `scripts/test/task-action.test.mjs`。
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new

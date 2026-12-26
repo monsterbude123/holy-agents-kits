@@ -402,3 +402,31 @@ isError 过滤会漏近一半）：
 - **实际是**：pwsh 单引号是纯字面量，命令跑在字面路径 `'$HOME\...'` 上 → 报「找不到路径」的**假阴性**
   （曾把凭据文件误判为不存在，绕了两轮）。
 - **正解**：双引号让变量展开，或直接写本会话宿主已展开的绝对路径；远端/子 shell 自行展开时用双引号内转义 `\$HOME`。
+
+## 35 计划任务拉起 pwsh 每次闪控制台窗口：`-WindowStyle Hidden` 压不住，走 wscript //B + VBS（2026-12 实战，#175）
+
+- **当时以为**：action 里已经带了 `-WindowStyle Hidden`，控制台窗口不该再闪——计划任务每分钟跑一次就每分钟闪一次，
+  查参数查不出毛病。
+- **实际是**：**任务计划程序先给子进程分配控制台**，`-WindowStyle Hidden` 要等进程起来之后才生效去隐藏它；
+  暴露的是**首次分配那一刻**的控制台，参数压不住——首闪发生在「参数还没生效」的时间窗里。
+- **正解**：action 改成 `wscript.exe //B <launcher.vbs>`——wscript 属 **GUI 子系统**，计划程序不给它分配控制台
+  ⇒ 首闪消失；launcher 内再用 `WScript.Shell.Run "<cmd>", 0, False`（窗口样式 **0 = 隐藏**）拉起 pwsh ⇒ 双重无窗口，
+  且**保留计划任务「重启后仍生效」**的能力（不必改成开机启动项）。
+
+  ```vbs
+  Dim sh, cmd
+  Set sh = CreateObject("WScript.Shell")
+  cmd = "pwsh.exe -NoProfile -ExecutionPolicy Bypass -File ""<脚本绝对路径>"""
+  sh.Run cmd, 0, False
+  ```
+
+  第三个参数 `False` = 不等待（拉起即返回，计划任务不等脚本跑完）；窗口样式 `0` 写错成 `1`（正常显示）首闪会回来。
+
+- **判据**（改完逐条问）：
+  1. action 字符串形如 `wscript.exe //B <launcher.vbs>`？（直跑 `pwsh.exe` / `powershell.exe` = 不通过）
+  2. launcher 里是 `WScript.Shell.Run <cmd>, 0, False`？（窗口样式不是 0 = 不通过）
+  3. 触发验证：`Start-ScheduledTask -TaskName <任务名>` 之后
+     `(Get-ScheduledTask -TaskName <任务名> | Get-ScheduledTaskInfo).LastResult` 是 0？被守护的目标进程仍存活、没被误伤？
+- **教训**：**参数治不了「分配时机」**——`-WindowStyle Hidden` 是进程起来之后的应用层动作，计划任务在进程起来之前
+  就把控制台分配出去了。要消首闪，得让**分配控制台的那一方**拿不到控制台：走 GUI 子系统的宿主（wscript）转发，
+  转发时再指定窗口样式。
