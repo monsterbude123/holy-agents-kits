@@ -53,8 +53,9 @@
 1. **写操作必须带 basic auth**：POST `/scriptText`、`/config.xml` 等**即使带了 cookie + crumb 头，仍需 `-u user:pass`**，否则依旧 403 `No valid crumb`——报错只提 crumb，实际缺的是 basic auth，别在 crumb 上反复折腾。
 2. **crumb 用原始 XML 正则提取**：`curl -c jar -b jar -u user:pass http://host/crumbIssuer/api/xml` → 正则 `<crumb>([^<]+)</crumb>`。Jenkins 默认安全策略**禁用 xpath 的 `concat()` 等函数**，按网上文档用 xpath 提取会失败。
 3. **PowerShell 走内网 HTTP basic auth**：`Invoke-WebRequest` 必须加 `-AllowUnencryptedAuthentication`；crumb 与 session 必须复用同一个 `WebRequestSession`。
+4. **`-c jar` 落盘形态有适用边界**：curl ≥ 8.12（mingw64 构建）**不把会话 cookie 写进 `-c` 文件**（cookie 到了、jar 是空的）⇒ 下一步 POST 不带会话 cookie ⇒ 403 `No valid crumb`。这类环境**必须走手动 `Set-Cookie` 直传**（见 §4.1.1）。
 
-标准动作（curl）：
+标准动作（curl）—— 适用边界：**curl < 8.12 或非 mingw64 构建**（jar 会话 cookie 正常落盘）时用它：
 
 ```
 curl -c jar -b jar -u user:pass http://<host>/crumbIssuer/api/xml        # 取 crumb（存 cookie）
@@ -62,6 +63,33 @@ CRUMB=$(curl -s -c jar -b jar -u user:pass http://<host>/crumbIssuer/api/xml | g
 curl -c jar -b jar -u user:pass -X POST -H "Jenkins-Crumb: $CRUMB" \
      --data-urlencode "script@$f" http://<host>/scriptText
 ```
+
+### 4.1.1 会话 cookie 手动直传（curl ≥ 8.12 mingw64 + IP/域名直连）
+
+**触发条件**：客户端 = mingw64 构建的 curl **≥ 8.12**（本机 8.12.1）＋ 访问形态 = **IP 直连**（域名直连同族，
+见 issue #176 原文口径）⇒ jar 形态不落盘，本节配方必用。
+
+**症状**：crumbIssuer GET 响应正常（`Set-Cookie: JSESSIONID.<suffix>=…` 到了），curl verbose 显示
+`Added cookie ... in memory`，但 `-c jar` 出来的 jar 文件**是空的**（连 Netscape 头都没有）⇒ POST 带 crumb
+不带会话 cookie ⇒ 403 `No valid crumb`。成因是 Jenkins 下发的 **host-only cookie**（`Set-Cookie` 不带 `Domain`
+属性）+ `SameSite=Lax` 在该构建下不落盘。
+
+**判据**：**先看 jar 里有没有 cookie 行**——`head -3 jar`（空文件 / 无 Netscape 头 = 落盘失败），
+别看 curl 的 `Added cookie` 日志（那说的是**内存**里有）。
+
+**正解**（手动 `Set-Cookie` 捕获 + `Cookie:` 头直传，不依赖 jar 落盘）：
+
+```bash
+SESS=$(curl -s -D - -o /dev/null -u user:pass $URL/crumbIssuer/api/xml | grep -i '^set-cookie' | head -1 | sed 's/^[Ss]et-[Cc]ookie: //' | tr -d '\r' | cut -d';' -f1)
+CRUMB=$(curl -s -u user:pass -H "Cookie: $SESS" $URL/crumbIssuer/api/xml | grep -oP '(?<=<crumb>)[^<]+')
+curl -u user:pass -H "Cookie: $SESS" -H "Jenkins-Crumb: $CRUMB" -X POST $URL/job/<n>/build
+```
+
+- 三条命令**必须同一个 `$SESS`**：crumb 是**签发它那次会话**的凭证，换会话就得换 crumb ⇒ 取 crumb 的请求与用 crumb 的
+  请求要带同一个 cookie。
+- `-o /dev/null` 在 mingw64 curl 上是**假失败 rc=23**（写侧把 `/dev/null` 当当前盘根的字面路径）——判据看
+  `$SESS` 非空与响应码，**不看 rc**（同款坑见 `win-shell-craft` 的 curl 条目）。
+- 两种形态**二选一**：jar 形态在本机环境不落盘，别一边 `-b jar` 一边手动直传——判据永远是「jar 里有没有 cookie 行」。
 
 ### 4.2 Script Console 执行 shell 的可靠模板
 
@@ -91,7 +119,7 @@ p.waitFor()
    `["bash","-c","docker run --rm -v /data:/mnt alpine cat /mnt/…"].execute().text`
    （需 docker.sock，jenkins-190 形态自带）。
 
-### 4.4 大 JSON 断言截断与 docker 层级（190 实战，2026-12-07）
+### 4.4 大 JSON 断言截断、构建输出落盘纪律与 docker 层级（190 实战，2026-12）
 
 1. **校验类断言别对大 JSON 端点做 grep 计数**：Prometheus `/api/v1/targets` 响应体很大（30+ target ×
    discoveredLabels），`wget -qO- -T 10 … | grep -o '"health":"up"' | wc -l` 在总超时下偶发**截断**，
@@ -104,3 +132,10 @@ p.waitFor()
    `sh: docker: not found`——容器内无 docker CLI。排查/运维命令要么在 jenkins 容器层直接 bash -c，
    要么显式 `docker exec` 进业务容器；**先定死层级再写命令**（与 §4.3 第 6 条互补：那条讲读宿主文件，
    这条讲嵌套容器里没有 docker）。
+3. **构建/测试输出一律落盘再分析，`| tail -N` 直读会吞失败明细**（2026-12 实测 ×5）：`mvn -q test 2>&1 | tail -4`
+   把 `[ERROR] COMPILATION ERROR` 的明细截掉；演练脚本 `| tail -45` 丢全部诊断行；容器里**根本没跑到测试**
+   （挂载 target 写失败）却引用**隔夜旧报告**（stale XML 50 个全 0 失败）误判「全绿」——**输出截断破坏校验**
+   （与本节第 1 条的大 JSON 截断同类）。**MUST** 重定向到文件再筛：
+   `mvn -q test > .scratch/build.log 2>&1; grep -E "ERROR|FAIL" .scratch/build.log`。
+   **判据**：① 日志文件是**本轮**生成的（读 surefire 报告前先核对文件时间戳——stale 报告 ≠ 本轮结果）；
+   ② 失败明细在文件里 grep 得到（`grep -c "COMPILATION ERROR" .scratch/build.log` 大于 0），不是只看最后几行。
