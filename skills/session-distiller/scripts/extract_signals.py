@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
+# batch-cap: none
+# batch-cap-reason: 本脚本是**只读**语料扫描（单进程、无并发、无批量写），递归遍历的范围是
+#   用户自己的会话目录，条目数由宿主会话量决定；它不是「一批处理 N 个就停」的批量作业，
+#   截断会直接改变计数口径（#150/#154 的对账前提是全量并集）。
+# max-threads: 1
+# checkpoint: none —— 只读扫描无写操作、无断点续跑状态（重跑即重扫）。
 """多会话信号提取器（SKILL.md「多会话语料复盘」配套，issue #114/#150）。
 
 **适用两个宿主、两套口径**（issue #150；schema 与字段坑见 references/corpus-locating.md）：
 
-- **ZCode 宿主**：``--db <db.sqlite>``（默认 ~/.zcode/cli/db/db.sqlite，**只读**），
+- **sqlite 宿主（zcode / opencode-opencode2）**：``--db <db.sqlite>``（显式给路径，**只读**）
+  或不给 ``--db`` 时**按宿主探测**真源（``--host opencode|zcode``；默认自动探测，
+  顺序 opencode → zcode，**探测不到明确报错、不回退到别的宿主的老库**——见 host_corpus.py），
   口径 = ``sqlite-snapshot``：模型调用快照，每行一个 part（corpus-locating.md §二/§三）。
 - **MiniMax Code 宿主**：``--sessions-dir <会话目录根>``（如 ~/.minimax/v2/sessions），
   口径 = ``MCode-message-stream``：会话消息流，每行一条 message（corpus-locating.md §五）。
@@ -51,7 +59,13 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_DB = Path.home() / ".zcode" / "cli" / "db" / "db.sqlite"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from host_corpus import CorpusDbError, resolve as resolve_corpus_db  # noqa: E402
+
+# 语料真源不再写死（#180 实测补充 #4）：写死 zcode 路径会在 Orca/opencode2 宿主上
+# 静默取到 3 天前的旧库（子代理会话根本不在被扫的库里 ⇒ 经验召不回来）。
+# 真源解析只有一处实现 = 同技能 host_corpus.py（按宿主探测，探测不到明确报错，不回退）。
+DEFAULT_DB = None  # 兼容旧名：真源由 host_corpus 按宿主探测给出
 
 # 信号词表（正面触发词；噪声甄别五条见 references/corpus-locating.md §四）
 TAG_PATTERNS = [
@@ -616,7 +630,11 @@ def main() -> None:
             _stream.reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(description="多会话信号提取器（session-distiller 配套；ZCode sqlite / MCode 会话目录双宿主）")
-    parser.add_argument("--db", default=None, help="db.sqlite 路径，默认 ~/.zcode/cli/db/db.sqlite（只读）")
+    parser.add_argument("--db", default=None,
+                        help="db.sqlite 路径（只读）；不给则按宿主探测真源（--host 指定，探测不到明确报错）")
+    parser.add_argument("--host", choices=("opencode", "zcode"), default=None,
+                        help="语料真源宿主（opencode/opencode2 优先，zcode 兜底）；"
+                             "只认该宿主，探测不到就报错，不静默回退到别的宿主的老库")
     parser.add_argument("--sessions-dir", metavar="<dir>",
                         help="MiniMax Code 会话目录根（递归发现 messages.jsonl 与 snapshots/g*.jsonl 代际快照，"
                              "全代际并集 + message_id 去重）；与 --db 同给时以 --sessions-dir 优先并在摘要注明（#150）")
@@ -690,9 +708,20 @@ def main() -> None:
                                           "messages.jsonl/g*.jsonl；空语料不许结论为「无重复错误」（corpus-locating.md §三/§五）")
         reply(payload, 0)
 
-    db_path = args.db or str(DEFAULT_DB)
-    if not Path(db_path).exists():
-        reply({"ok": False, "error": "找不到会话库：%s" % db_path}, 1)
+    # 语料真源：显式 --db > 指定 --host > 自动探测；探测不到 ⇒ 明确报错（不回退到旧库）
+    db_host = None
+    if args.db is not None:
+        db_path = args.db
+        if not Path(db_path).exists():
+            reply({"ok": False, "error": "找不到会话库：%s" % db_path}, 1)
+    else:
+        try:
+            resolved = resolve_corpus_db(host=args.host)
+        except CorpusDbError as exc:
+            reply({"ok": False, "error": "语料真源探测失败：%s" % exc,
+                   "hint": "用 --host opencode|zcode 指定宿主，或用 --db 显式给路径（不回退到旧库）"}, 2)
+        db_path = resolved["path"]
+        db_host = resolved.get("host")
 
     try:
         scanned, events = scan(db_path, args.project, date_to_ms(args.since), date_to_ms(args.until, end_of_day=True))
@@ -712,7 +741,7 @@ def main() -> None:
     payload = {
         "ok": True,
         "data": {
-            "input": {"mode": "db", "path": db_path, "caliber": "sqlite-snapshot"},
+            "input": {"mode": "db", "path": db_path, "caliber": "sqlite-snapshot", "host": db_host},
             "scanned_parts": scanned,
             "matched_events": len(events),
             "tag_counts": tag_counts,

@@ -7,7 +7,7 @@ description: >-
 license: MIT
 owns: [pyramid-wave-orchestration]
 requires-skills: []
-requires-optional: [vscode-backend, gate-craft]
+requires-optional: [vscode-backend, gate-craft, session-distiller]
 ---
 
 # Pyramid Orchestration — 金字塔子代理编排
@@ -119,6 +119,37 @@ TS/JS 用 `--glob '!**/*.test.*' --glob '!**/*.spec.*'`；Python 用 `--glob '!t
 6. 批量模式指令（collect→fix all→rerun，≤2 轮）
 7. **落点**：文件 + 行号/函数名 + 现有实现片段；并写死「禁止再做仓库探索」
 8. **职责收窄**：只改代码并回报 diff，**不跑测试/门禁/后台任务** —— 验证由主上下文统一跑
+
+## 派工即记账（派出去的工不许凭空消失）
+
+派工是本技能的高频动作，而叶子报完就沉底——**它的过程（踩过的坑、反例、成本账）默认只有主上下文看得到**，
+错过这一次就没有第二次机会回到蒸馏的原料里。所以**派工那一刻就把账记下**：
+
+- **三阶段台账**：派工前落一行 `status=dispatched`（`dispatch_id` / `task_id` / `agent` / `worktree` /
+  `task_brief` / `done_means` / `started_at`），**叶子会话建好后**落一行 `status=linked`（回填
+  `orca_session_id` / `workspace` / `linked_at`——会话 id 只有建好会话才有），叶子回报后再落一行
+  `status=done`（补 `ended_at` / `report_path` / `outcome`）；**同一 dispatch_id 以最后一行为准**
+  （追加即可，不必回头改旧行——崩溃安全）。
+  台账路径 `.local/subagent-ledger/<session_id>.jsonl`、字段表与状态机 → session-distiller 技能
+  `references/subagent-recall.md`（格式与对账口径的权威正文住那）。
+- **台账是「被校验的一路」，不是唯一事实源**：台账是主 agent 手写的，漏写一行 ⇒ 那个派工完全不在对账视野里
+  ⇒ 漏蒸不可检出。事实源是**编排器**（`orca orchestration worker-list --json` 的 dispatchId 集合），
+  对账时两路做**双向差集**：「编排器有、台账无」= 派工未记账；「台账有、编排器无」= 台账与事实源漂移；
+  两种都判红并点名。跨 run 的 id 不算漂移（记 `out_of_scope`）。
+- **回报落点固定**：`<会话工作区>/.local/subagent-reports/<dispatchId>.md`——文件名里的 id 必须等于台账那一行的
+  `dispatch_id`（防张冠李戴）。回报走固定 7 段模板（任务与判据 / 交付物清单 / 证据 / 偏离与未决项 /
+  踩坑账 / 经验候选 / 成本账）→ session-distiller 技能 `templates/subagent-completion-report.md`
+  （模板是本仓资产，不另造第二份）。
+- **done_means 必须逐字写进 brief**：它是派工方与执行方对「做完」的唯一共识；回报第 1 段要逐字复述它，
+  机器核销脚本按这句话对账（复述不出来 = 两边理解不一致，返工重来比事后扯皮便宜）。
+- **踩坑账逐条写**：每条一个列表项，`当时以为 / 实际是 / 教训是` 三要素齐全（脚本逐条判、逐条点名）；
+  试过但走不通的路写进回报第 4 段的「死路」小节，每条一行——别压缩成一句结论。
+- **三数对账**：派发数 = 回报数 = 落库数（按 dispatch_id 去重，不按 task_id），跑 session-distiller 技能的
+  `check_recall.py`；不平就是有派工漏蒸，处置口径见该技能「子 agent：召回与验收」。
+- **归属 trailer（写入时刻留痕，不新建索引）**：worker 产出的 commit message 或 PR body 里带
+  `Worker: dispatch:<id>`——蒸馏时能反查是哪个派工的产出。**不为此建镜像台账/索引文件**：
+  那等于与编排器平行的第二套清单，必然漂移（并行写还会丢更新）。完整口径 → session-distiller
+  `references/subagent-recall.md` §3.5。
 
 ## 名册怎么落地成真会话（别停在纸面）
 
