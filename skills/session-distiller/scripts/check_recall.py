@@ -15,6 +15,9 @@
       （dispatch_id 去重计数），任一不等 ⇒ 非零退出；在跑的派工（dispatched/linked 且尚无回报）
       归「尚未回报」（not_yet_reported），不进三数、不判红（协调者裁决 2026-12-27：worker 还在跑
       或还没回报，台账本来就没有回报行，判「漏蒸」是假红）；
+      **可见面口径**：三数对账用的三个数在 payload 里分别是 matured_dispatched / reported /
+      distilled（对账域 = 成熟行）；dispatched 是台账行总数（**含**在跑行），它与 reported
+      不相等是正常的（差值 = not_yet_reported），不许拿 dispatched 当对账用的派发数；
   J2 每个 done 的 report_path 存在且可读（落点约定 `.local/subagent-reports/<dispatchId>.md`）；
   J3 每份回报含固定 7 段，第 3 段「证据」与第 5 段「踩坑账」非空（防应付性汇报）、
       第 5 段**逐条**含「当时以为/实际是/教训是」三要素、第 1 段逐字复述台账里的 done_means；
@@ -55,7 +58,7 @@
 台账格式与回报契约正文 → skills/session-distiller/references/subagent-recall.md。
 
 I/O 契约：stdout 只输出一行 JSON
-{ok, dispatched, reported, distilled, recalled_corpus, recalled_session, linked,
+{ok, dispatched, matured_dispatched, reported, distilled, recalled_corpus, recalled_session, linked,
  transcript_recalled, transcript_unreadable, transcript_truncated, rows_by_dispatch,
  main_agent_rows, pending_dispatch, not_yet_reported, orchestrator, agent_list,
  worker_read, out_of_scope,
@@ -1533,6 +1536,9 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
     result = {
         "ok": not problems,
         "dispatched": dispatched,
+        # 对账域 = 成熟行（done ∪ 已有可读回报）里的派工数；J1 比的是它与 reported / distilled，
+        # 不是 dispatched（dispatched 含在跑行，与 reported 不相等是正常的）
+        "matured_dispatched": len(matured_ids),
         "reported": len(reported_ids),
         "distilled": distilled,
         # 召回数**拆成两个**（第十四封 §五）：枚举命中 vs 语料命中，别混成一个数
@@ -1838,6 +1844,10 @@ def selftest() -> None:
     expect(r["ok"], "未回报的在跑派工应判绿（裁决 2026-12-27），实际 problems=%s" % r["problems"])
     expect(r["pending_dispatch"] == ["ctx_pending"], "未回报派工应被点名（可见面）")
     expect(r["not_yet_reported"] == ["ctx_pending"], "在跑未回报应归 not_yet_reported")
+    expect(r["matured_dispatched"] == 0,
+           "成熟派发数（对账域）应排除在跑行，实际=%s" % r["matured_dispatched"])
+    expect(r["dispatched"] == 1,
+           "dispatched 是台账行总数（含在跑行），不应等于成熟派发数，实际=%s" % r["dispatched"])
     expect(not any("缺回报" in p for p in r["problems"]),
            "未回报派工不许判「缺回报」（裁决 3），实际=%s" % r["problems"])
 
