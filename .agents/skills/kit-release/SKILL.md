@@ -58,6 +58,8 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
 | GitHub 上看不到新版本 | publish 不等于 push | `git push`，验 `origin/main..HEAD` 为空 |
 | 刚 publish 完 `npm view` 还是旧版 | CDN 传播延迟 | 等几分钟重验，别重复 publish |
 | 装完 sha256 与发布包不一致 | 装错来源（工作树复制 / npx 树被 `file:` 链接污染 / install 与 pack 版本不同） | 查 npx 树是否 registry 来源 → 清掉污染树 → 用 `npx <pkg>@<同一版本>` 重装，对同一 tarball 重新核对（多出的 npm 剥离还原件不算差异，权威口径见 §npx 语义） |
+| 不知道本机装的是哪个版本 / 不知道有没有新版 | 装机副本无版本标记（根因） | `check-update`（§更新检测与自动更新）；老机器先 `update --all` bootstrap |
+| 每天该有的更新提醒没发出来 | 通知命令自己挂了（`check-update` 只记 stderr，不改退出码） | 看 `check-update` 的 stderr 里的「通知命令失败」；退出码仍是 `10` ⇒ 新版确实在，只是通知通道坏了 |
 
 ## 一键复检
 
@@ -73,5 +75,132 @@ npx holy-agents-kits@latest list         # 技能数与内容 = 本仓库 skills
 ```
 
 四条全绿，发布才算完成。任何一条红，按上表对号入座，不要宣布完成。
+
+## 更新检测与自动更新（装机副本的版本标记 · `check-update` · `update`）
+
+**根因（为什么这套机制以前做不完）**：装机副本 `~/.agents/skills/<技能>/` 此前**不带任何版本标记**——
+「本机装的是哪个版本」这个事实压根不存在，于是「有没有新版」这个问题连问都问不出来。
+现在 `install` / `update` 成功后会在**安装目录根**写一个状态文件，更新检测才有事实可依。
+
+### 状态文件 `<安装目录>/.kits-state.json`
+
+| 字段 | 含义 |
+| --- | --- |
+| `package` | 包名（从本包 package.json 读，不硬编码，便于 fork） |
+| `version` | 本次装上的**本包**版本（= 本包 package.json 的 version） |
+| `installedAt` | ISO8601 时间戳 |
+| `skills` | **本包提供且已安装**的技能名列表——不含安装目录里其它来源的技能（那是别的来源的） |
+
+写入是**原子**的（先写同目录临时文件再 rename）：写到一半断电会留下半截 JSON，
+状态损坏 = 「已装版本」这个事实直接消失，比没有还糟。
+本次一个技能都没装上时**不覆盖旧状态**（不把别人的事实写糊）。
+
+### `check-update`（只读，不写任何文件）
+
+```bash
+holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json] [--notify-cmd <cmd>]
+```
+
+- 读 `<安装目录>/.kits-state.json`（缺文件 ⇒ `installed=unknown`）。
+- 查 registry 最新版：包名取自本包 package.json，根地址默认 `https://registry.npmjs.org`；
+  `--registry` 可覆盖（**测试用**本地假 registry，不许覆盖真实 registry 的用法）。
+- stdout 一行一个 `key=value`（`--json` 输出同一组字段的 JSON 对象）：
+  `installed` / `latest` / `relation` / `update_available` / `skills` / `package`。
+
+**退出码契约（硬约定，调用方脚本依赖它，不许改）**：
+
+| 退出码 | 含义 | 判据 |
+| --- | --- | --- |
+| `0` | 无需更新 | `relation=equal`（同版）或 `relation=newer`（本机比 registry 新） |
+| `10` | 有可装的新版本 | `relation=older`（本机更旧）；或 `installed=unknown`（状态缺失 ⇒ 有内容可装，走 bootstrap） |
+| `2` | **检查失败** | registry 不可达 / 超时(10s) / 404 / 响应非 JSON / 缺 version；状态文件损坏；参数非法 |
+
+`relation` = **已装版本相对 registry 最新版的立场**：
+`older` 本机更旧（该更新）｜`equal` 同版｜`newer` 本机更新｜`unknown` 状态缺失无法比较。
+
+> **查不到 ≠ 无更新**：registry 不可达 / 超时 / 404 一律 `exit 2` 并给出具体原因。
+> 把它当成「无更新」静默放过 = 更新检测形同虚设（这正是本机制要消灭的那类静默失败）。
+
+### 通知钩子（`check-update --notify-cmd`）
+
+检测逻辑只有一份，通知通道各接各的——宿主（Windows toast / hermes / slack / 邮件…）
+自己写通知命令即可，不必各写一套「有没有新版」的判断。
+
+```bash
+holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json] [--notify-cmd <cmd>]
+```
+
+- **触发时机**：判定「有东西可装」时（`update_available=true`：`relation=older` 本机更旧，
+  或 `installed=unknown` 状态缺失）才执行 `<cmd>`；`relation=equal` / `relation=newer`
+  ⇒ **不执行**（无需更新就别打扰人）。
+- **stdin 契约**：把检测结果以 `key=value` 行喂给它的 **stdin**，内容与 `check-update`
+  自己的 stdout **逐字相同**（同一份文本，`--json` 时就是那份 JSON）：
+
+  ```
+  installed=0.30.6
+  latest=0.30.7
+  relation=older
+  update_available=true
+  skills=39
+  package=holy-agents-kits
+  ```
+
+- **退出码不受通知失败影响**：通知命令退出码非 0、或根本起不来，**都只记 stderr**，
+  `check-update` 的退出码照旧（`0` / `10` / `2`）。通知是副业，检测才是主业——
+  通知挂了不许把「有新版」这个事实吞掉。
+- `--notify-cmd` 传空串 / 纯空格 ⇒ `exit 2`（参数非法），且**不执行任何外部命令**。
+- 通知命令**不许改动安装目录里的任何文件**（我们不把安装目录路径喂给它，也不代它写）。
+- 不给 `--notify-cmd` ⇒ 行为与从前完全一致（不执行任何外部命令）。
+
+### `update`（覆盖更新）
+
+```bash
+holy-agents-kits update [--dir <path>] [--all] [--dry-run]
+```
+
+- 默认**只更新状态文件里记录的**本包技能——安装目录里其它来源的技能一个都不碰。
+- `--all` = 更新本包提供的全部技能（首次装机 / 状态丢失后的 bootstrap）。
+- 复制语义与 `install --force` **完全一致**（镜像式：源里删掉的文件会清掉，
+  `config.json` / `.env` / `node_modules` / `.venv` 等机器本地状态保留）。
+- 状态缺失且没给 `--all` ⇒ `exit 2`，并提示改用 `--all`。
+- `--dry-run` 只打印计划（`plan:updated=<名称>` 等），不落盘。
+- stdout 每技能一行：`updated=<名称>` / `skipped=<名称> reason=...` / `failed=<名称> reason=...`。
+- 退出码：`0` 全部成功；`1` 有技能失败（部分成功，已成功的照常生效并写状态）；`2` 致命错误。
+
+### 每日自动更新的正确用法（兜底）
+
+```bash
+# 1) 先查（只读）；有新版时顺带通知宿主（通知失败不影响退出码）
+npx holy-agents-kits@latest check-update --json --notify-cmd "my-notify.sh"
+#    exit 0 / 10 / 2 —— 10 = 有可装的新版本（通知命令已拿到 key=value 的 stdin）
+# 2) 有新版才更（钉明确版本）
+V=<registry 上的最新版本>
+npx holy-agents-kits@$V update
+# 3) exit 2 = 检查失败 → 报出来并重试，不许静默记成「今天无需更新」
+```
+
+- **先 check 再 update**：`update` 不知道 registry 上的新版本，它只把**当前这个包**的技能覆盖到安装目录；
+  不先 check 就 update = 拿旧包覆盖新装，把机器按回旧版。
+- **update 必须钉明确版本**：`npx holy-agents-kits@<明确版本> update`——
+  裸包名会命中旧副本（见 §npx 语义），拿旧包执行 update = 把机器按回旧版。
+- **exit 2 不许静默**：检查失败要报出来（重试 / 人工介入），不许记成「无更新」。
+- **通知走 `--notify-cmd`**：每日任务把 `--notify-cmd` 指向自己的通知脚本，
+  脚本从 stdin 读 `key=value` 行（`installed` / `latest` / `relation` / `update_available`…）
+  决定发什么通知——检测逻辑只留一份（`check-update`），通知通道各接各的。
+  通知脚本挂了不影响 `check-update` 的退出码，但**退出码非 0 仍要有人看**（那是通知通道坏了）。
+- 老机器（状态文件缺失）⇒ `check-update` 给 `installed=unknown` + `exit 10`，
+  走一次 `update --all` bootstrap（装齐本包技能并写状态）。
+
+### 与「发版 8 步」第 8 步（手动覆盖）的关系
+
+| | 发版 8 步第 8 步（手动覆盖） | 每日自动更新（兜底） |
+| --- | --- | --- |
+| 时机 | 发版后**立即**收敛 | 每日巡检 |
+| 手段 | `npx holy-agents-kits@<新版本> install <技能> --force` + 逐文件 sha256 核对 | `check-update` → `update` |
+| 判据 | 哈希逐文件一致 | `check-update` exit 10 → `update` exit 0 |
+| 职责 | 发版人当场做 | 定时任务做（本机定时任务不在本技能范围） |
+
+不是二选一：**手动覆盖负责「刚发完就收敛」，每日任务负责「没发版的日子别掉队」**；
+手动那次的逐文件 sha256 核对仍是最终权威（`update` 只保证内容来自指定版本的包）。
 
 > 反馈：本技能来自 [holy-agents-kits](https://github.com/monsterbude123/holy-agents-kits)。发现错误、缺步骤或命令跑不通，直接开 issue：https://github.com/monsterbude123/holy-agents-kits/issues/new

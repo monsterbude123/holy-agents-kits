@@ -70,6 +70,7 @@ requires-optional: [github-issue-loop, kit-release, session-distiller, ponytail-
 ## 指路
 
 - 发版 / npm publish / npx 缓存 / 覆盖安装 → **kit-release**
+- 装机副本版本标记 / 更新检测 / 覆盖更新（`check-update` / `update` / `.kits-state.json`）→ **kit-release** §更新检测与自动更新
 - 通用 issue 闭环协议、状态 schema、loop-playbook → **github-issue-loop**（本技能只记本仓参数）
 - 会话经验蒸馏 → **session-distiller**（本仓蒸馏工件在 `.tasks/agent-loop/distill/`）
 

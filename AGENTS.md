@@ -8,6 +8,7 @@
   - **覆盖前确认 npx 的树来自 registry**：`%LOCALAPPDATA%\npm-cache\_npx\*\package-lock.json` 里若是
     `"link": true` + `"resolved": "<本地路径>"`，那棵树指向**工作树**，装进去的是未发布内容。
     清掉那棵树（移出 `_npx` 再删）让 npx 回落到全局的 registry 安装。
+  - 装机副本的版本标记与更新检测（`check-update` / `update` / `.kits-state.json`）→ **kit-release** §更新检测与自动更新（口径唯一，别在别处复制）。
 - **技能只装一处：`~/.agents/skills/`（全局唯一）**。仓库里那份是母本，不算安装。
   项目内（`<项目>/.agents/skills/`、git worktree、市场目录、备份目录）**不留技能副本** ——
   项目副本会遮蔽全局版，agent 在那个项目里加载到的是旧版。发现副本先 diff 确认无独有内容再删。
