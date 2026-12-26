@@ -1834,7 +1834,7 @@ def selftest() -> None:
     }, ensure_ascii=False) + "\n")
     pending_warden = _write(tmp / "warden-pending.md", WARDEN_TEMPLATE.format(did="ctx_pending"))
     r = check(pending_ledger, pending_warden,
-              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable")
+              OrchestratorView("unavailable", "未提供编排器输入"), agent_ids, agent_status)
     expect(r["ok"], "未回报的在跑派工应判绿（裁决 2026-12-27），实际 problems=%s" % r["problems"])
     expect(r["pending_dispatch"] == ["ctx_pending"], "未回报派工应被点名（可见面）")
     expect(r["not_yet_reported"] == ["ctx_pending"], "在跑未回报应归 not_yet_reported")
