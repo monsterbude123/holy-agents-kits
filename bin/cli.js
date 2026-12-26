@@ -23,6 +23,10 @@ const STATE_FILE = ".kits-state.json";
 const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 // registry 查询超时：查不到必须报失败（exit 2），不许静默当成「无更新」
 const REGISTRY_TIMEOUT_MS = 10000;
+
+// registry 重定向跳数上限：自实现的重定向跟随必须有上限，否则自指 Location
+// 会让 CLI 无限自我重定向、永不退出（每日更新任务就此卡死）。
+const REDIRECT_MAX_HOPS = 5;
 // 通知钩子（--notify-cmd）的执行超时：通知命令起不来/挂住都不许改 check-update 的退出码
 const NOTIFY_TIMEOUT_MS = 10000;
 // 机器相关的产物不进包：node_modules / .venv 的路径是绝对路径，拷到别的机器就是坏的
@@ -280,7 +284,7 @@ function registryPath(name) {
   return String(name).split("/").map(encodeURIComponent).join("%2F");
 }
 
-function httpGetJson(url, timeoutMs) {
+function httpGetJson(url, timeoutMs, hop = 0) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (result) => {
@@ -299,7 +303,23 @@ function httpGetJson(url, timeoutMs) {
       const status = res.statusCode || 0;
       if (status >= 300 && status < 400 && res.headers.location) {
         res.resume();
-        httpGetJson(new URL(res.headers.location, url).toString(), timeoutMs).then(finish);
+        // 跳数上限：没有上限时自指 Location ⇒ 无限自我重定向 ⇒ CLI 永不退出。
+        if (hop >= REDIRECT_MAX_HOPS) {
+          finish({ ok: false, reason: "registry 重定向跳数过多（可能成环）：" + res.headers.location });
+          return;
+        }
+        // 非法 Location：new URL() 抛错发生在 http 响应回调里（不在 Promise
+        // executor 内）⇒ 未捕获异常 ⇒ 退出码越出 {0,10,2} 契约（exit 1 + 裸栈）。
+        let next;
+        try {
+          next = new URL(res.headers.location, url).toString();
+        } catch (err) {
+          finish({ ok: false, reason: "registry 返回了非法的重定向地址：" + res.headers.location });
+          return;
+        }
+        httpGetJson(next, timeoutMs, hop + 1).then(finish, (err) => {
+          finish({ ok: false, reason: "重定向请求失败：" + (err && err.message ? err.message : String(err)) });
+        });
         return;
       }
       if (status !== 200) {

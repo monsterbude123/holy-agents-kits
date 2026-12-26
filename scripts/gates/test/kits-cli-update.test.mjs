@@ -152,6 +152,23 @@ function closeRegistry(server) {
   return new Promise((resolve) => server.close(() => resolve()));
 }
 
+/**
+ * 本地假 registry：恒返 302 + 指定的 Location 头，并统计被请求了几次。
+ * 用途：覆盖「registry 重定向」分支——畸形 Location（应 exit 2 而不是裸栈 exit 1）
+ * 与自指 Location（应有跳数上限，而不是无限自我重定向、CLI 永不退出）。
+ */
+async function startRedirectRegistry(location, pkgName = PKG.name) {
+  let hits = 0;
+  const server = http.createServer((req, res) => {
+    hits++;
+    res.writeHead(302, { Location: location });
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  return { server, base: `http://127.0.0.1:${port}`, hits: () => hits };
+}
+
 /** 造一个「假发布包」：独立 package.json（可控版本）+ 假技能目录 + 真实安装器。 */
 function makeFakePackage(dir, version, skills) {
   fs.rmSync(path.join(dir, "skills"), { recursive: true, force: true }); // 重造前清干净（模拟「新版少了一个技能」）
@@ -845,6 +862,50 @@ test("D5 不给 --notify-cmd 时行为与从前完全一致（不执行任何外
     assert.equal(
       r.stdout,
       "installed=1.0.0\nlatest=9.9.9\nrelation=older\nupdate_available=true\nskills=1\npackage=" + PKG.name + "\n"
+    );
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+  }
+});
+
+// ── D10：registry 重定向的两个坏形态 ────────────────────────────────
+// 缘起：0.30.7 冷上下文审查（review-reports/2026-12-26-2f50b94.md D10）复现出
+//   (A) 畸形 Location ⇒ new URL() 在 http 响应回调里抛错 ⇒ 未捕获异常 ⇒ exit 1 + 裸栈
+//       （退出码越出 {0,10,2} 契约）；
+//   (B) 自指相对 Location ⇒ 自实现的重定向跟随没有跳数上限 ⇒ 无限自我重定向、永不退出
+//       （每日更新任务就此卡死）。
+// 判据：两者都必须收敛成「检查失败 ⇒ exit 2 + 一句人话原因」。
+test("D10 畸形 Location ⇒ exit 2 + 人话原因（不许裸栈、不许 exit 1）", async () => {
+  const bad = ["http://[bad-loc", "http://%zz", "http://host:port99999999/x"];
+  for (const loc of bad) {
+    const target = tmpdir("redirect-bad");
+    const reg = await startRedirectRegistry(loc);
+    try {
+      const r = await runFakeCliAsync(CLI, ["check-update", "--dir", target, "--registry", reg.base]);
+      assert.equal(r.status, 2, "畸形 Location（" + loc + "）必须按「检查失败」报 exit 2，实际 exit " + r.status);
+      assert.ok(
+        !/TypeError|Invalid URL|node:internal/.test(r.stderr),
+        "不许把裸 Node 栈当失败原因（" + loc + "）：" + r.stderr.slice(0, 300)
+      );
+      assert.ok(r.stderr.includes("非法"), "失败原因必须是人话（" + loc + "），实际：" + r.stderr.slice(0, 300));
+    } finally {
+      await closeRegistry(reg.server);
+      cleanup(target);
+    }
+  }
+});
+
+test("D10 自指 Location ⇒ exit 2 + 请求次数有上限（不许无限自我重定向）", async () => {
+  const target = tmpdir("redirect-loop");
+  const reg = await startRedirectRegistry("%%");
+  try {
+    const r = await runFakeCliAsync(CLI, ["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(r.status, 2, "自指 Location 必须收敛成「检查失败」exit 2，实际 exit " + r.status);
+    assert.ok(r.stderr.includes("重定向"), "失败原因必须点明是重定向问题，实际：" + r.stderr.slice(0, 300));
+    assert.ok(
+      reg.hits() <= 6,
+      "请求次数必须有上限（实测 " + reg.hits() + " 次）——没有上限就是无限自我重定向，CLI 永不退出"
     );
   } finally {
     await closeRegistry(reg.server);
