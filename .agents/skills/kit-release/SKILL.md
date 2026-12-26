@@ -87,7 +87,7 @@ npx holy-agents-kits@latest list         # 技能数与内容 = 本仓库 skills
 | 字段 | 含义 |
 | --- | --- |
 | `package` | 包名（从本包 package.json 读，不硬编码，便于 fork） |
-| `version` | 本次装上的**本包**版本（= 本包 package.json 的 version） |
+| `version` | 本次装上的**本包**版本（= 本包 package.json 的 version）。**`update` 部分失败时不推进**（保留上一份状态里的版本号；没有旧状态就干脆不写状态文件）⇒ `check-update` 会继续报「有可装的新版本」 |
 | `installedAt` | ISO8601 时间戳 |
 | `skills` | **本包提供且已安装**的技能名列表——不含安装目录里其它来源的技能（那是别的来源的） |
 
@@ -165,7 +165,17 @@ holy-agents-kits update [--dir <path>] [--all] [--dry-run]
 - 状态缺失且没给 `--all` ⇒ `exit 2`，并提示改用 `--all`。
 - `--dry-run` 只打印计划（`plan:updated=<名称>` 等），不落盘。
 - stdout 每技能一行：`updated=<名称>` / `skipped=<名称> reason=...` / `failed=<名称> reason=...`。
-- 退出码：`0` 全部成功；`1` 有技能失败（部分成功，已成功的照常生效并写状态）；`2` 致命错误。
+- 退出码：`0` 全部成功；`1` 有技能失败（部分成功：已成功的照常生效，**状态版本不推进** ⇒ 见下节「部分失败怎么办」）；`2` 致命错误。
+
+### 部分失败怎么办（`update` 退出码 `1`）
+
+`update` 有技能复制失败时**不推进状态里的版本号**（有旧状态就保留旧版本号；没有旧状态就不写状态文件）：
+
+- 状态文件是「已装版本」的唯一机器可读事实源——把未达成的版本写进去会让 `check-update`
+  报 `relation=equal` ⇒ 每日闭环**永远不再重试**那个坏掉的技能（状态说谎比没状态更危险）。
+- 此时的 `check-update` 仍报 `relation=older`（或 `installed=unknown`）+ `exit 10`
+  ⇒ **必须重试或人工介入**，不许把这次记成「今天无需更新」。
+- 失败技能的名单在 `update` 的 stdout（`failed=<名称> reason=...`）与 stderr 汇总里。
 
 ### 每日自动更新的正确用法（兜底）
 
@@ -184,6 +194,8 @@ npx holy-agents-kits@$V update
 - **update 必须钉明确版本**：`npx holy-agents-kits@<明确版本> update`——
   裸包名会命中旧副本（见 §npx 语义），拿旧包执行 update = 把机器按回旧版。
 - **exit 2 不许静默**：检查失败要报出来（重试 / 人工介入），不许记成「无更新」。
+- **exit 1 也不许静默**：`update` 部分失败（有技能没更新成功）⇒ 必须重试或人工介入；
+  此时状态版本未推进，`check-update` 会继续报 `exit 10`（不会谎报「今天无需更新」）。
 - **通知走 `--notify-cmd`**：每日任务把 `--notify-cmd` 指向自己的通知脚本，
   脚本从 stdin 读 `key=value` 行（`installed` / `latest` / `relation` / `update_available`…）
   决定发什么通知——检测逻辑只留一份（`check-update`），通知通道各接各的。
@@ -197,7 +209,7 @@ npx holy-agents-kits@$V update
 | --- | --- | --- |
 | 时机 | 发版后**立即**收敛 | 每日巡检 |
 | 手段 | `npx holy-agents-kits@<新版本> install <技能> --force` + 逐文件 sha256 核对 | `check-update` → `update` |
-| 判据 | 哈希逐文件一致 | `check-update` exit 10 → `update` exit 0 |
+| 判据 | 哈希逐文件一致 | `check-update` exit 10 → `update` exit 0（**或 exit 1 ⇒ 有技能没更新，必须重试或人工介入**） |
 | 职责 | 发版人当场做 | 定时任务做（本机定时任务不在本技能范围） |
 
 不是二选一：**手动覆盖负责「刚发完就收敛」，每日任务负责「没发版的日子别掉队」**；

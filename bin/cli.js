@@ -485,17 +485,21 @@ function cmdFeedback(opts) {
  * 写装机状态（install / update 成功后调用）。
  * 只有真的装了东西才写：本次一个技能都没装上时**不覆盖旧状态**
  * （否则会把「本包从没装过」这件事糊到别人的事实上）。
+ *
+ * versionOverride：写「已装版本」这个事实时用它代替本包版本。
+ * update 部分失败时传旧版本号 ⇒ 状态不谎报「已装到新版本」⇒ check-update 继续报有更新。
  */
-function writeInstallState(target, pkg, available) {
+function writeInstallState(target, pkg, available, versionOverride) {
+  const version = versionOverride || pkg.version;
   const skills = installedKitsSkills(target, available);
   const state = {
     package: pkg.name,
-    version: pkg.version,
+    version,
     installedAt: new Date().toISOString(),
     skills,
   };
   writeStateAtomic(target, state);
-  console.log("装机状态 → " + path.join(target, STATE_FILE) + "（version=" + pkg.version + "，skills=" + skills.length + "）");
+  console.log("装机状态 → " + path.join(target, STATE_FILE) + "（version=" + version + "，skills=" + skills.length + "）");
   return state;
 }
 
@@ -783,14 +787,31 @@ async function cmdUpdate(opts) {
     }
   }
 
+  // ── 状态怎么写：部分失败时**不推进**「已装版本」 ──
+  // 状态文件是 check-update 判断「要不要更新」的唯一机器可读事实源。
+  // 把没达成的版本写进去 ⇒ relation=equal / update_available=false
+  // ⇒ 每日闭环永远不再重试那个坏掉的技能（状态说谎比没状态更危险）。
+  // 三态：全成功 ⇒ 写本包版本；有失败且有旧状态 ⇒ 保留旧版本号（skills 仍按实况更新）；
+  //       有失败且没有旧状态 ⇒ 干脆不写（状态缺失 = installed=unknown ⇒ 继续报「有可装的」）。
+  const priorVersion =
+    st.exists && st.state && typeof st.state.version === "string" && st.state.version.trim()
+      ? st.state.version
+      : "";
+  if (failed > 0 && !priorVersion) {
+    console.error("有 " + failed + " 个技能更新失败（已成功的照常生效）");
+    console.error("  未写装机状态文件（.kits-state.json）：本次没装齐 ⇒「已装版本」这个事实不存在 ⇒ check-update 会继续报有可装的新版本。");
+    console.error("  处置：重试 update；仍失败则人工介入（不许把这次记成「今天无需更新」）。");
+    return 1;
+  }
   try {
-    writeInstallState(target, pkg, available);
+    writeInstallState(target, pkg, available, failed > 0 ? priorVersion : pkg.version);
   } catch (err) {
     console.error("装机状态写入失败：" + err.message);
     return 2;
   }
   if (failed) {
-    console.error("有 " + failed + " 个技能更新失败（已成功的照常生效，状态已更新）");
+    console.error("有 " + failed + " 个技能更新失败（已成功的照常生效；状态版本未推进，仍是 " + priorVersion + "）");
+    console.error("  ⇒ check-update 会继续报有可装的新版本 ⇒ 必须重试或人工介入，不许记成「今天无需更新」。");
     return 1;
   }
   return 0;

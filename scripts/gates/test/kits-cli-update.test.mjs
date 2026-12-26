@@ -79,11 +79,36 @@ function withNodeOnPath(base) {
   return out;
 }
 
-/** 跑「假发布包」的安装器（不涉及 HTTP server，可以同步跑）。 */
+/** 跑「假发布包」的安装器（可以同步跑）。 */
 function runFakeCli(cli, args) {
   const r = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", cwd: ROOT, timeout: 60_000 });
   if (r.error) throw r.error;
   return { status: r.status, stdout: r.stdout || "", stderr: r.stderr || "" };
+}
+
+/**
+ * 跑「假发布包」的安装器 —— **异步**版。
+ * 需要连本地假 registry 时必须用异步 spawn：spawnSync 会堵死本进程的事件循环，
+ * 假 registry 永远回不了包（实测每例拖满 10s 超时）。
+ */
+function runFakeCliAsync(cli, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, ...args], {
+      cwd: ROOT,
+      windowsHide: true,
+      env: withNodeOnPath(process.env),
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => {
+      stdout += d;
+    });
+    child.stderr.on("data", (d) => {
+      stderr += d;
+    });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ status: code, stdout, stderr }));
+  });
 }
 
 function readState(dir) {
@@ -102,9 +127,9 @@ function kv(stdout) {
 }
 
 /** 本地假 registry：把 <base>/<pkg>/latest 指向给定的版本；其余路径 404。 */
-async function startRegistry(versions) {
+async function startRegistry(versions, pkgName = PKG.name) {
   const server = http.createServer((req, res) => {
-    const wanted = `/${PKG.name}/latest`;
+    const wanted = `/${pkgName}/latest`;
     if (versions.__raw && req.url === wanted) {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(versions.__raw);
@@ -525,6 +550,92 @@ test("C5 update：状态里的技能已不在本包 ⇒ skipped=... reason=not-i
     const state = readState(target);
     assert.deepEqual(state.skills, ["alpha"], "已不在本包的技能从状态里摘掉");
   } finally {
+    cleanup(target);
+    cleanup(pkgRoot);
+  }
+});
+
+// ── C6/C7：部分失败时「已装版本」不许被推进 ──
+// 缘起：冷上下文审查 D1（major）——update 有技能复制失败时仍无条件写状态，
+// 且版本写成新版本 ⇒ check-update 报 relation=equal ⇒ 每日更新闭环永远不再重试坏掉的技能。
+// 状态文件是「已装版本」的唯一机器可读事实源，让它说谎比没有状态更危险。
+
+/** 把目标目录里的 <skill>/SKILL.md 换成目录 ⇒ 复制时 EPERM ⇒ 该技能更新失败。 */
+function breakSkillMd(target, name) {
+  const p = path.join(target, name, "SKILL.md");
+  fs.rmSync(p, { force: true });
+  fs.mkdirSync(p, { recursive: true });
+  fs.writeFileSync(path.join(p, "not-a-file.txt"), "这是个目录，不是 SKILL.md 文件");
+}
+
+test("C6 update 部分失败 ⇒ exit 1 + 状态版本不推进 + check-update 仍报「有可装的新版本」", async () => {
+  const pkgRoot = tmpdir("partial-pkg");
+  const target = tmpdir("partial-target");
+  const reg = await startRegistry({ version: "2.0.0" }, "fake-kits");
+  try {
+    // 旧版本装上 alpha + beta
+    const cliV1 = fakePkgCli(pkgRoot, "1.0.0", { alpha: "# alpha v1\n", beta: "# beta v1\n" });
+    const r0 = runFakeCli(cliV1, ["install", "alpha", "beta", "--dir", target]);
+    assert.equal(r0.status, 0, "旧版本 install 失败：" + r0.stderr);
+    assert.equal(readState(target).version, "1.0.0", "前置：旧版本装好后状态应是 1.0.0");
+
+    breakSkillMd(target, "beta"); // beta 这次复制必失败
+
+    // 新版本：alpha 内容也变了（成功的那部分照常生效）
+    const cliV2 = fakePkgCli(pkgRoot, "2.0.0", { alpha: "# alpha v2\n", beta: "# beta v2\n" });
+
+    const r = runFakeCli(cliV2, ["update", "--dir", target]);
+    assert.equal(r.status, 1, "部分失败必须 exit 1（stderr:" + r.stderr + "）");
+    assert.match(r.stdout, /failed=beta/, "失败技能必须点名");
+    assert.match(r.stderr, /状态版本未推进/, "必须说清状态版本没推进");
+
+    // 关键断言：状态里的 version 仍是旧版本 —— 状态文件不许谎报「已装 2.0.0」
+    const state = readState(target);
+    assert.equal(state.version, "1.0.0", "部分失败时状态版本必须保持旧版本（不许推进）");
+
+    // 成功的那个技能照常更新到新内容
+    assert.equal(fs.readFileSync(path.join(target, "alpha", "SKILL.md"), "utf8"), "# alpha v2\n");
+
+    // ⇒ check-update 仍然报「有可装的新版本」，每日闭环会继续重试（而不是 exit 0 谎报无需更新）
+    const cu = await runFakeCliAsync(cliV2, ["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(cu.status, 10, "check-update 必须仍报有可装的新版本（stderr:" + cu.stderr + "）");
+    const out = kv(cu.stdout);
+    assert.equal(out.installed, "1.0.0");
+    assert.equal(out.latest, "2.0.0");
+    assert.equal(out.relation, "older");
+    assert.equal(out.update_available, "true");
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(target);
+    cleanup(pkgRoot);
+  }
+});
+
+test("C7 update 部分失败且没有旧状态 ⇒ exit 1 + 不写状态文件 + check-update 报 unknown（exit 10）", async () => {
+  const pkgRoot = tmpdir("partial2-pkg");
+  const target = tmpdir("partial2-target");
+  const reg = await startRegistry({ version: "2.0.0" }, "fake-kits");
+  try {
+    // 目标目录里先放一个坏掉的 beta（SKILL.md 是目录）⇒ 复制必失败
+    fs.mkdirSync(path.join(target, "beta"), { recursive: true });
+    breakSkillMd(target, "beta");
+
+    const cli = fakePkgCli(pkgRoot, "2.0.0", { alpha: "# alpha\n", beta: "# beta\n" });
+    const r = runFakeCli(cli, ["update", "--all", "--dir", target]);
+    assert.equal(r.status, 1, "部分失败必须 exit 1（stderr:" + r.stderr + "）");
+    assert.match(r.stderr, /未写装机状态文件/, "没装齐就不许写「已装版本」这个事实");
+
+    // 没有旧版本可保留 ⇒ 干脆不写状态文件（缺状态 = installed=unknown ⇒ 继续报「有可装的」）
+    assert.equal(readState(target), null, "部分失败且无旧状态时不许写状态文件");
+
+    const cu = await runFakeCliAsync(cli, ["check-update", "--dir", target, "--registry", reg.base]);
+    assert.equal(cu.status, 10, "check-update 必须报有可装的新版本（stderr:" + cu.stderr + "）");
+    const out = kv(cu.stdout);
+    assert.equal(out.installed, "unknown");
+    assert.equal(out.relation, "unknown");
+    assert.equal(out.update_available, "true");
+  } finally {
+    await closeRegistry(reg.server);
     cleanup(target);
     cleanup(pkgRoot);
   }
