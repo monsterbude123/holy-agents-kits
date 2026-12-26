@@ -1,18 +1,22 @@
 // reuse-check: node:test node:assert node:fs node:path node:child_process node:os
 // scripts/gates/test/exceptions-fresh.test.mjs — 门禁例外登记新鲜度门禁的回归守卫
 //
-// 覆盖三件事：
+// 覆盖四件事：
 //   1. 跑前红形态：「登记了但 0 命中」必须让门禁 CLI 非零退出；「有命中且合理」必须 exit 0。
 //   2. 判定不能被恒真吃掉：把被测条件改成错值（声称命中数写大 / 出处指向已删文件 /
 //      子树内容回到仓内）必须变红。
 //   3. 口径不漂移：JS 侧的 dead-refs 判定必须与**真实**的 check-dead-refs.sh 交叉核验
 //      ——同一份夹具，沙箱里跑真脚本（有例外 / 无例外两态），断言 JS 判据给出同一结论。
+//   4. 机器无关性：例外必要性探针按「仓内已入库」（git ls-files）判，不看本机磁盘——
+//      「本机生成、不入库」的凭据路径在磁盘上存在时不得误报「豁免无效」；同一登记在
+//      「文件存在 / 不存在」两种机器状态下结论必须一致；token 已入库时**仍**报红
+//      （判红能力在）；并做变异注入（探针换回磁盘口径 ⇒ 首个用例必须翻红）。
 //
 // 本文件里的 token 一律用合成名（ZZZ_* / .probe/*），不得出现任何真实登记 token ——
 // 本文件自身在门禁扫描面上，混进真实 token 会污染命中计数。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, copyFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, copyFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -190,6 +194,13 @@ test("交叉核验：JS 判据与真实 check-dead-refs.sh 给出同一结论", 
       dead_refs: { enabled: true, scan_markdown_links: true, link_globs: ["rules/*.md"], tick_globs: ["rules/*.md"] },
     }, null, 2), "utf8");
     writeFileSync(join(root, "rules", "probe.md"), `# 探针\n\n引用 \`${DEAD_PATH}\` 这个仓内定位不到的路径。\n`, "utf8");
+    // 首段目录必须**已入库**（仓内口径 = git ls-files）：门禁的例外必要性探针按
+    // 「仓内已入库内容」定位，不看本机磁盘——真实仓里 .agents/ 是入库的，本沙箱
+    // 须同形，否则 JS 侧与真脚本会评的不是同一个状态（真脚本用磁盘的 [ -d ]）。
+    writeFileSync(join(root, ".probe", "keep.md"), "# 占位：让 .probe/ 成为仓内已入库目录\n", "utf8");
+    const add = spawnSync("git", ["add", ".probe/keep.md", "rules/probe.md", "scripts/gates/standards.json"],
+      { cwd: root, encoding: "utf8" });
+    assert.equal(add.status, 0, "沙箱 git add 失败");
 
     const regBlock = [
       "# 登记原因：夹具",
@@ -231,6 +242,122 @@ test("交叉核验：JS 判据与真实 check-dead-refs.sh 给出同一结论", 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// ── 4. 例外必要性探针的机器无关性（判据不得随本机文件漂移） ─────────────
+//
+// 背景：except-dead-refs 登记承载的是「本机生成、**不入库**」的路径约定
+// （典型 `.agents/.env`）。若「豁免是否还有用」的探针按**本机磁盘**探，同一 commit
+// 在「有那个文件」与「没有那个文件」的机器上结论相反 ⇒ 门禁结论随机器漂移。
+// 正确口径 = 仓内已入库（git ls-files）：探针要回答的是「没有那个文件的机器上，
+// check-dead-refs 会不会判它死引用」。
+
+const LOCAL_PATH = ".probe/local.env";
+/** 变异锚点：探针的定位口径选择行（换回磁盘口径即复现旧缺陷）。 */
+const LOCATOR_ANCHOR = "const locator = repoLocator(root) || diskLocator(root);";
+const LOCATOR_MUTATION = "const locator = diskLocator(root);";
+
+/**
+ * 「本机生成、不入库」的凭据路径夹具：独立 git 仓 + 规则文件用反引号引用该 token。
+ * @param trackTokenFile token 指向的文件是否**已入库**（git 跟踪）
+ */
+function makeLocalTokenFixture({ trackTokenFile }) {
+  const root = mkdtempSync(join(tmpdir(), "exc-fresh-machine-"));
+  mkdirSync(join(root, "scripts", "gates"), { recursive: true });
+  mkdirSync(join(root, "rules"), { recursive: true });
+  mkdirSync(join(root, ".probe"), { recursive: true });
+  writeFileSync(join(root, "rules", "probe.md"), `# 探针\n\n引用 \`${LOCAL_PATH}\` 这个本机生成、不入库的凭据路径。\n`, "utf8");
+  writeFileSync(join(root, ".probe", "keep.md"), "# 占位：让 .probe/ 成为仓内已入库目录\n", "utf8");
+  writeFileSync(join(root, ".probe", "local.env"), "SECRET=local-only\n", "utf8");
+  writeFileSync(join(root, "scripts", "gates", "standards.json"), JSON.stringify({
+    dead_refs: { enabled: true, scan_markdown_links: true, link_globs: ["rules/*.md"], tick_globs: ["rules/*.md"] },
+  }, null, 2), "utf8");
+  writeRegistry(root, [
+    "# 登记原因：夹具——本机生成的凭据文件，由使用者创建、不入库",
+    "# 命中情况：命中文件 1 / 命中处数 1；性质 B：夹具",
+    "# 出处：rules/probe.md:3",
+    `except-dead-refs: ${LOCAL_PATH}`,
+  ]);
+  const init = spawnSync("git", ["init", "-q", "."], { cwd: root, encoding: "utf8" });
+  assert.equal(init.status, 0, "沙箱 git init 失败");
+  const paths = [".probe/keep.md", "rules/probe.md", "scripts/gates/standards.json", "scripts/gates/EXCEPTIONS.md"];
+  if (trackTokenFile) paths.push(LOCAL_PATH);
+  const add = spawnSync("git", ["add", ...paths], { cwd: root, encoding: "utf8" });
+  assert.equal(add.status, 0, "沙箱 git add 失败");
+  return root;
+}
+
+test("例外必要性：token 文件在磁盘上存在但未入库 ⇒ 不得报 exc.dead-refs 假红", () => {
+  const root = makeLocalTokenFixture({ trackTokenFile: false });
+  try {
+    assert.ok(existsSync(join(root, LOCAL_PATH)), "夹具前提：文件在磁盘上存在");
+    const res = checkRegistry(root);
+    assert.ok(!res.issues.some((i) => i.code === "exc.dead-refs"),
+      "未入库的本机文件不得让门禁误报「豁免无效」；实际=" + JSON.stringify(res.issues));
+    assert.equal(res.ok, true, JSON.stringify(res.issues));
+    const r = runGate(root);
+    assert.equal(r.status, 0, (r.stdout || "") + (r.stderr || ""));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("机器无关性：同一登记在「文件存在」与「文件不存在」两种机器状态下结论一致", () => {
+  const withFile = makeLocalTokenFixture({ trackTokenFile: false });
+  const withoutFile = makeLocalTokenFixture({ trackTokenFile: false });
+  try {
+    rmSync(join(withoutFile, ".probe", "local.env"), { force: true });
+    const a = checkRegistry(withFile);
+    const b = checkRegistry(withoutFile);
+    const codesA = a.issues.map((i) => i.code).sort();
+    const codesB = b.issues.map((i) => i.code).sort();
+    assert.deepEqual(codesA, codesB, "同一 commit 在两种机器状态下结论必须一致");
+    assert.ok(!codesA.includes("exc.dead-refs"),
+      "两种机器状态都不得报 exc.dead-refs；实际=" + JSON.stringify(codesA));
+  } finally {
+    rmSync(withFile, { recursive: true, force: true });
+    rmSync(withoutFile, { recursive: true, force: true });
+  }
+});
+
+test("判红能力在：token 已入库 ⇒ 豁免确实用不上 ⇒ 仍报红", () => {
+  const root = makeLocalTokenFixture({ trackTokenFile: true });
+  try {
+    const res = checkRegistry(root);
+    assert.ok(res.issues.some((i) => i.code === "exc.dead-refs"),
+      "token 已在仓内已入库内容里可定位 ⇒ 必须报红；实际=" + JSON.stringify(res.issues));
+    const r = runGate(root);
+    assert.equal(r.status, 1, (r.stdout || "") + (r.stderr || ""));
+    assert.match((r.stdout || "") + (r.stderr || ""), /exc\.dead-refs/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("变异注入：探针换回磁盘口径 ⇒ 「未入库但文件存在」用例必须翻红（证明用例不是恒真）", () => {
+  const root = makeLocalTokenFixture({ trackTokenFile: false });
+  try {
+    // 未变异：绿
+    const before = runGate(root);
+    assert.equal(before.status, 0, (before.stdout || "") + (before.stderr || ""));
+
+    // 变异：把仓内口径换回磁盘口径（= 旧缺陷）
+    const src = readFileSync(join(REPO, "scripts", "gates", "exceptions-fresh.mjs"), "utf8");
+    assert.equal(src.split(LOCATOR_ANCHOR).length - 1, 1, "变异锚点必须唯一命中");
+    const patched = src.replace(LOCATOR_ANCHOR, LOCATOR_MUTATION);
+    assert.notEqual(patched, src, "变异补丁必须真的改掉探针口径");
+    const patchedGate = join(root, "scripts", "gates", "exceptions-fresh.mjs");
+    writeFileSync(patchedGate, patched, "utf8");
+
+    const after = spawnSync(process.execPath, [patchedGate], { cwd: root, encoding: "utf8", timeout: 120_000 });
+    assert.equal(after.status, 1,
+      "变异后必须翻红（磁盘口径 ⇒ 文件在磁盘上 ⇒ 豁免用不上）；输出=" + (after.stdout || "") + (after.stderr || ""));
+    assert.match((after.stdout || "") + (after.stderr || ""), /exc\.dead-refs/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ── 5. 解析器对三种登记形态的分类 ─────────────────────────────────────────
 
 test("交叉核验：解析器对三种登记形态的分类正确", () => {
   const text = [
