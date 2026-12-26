@@ -19,8 +19,15 @@
 //     check-dead-refs.sh。例外按 **token 全等** 匹配；命中条件 = 该 token 作为
 //     「反引号 token / markdown 链接目标」出现在被扫描的规则文件里（样本集由
 //     scripts/gates/standards.json 的 dead_refs.link_globs / tick_globs 驱动），
-//     且按 judge_token 的定位规则在仓内**定位不到**（定位得到 ⇒ 不会被判死引用
-//     ⇒ 豁免无效）。
+//     且按 judge_token 的定位规则在**仓内已入库内容**里定位不到（定位得到 ⇒
+//     不会被判死引用 ⇒ 豁免无效）。
+//     「豁免是否还有用」的探针取**同一口径**（仓内已入库 = git ls-files），不看本机
+//     磁盘。理由：例外登记承载的正是「本机生成、**不入库**」的路径约定（典型
+//     `.agents/.env`）——它只在「这台机器没有那个文件」时才有意义。按磁盘探针 ⇒
+//     同一 commit 在「有该文件」与「无该文件」的机器上结论相反（有 ⇒ 误报「豁免
+//     无效」假红；无 ⇒ 绿），门禁结论随机器漂移 = 判据自己漏检自己。定位口径 =
+//     已入库的文件或目录（git ls-files 的路径 + 其祖先目录）。口径换掉不豁免判红
+//     能力：token 已在仓内已入库内容里可定位 ⇒ 仍报 exc.dead-refs。
 //   - migrated-subtree: <路径> -> <目标> —— 消费方 rename-sync.mjs（真包含边界）。
 //     登记成立的前提 = 迁移内容确实已不在仓内（否则排除逻辑打在被删内容上，
 //     是错的）+ 迁移留下了指针文件（迁移必须留指针）。
@@ -31,8 +38,9 @@
 //   2. 登记声称的命中数 > 实测命中数 ⇒ 报红（exc.drift，登记滞后于实况）；
 //      实测 > 登记声称 ⇒ 只打印提示、不报红（无关改动不该让每条登记都红）。
 //   3. 实测命中数 = 0 ⇒ 报红（exc.stale，登记已失效——豁免再也压不住任何残留）。
-//   4. except-dead-refs：仓内已无该路径型引用、或该路径能定位到 ⇒ 报红
-//      （exc.dead-refs）——check-dead-refs 不会再命中它，豁免无效。
+//   4. except-dead-refs：仓内已无该路径型引用、或该路径在**仓内已入库内容**里能定位
+//      ⇒ 报红（exc.dead-refs）——check-dead-refs 不会再命中它，豁免无效。
+//      「能定位」按已入库口径判（git ls-files），不看本机磁盘——否则结论随机器而变。
 //   5. migrated-subtree：迁移内容回到仓内、或指针缺失 ⇒ 报红（exc.migrated）。
 //   6. 出处里的 file:line 指向的文件必须还在（exc.source）——出处漂移 = 登记失据。
 //
@@ -82,6 +90,13 @@ function listFiles(dir, out = []) {
 
 const slash = (p) => String(p || "").replace(/\\/g, "/");
 
+/** 绝对路径 → 仓根相对路径（统一分隔符、去掉 ./ 前缀）。 */
+const relOf = (root, abs) => {
+  let rel = slash(relative(root, abs));
+  while (rel.startsWith("./")) rel = rel.slice(2);
+  return rel;
+};
+
 /** 工作树文件清单（含相对路径 + 文本），登记表本身单列（不计命中）。 */
 export function loadWorktree(root) {
   const files = [];
@@ -98,6 +113,65 @@ export function loadWorktree(root) {
 }
 
 /**
+ * 仓内已入库文件的相对路径集合（git ls-files；**不做**排除过滤——路径定位要用全量）。
+ * 不在 git 仓内时返回 null，调用方退化为别的口径。
+ */
+export function trackedFiles(root) {
+  const r = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
+  if (r.status !== 0) return null;
+  const set = new Set();
+  for (const line of String(r.stdout || "").split(/\r?\n/)) {
+    if (!line) continue;
+    set.add(slash(line));
+  }
+  return set;
+}
+
+/**
+ * 已入库路径的祖先目录集合（.agents/skills/x.md ⇒ {".agents", ".agents/skills"}）。
+ * 「仓内可定位」必须含目录：token 可能指向一个目录（如 skills/foo/）。
+ */
+export function trackedDirs(files) {
+  const dirs = new Set();
+  for (const f of files) {
+    const segs = f.split("/");
+    for (let i = 1; i < segs.length; i++) dirs.add(segs.slice(0, i).join("/"));
+  }
+  return dirs;
+}
+
+/**
+ * 仓内可定位判定器（**生产口径**）：只看已入库内容（git ls-files）。
+ *
+ * 为什么不用磁盘口径：例外登记承载的正是「本机生成、**不入库**」的路径约定
+ * （典型 `.agents/.env`）——它只在「这台机器没有那个文件」时才有意义。按磁盘探针
+ * ⇒ 同一 commit 在有/无该文件的机器上结论相反（假红 / 假绿），门禁结论随机器漂移
+ * = 判据自己漏检自己（与本文件头注 §「仓内」取 git ls-files 同一条原则）。
+ */
+export function repoLocator(root) {
+  const files = trackedFiles(root);
+  if (!files) return null;
+  const dirs = trackedDirs(files);
+  return {
+    kind: "repo",
+    hasPath: (rel) => files.has(rel) || dirs.has(rel),
+    hasDir: (rel) => dirs.has(rel),
+  };
+}
+
+/**
+ * 磁盘口径判定器：只在「不在 git 仓内」时退化用（夹具目录没有 .git），
+ * 也是「例外必要性探针」变异注入的对照口径——用它换回 repoLocator 即复现旧缺陷。
+ */
+export function diskLocator(root) {
+  return {
+    kind: "disk",
+    hasPath: (rel) => existsSync(join(root, rel)),
+    hasDir: (rel) => isDirectory(join(root, rel)),
+  };
+}
+
+/**
  * 仓内已入库文件的相对路径集合（git ls-files）。
  * 「仓内」口径 = 版本库里有的内容：未入库的本地草稿（.tmp/ .local/ 等）不算仓内，
  * 否则命中计数会随本机随手写的临时文件漂移（实测：把红证据日志放 .tmp/ 就把
@@ -105,12 +179,10 @@ export function loadWorktree(root) {
  * 调用方退化为工作树扫描（夹具目录没有 .git 时用得上）。
  */
 export function trackedRels(root) {
-  const r = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
-  if (r.status !== 0) return null;
+  const all = trackedFiles(root);
+  if (!all) return null;
   const set = new Set();
-  for (const line of String(r.stdout || "").split(/\r?\n/)) {
-    if (!line) continue;
-    const rel = slash(line);
+  for (const rel of all) {
     if (EXCLUDE_DIR_RE.test(rel)) continue;
     if (EXCLUDE_FILE_RE.test(rel)) continue;
     set.add(rel);
@@ -321,12 +393,11 @@ const SKIP_LINE_RE = /(本仓不存在|外部约定|源仓库|下游仓库|若�
 
 /** tracked basename 集合（check-dead-refs.sh 的 TRACKED_BASES 口径：NF>1 的 basename）。 */
 export function trackedBasenames(root) {
-  const r = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
-  if (r.status !== 0) return new Set();
+  const all = trackedFiles(root);
   const set = new Set();
-  for (const line of String(r.stdout || "").split(/\r?\n/)) {
-    if (!line) continue;
-    const segs = line.split("/");
+  if (!all) return set;
+  for (const rel of all) {
+    const segs = rel.split("/");
     if (segs.length > 1) set.add(segs[segs.length - 1]);
   }
   return set;
@@ -335,8 +406,14 @@ export function trackedBasenames(root) {
 /**
  * judge_token 镜像：判定某 token 在某文件某处是否会被判成「死引用」。
  * 返回 { judged: bool, alive: bool, reason: string }。
+ *
+ * 定位口径由 locator 决定（生产 = repoLocator：仓内已入库 = git ls-files）。
+ * check-dead-refs.sh 的定位三步（相对文件目录 / 仓根 / .agents/skills）与首段目录
+ * 存在性检查都在这里镜像，但**存在性一律按仓内已入库判**：门禁要回答的是
+ * 「这台机器没有那个文件时，check-dead-refs 会不会判它死引用」，答的是仓内事实，
+ * 不是本机磁盘快照。
  */
-export function judgeDeadRef(root, token, fileRel, kind, ctxBases) {
+export function judgeDeadRef(root, token, fileRel, kind, ctxBases, locator = diskLocator(root)) {
   if (!token) return { judged: false, alive: false, reason: "空 token" };
   if (isExcludedToken(token)) return { judged: false, alive: false, reason: "is_excluded_token 排除（非本仓路径形态）" };
   if (kind === "TICK") {
@@ -347,7 +424,8 @@ export function judgeDeadRef(root, token, fileRel, kind, ctxBases) {
     }
     const first = token.slice(0, token.indexOf("/"));
     const ctx = contextRootOf(fileRel);
-    if (!isDirectory(join(root, ctx, first))) {
+    // check-dead-refs.sh: `[ -d "$ctx/$first" ]`——同形，但按仓内已入库判
+    if (!locator.hasDir(ctx === "." ? first : `${ctx}/${first}`)) {
       return { judged: false, alive: false, reason: `首段 ${first} 不是上下文根 ${ctx} 下已存在的目录` };
     }
   }
@@ -355,9 +433,9 @@ export function judgeDeadRef(root, token, fileRel, kind, ctxBases) {
     return { judged: false, alive: false, reason: "链接目标不像路径" };
   }
   const dir = dirname(fileRel) === "." ? "." : dirname(fileRel);
-  if (existsSync(join(root, dir, token))) return { judged: true, alive: true, reason: `相对文件目录可定位（${dir}/${token}）` };
-  if (existsSync(join(root, token))) return { judged: true, alive: true, reason: `仓根可定位（${token}）` };
-  if (existsSync(join(root, ".agents", "skills", token))) return { judged: true, alive: true, reason: `.agents/skills/${token} 可定位` };
+  if (locator.hasPath(relOf(root, join(root, dir, token)))) return { judged: true, alive: true, reason: `相对文件目录可定位（${dir}/${token}）` };
+  if (locator.hasPath(relOf(root, join(root, token)))) return { judged: true, alive: true, reason: `仓根可定位（${token}）` };
+  if (locator.hasPath(relOf(root, join(root, ".agents", "skills", token)))) return { judged: true, alive: true, reason: `.agents/skills/${token} 可定位` };
   if (kind === "TICK") {
     const base = token.slice(token.lastIndexOf("/") + 1);
     if (ctxBases && ctxBases.has(base)) return { judged: true, alive: true, reason: `git 里存在同名路径（${base}）` };
@@ -397,6 +475,10 @@ export function checkRegistry(root, opts = {}) {
   const scanFiles = tracked ? worktree.filter((f) => tracked.has(f.rel)) : worktree;
   const standards = readStandards(root);
   const ctxBases = trackedBasenames(root);
+  // 例外必要性探针的定位口径：仓内已入库（git ls-files），不看本机磁盘——
+  // 否则「这台机器有没有那个本机生成的文件」会改写门禁结论（假红 / 假绿）。
+  // 不在 git 仓内时退化为磁盘口径（夹具目录没有 .git）。
+  const locator = repoLocator(root) || diskLocator(root);
 
   for (const e of entries) {
     // ── 判据 1：三段注释（登记原因 / 命中情况 / 出处）齐全 ──
@@ -434,15 +516,16 @@ export function checkRegistry(root, opts = {}) {
       }
     } else if (e.kind === "dead-refs") {
       // ── 判据 4：豁免是否仍然承重（check-dead-refs 还会不会命中它）──
-      const refs = deadRefReferences(root, worktree, standards, e.token, ctxBases);
+      const refs = deadRefReferences(root, worktree, standards, e.token, ctxBases, locator);
       if (refs.total === 0) {
         push("exc.dead-refs", e.line,
           `豁免无效：except-dead-refs: ${e.token} 在被扫描的规则文件里已无该路径型引用（check-dead-refs 不会再命中它）——删掉该行`);
       } else {
         const alive = refs.alive[0];
         if (alive) {
+          const where = locator.kind === "repo" ? "仓内已入库内容" : "本机磁盘（非 git 仓内的退化口径）";
           push("exc.dead-refs", e.line,
-            `豁免无效：except-dead-refs: ${e.token} 在仓内可定位（${alive.reason}）——check-dead-refs 不会判它死引用，豁免用不上`);
+            `豁免无效：except-dead-refs: ${e.token} 在${where}里可定位（${alive.reason}）——check-dead-refs 不会判它死引用，豁免用不上`);
         }
         if (e.claimed.occurrences > refs.total) {
           push("exc.drift", e.line,
@@ -494,7 +577,7 @@ export function checkRegistry(root, opts = {}) {
   for (const e of entries) {
     if (e.kind !== "rename-sync") continue;
     if (!isExcludedToken(e.token) && (e.token.includes("/") || e.token.includes("."))) {
-      const refs = deadRefReferences(root, worktree, standards, e.token, ctxBases);
+      const refs = deadRefReferences(root, worktree, standards, e.token, ctxBases, locator);
       if (refs.total > 0) {
         push("exc.cross-form", e.line,
           `跨形态漏网：except-rename-sync: ${e.token} 同时是路径型 token，被 check-dead-refs.sh 的例外集合一并收走（${refs.total} 处引用）——死引用检查被静默压掉`);
@@ -521,7 +604,7 @@ function readStandards(root) {
  *     只在 link_globs 里的文件仅判 markdown 链接（且须 scan_markdown_links=1）；
  *   - 整行豁免（skip_line）只作用于反引号 token，不作用于 markdown 链接目标。
  */
-export function deadRefReferences(root, files, standards, token, ctxBases) {
+export function deadRefReferences(root, files, standards, token, ctxBases, locator = diskLocator(root)) {
   const dead = standards.dead_refs || {};
   const scanLinks = dead.scan_markdown_links !== false;
   const linkFiles = new Set(matchGlobs(root, dead.link_globs || []));
@@ -545,7 +628,7 @@ export function deadRefReferences(root, files, standards, token, ctxBases) {
       if (ref.kind === "LINK" && !scanLink) continue;
       // 整行豁免只作用于反引号 token（bash 闸门 B：markdown 链接目标不受豁免）
       if (ref.kind === "TICK" && SKIP_LINE_RE.test(lines[ref.line - 1] || "")) continue;
-      const verdict = judgeDeadRef(root, token, rel, ref.kind, ctxBases);
+      const verdict = judgeDeadRef(root, token, rel, ref.kind, ctxBases, locator);
       if (!verdict.judged) continue;
       total++;
       seenFiles.add(rel);
