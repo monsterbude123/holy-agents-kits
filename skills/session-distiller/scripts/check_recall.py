@@ -11,13 +11,16 @@
 子 agent 的过程默认被丢掉（主 agent 只看见回报），而漏蒸没有任何机制会暴露。
 本脚本把「召回」变成可执行的判据：
 
-  J1 三数对账：派发数 = 回报数 = 蒸馏落库数（dispatch_id 去重计数），任一不等 ⇒ 非零退出；
+  J1 三数对账（对账域 = **成熟行**：status=done ∪ 已有可读回报）：成熟派发数 = 回报数 = 成熟落库数
+      （dispatch_id 去重计数），任一不等 ⇒ 非零退出；在跑的派工（dispatched/linked 且尚无回报）
+      归「尚未回报」（not_yet_reported），不进三数、不判红（协调者裁决 2026-12-27：worker 还在跑
+      或还没回报，台账本来就没有回报行，判「漏蒸」是假红）；
   J2 每个 done 的 report_path 存在且可读（落点约定 `.local/subagent-reports/<dispatchId>.md`）；
   J3 每份回报含固定 7 段，第 3 段「证据」与第 5 段「踩坑账」非空（防应付性汇报）、
       第 5 段**逐条**含「当时以为/实际是/教训是」三要素、第 1 段逐字复述台账里的 done_means；
-  J4 每个派工在裁决表里 ≥1 行（有回报却没落库 = 漏蒸）；
+  J4 每个**成熟行**派工在裁决表里 ≥1 行（有回报却没落库 = 漏蒸；在跑行还没落库是正常的，不判）；
   J5 台账每行是合法 JSON、必填字段齐、status 合法；
-  J6 台账里仍是 dispatched（未链接）的派工被点名；
+  J6 台账里仍是 dispatched（未链接）的派工被点名（可见面；在跑未回报归 not_yet_reported，不判红）；
   J7 台账与编排器事实源**双向差集**：编排器有台账无 = 派工未记账；台账有编排器无 = 漂移；
   J8 裁决表来源列里每一个 `子代理:<dispatch_id>` 都必须 ∈ 派发集合（来源锚零缺失门禁）；
   J9 链接后的派工必须带召回把手（status ∈ {linked,done} ⇒ orca_session_id 非空）——**台账侧硬判据**；
@@ -26,8 +29,9 @@
       查不到的记进 unverified_session（点名，不静默）。
   J10 转录召回截断：worker-read 的 warnings 里有截断信号（Older/Oversized）⇒ 该派工的转录
       召回不完整 ⇒ 判红，**除非**裁决表里显式标注了该 id 的「仅取到尾部 N 条」。
-  J12 「有回报但没落库」= **有回报** ∧ **没落库**（严格）：「既没回报也没落库」的派工只由
-      「缺回报的派工」与 J4 点名 ⇒ 同一条 dispatch 不许被两条语义相反的消息同时点名
+  J12 「有回报但没落库」= **有回报** ∧ **没落库**（严格）：「既没回报也没落库」的 **done** 派工只由
+      「缺回报的派工」与 J4 点名（在跑的 dispatched/linked 行归 not_yet_reported，不判红——
+      协调者裁决 2026-12-27）⇒ 同一条 dispatch 不许被两条语义相反的消息同时点名
       （文案说「有回报」就必须是 reported − distilled，不能是 dispatch − distilled）。
   J13 域判定与会话回收（D1/D3，第十四封口径）：
       D1 三档（out_of_scope_pre_mechanism / in_domain / undetermined）——**只有 LB 能证明在域内**；
@@ -38,7 +42,7 @@
   J15 语料存在性（D8）：台账行带 workspace ⇒ 按工作区 join 宿主语料库；命中 = 有语料
       （进 recalled_corpus）；**不命中 ⇒ 判红并点名**（子代理的活儿没留下语料 ⇒ 召不回来），
       两个例外**不判红**：① 库被轮转/重建（台账行记的语料会话创建时刻早于库里最早可用时刻）
-      ⇒ unavailable；② 派工刚发生（status=dispatched 且在宽限窗口内）⇒ pending。
+      ⇒ unavailable；② 派工刚发生（status=dispatched 且在宽限窗口内，默认 1440 分钟）⇒ pending。
 
 **为什么台账不是唯一事实源**：台账是主 agent 手写的——台账漏写一行 ⇒ 那个派工完全不在对账
 视野里 ⇒ 漏蒸不可检出（洞只是从 A 挪到 B）。所以本脚本另取一路独立输入：**编排器的派发集合**
@@ -53,7 +57,8 @@
 I/O 契约：stdout 只输出一行 JSON
 {ok, dispatched, reported, distilled, recalled_corpus, recalled_session, linked,
  transcript_recalled, transcript_unreadable, transcript_truncated, rows_by_dispatch,
- main_agent_rows, pending_dispatch, orchestrator, agent_list, worker_read, out_of_scope,
+ main_agent_rows, pending_dispatch, not_yet_reported, orchestrator, agent_list,
+ worker_read, out_of_scope,
  unverified_session, threshold, threshold_source, scope_by_dispatch, dispatch_facts_status,
  dispatch_facts_count, dispatch_facts_conflicts, dispatch_facts_only, session_evicted,
  unverifiable_host, corpus_status, corpus_missing_detail, corpus_unavailable, corpus_pending,
@@ -1253,7 +1258,7 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
     #   join 不到 ⇒ **判红并点名**（子代理的活儿没留下语料 ⇒ 召不回来）。
     # 两个例外**不判红**（只记可见结论）：
     #   ① 库被轮转/重建：台账行自称的语料会话创建时刻**早于**库里最早可用时刻 ⇒ `unavailable`；
-    #   ② 派工刚发生：`status == dispatched` 且还在宽限窗口内 ⇒ `pending`（语料可能还没落库）。
+    #   ② 派工刚发生：`status == dispatched` 且还在宽限窗口内（默认 1440 分钟）⇒ `pending`（语料可能还没落库）。
     # 另外两道「宁可不红，不许假红」的闸：
     #   · 域判定 `undetermined`（连 LB 都查不到 ⇒ 连是不是本机制的派工都不知道）⇒ 只记可见结论；
     #   · 不在被检查的这一个台账文件里（别的会话的派工）⇒ 只记可见结论（D4 取数域一致）。
@@ -1477,16 +1482,28 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
         problems.append("派工 %s 的转录召回被截断（worker-read 有截断信号）——"
                         "须在裁决表里显式标注「仅取到尾部 N 条」，否则不许判绿" % did)
 
-    # J1 三数对账
-    if not (dispatched == len(reported_ids) == distilled):
-        problems.append("三数对账不平：派发数 %d ≠ 回报数 %d ≠ 落库数 %d" %
-                        (dispatched, len(reported_ids), distilled))
-        missing_report = sorted(ledger_ids - reported_ids)
+    # J1 三数对账（对账域 = **成熟行**，协调者裁决 2026-12-27）：
+    #   成熟行 = status=done ∪ 已有可读回报（reported_ids）；在跑的派工（dispatched/linked
+    #   且尚无回报）台账里本来就没有回报行 ⇒ 判「漏蒸/缺回报」是假红 ⇒ 归「尚未回报」
+    #   （not_yet_reported 可见字段），不进三数、不判红。
+    not_yet_reported = sorted(
+        did for did in ledger_ids - reported_ids
+        if str(ledger_active[did].get("status") or "") != "done")
+    matured_ids = ledger_ids - set(not_yet_reported)
+    matured_distilled = anchors_ids & matured_ids
+    if not (len(matured_ids) == len(reported_ids) == len(matured_distilled)):
+        problems.append("三数对账不平（成熟行）：派发数 %d ≠ 回报数 %d ≠ 落库数 %d" %
+                        (len(matured_ids), len(reported_ids), len(matured_distilled)))
+        # 「缺回报」只判 done 行（协调者裁决 2026-12-27）：status=done 却既没有回报列、
+        # 也没有对应报告文件 ⇒ 真缺回报；dispatched/linked 未回报归 not_yet_reported。
+        missing_report = sorted(
+            did for did in ledger_ids - reported_ids
+            if str(ledger_active[did].get("status") or "") == "done")
         # 「有回报但没落库」= **有回报** ∧ **没落库**（严格，J12）：
         #   集合必须是 reported_ids − distilled_ids。若写成 dispatch_set − distilled_ids，
         #   「既没回报也没落库」的派工会同时出现在「缺回报」与「有回报但没落库」两条
         #   **语义相反**的消息里（文案说有回报，实际没有）⇒ 自相矛盾。
-        #   「既没回报也没落库」的那些由「缺回报的派工」与 J4（裁决表里没有任何来源行）覆盖。
+        #   「既没回报也没落库」的 done 行由「缺回报的派工」与 J4（裁决表里没有任何来源行）覆盖。
         missing_landing = sorted(reported_ids - distilled_ids)
         # 锚指向**已知派工集合之外**的 id（幽灵锚）：D4 之后落库数只算台账里的派工，
         # 所以这条要按「锚的全体」算，否则幽灵锚会被 D4 顺手抹掉。
@@ -1498,14 +1515,16 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
         if extra_landing:
             problems.append("落库数里有台账之外的 dispatch_id：%s" % "、".join(extra_landing))
 
-    # J4 每个派工在裁决表里 ≥1 行（有回报却没落库 = 漏蒸）
+    # J4 每个**成熟行**派工在裁决表里 ≥1 行（有回报却没落库 = 漏蒸）
     #   D4：只针对**被检查的这个台账文件**里的派工（别的会话的派工没有来源行是正常的）
-    for did in sorted(ledger_ids):
+    #   协调者裁决 2026-12-27：只判成熟行；在跑行（not_yet_reported）还没落库是正常的，不判。
+    for did in sorted(matured_ids):
         if did not in distilled_ids:
             problems.append("派工 %s 在裁决表里没有任何来源行（漏蒸）" % did)
 
-    # J6 未回报/未链接的派工被点名（不单独判死，三数对账已覆盖）
-    # pending = 还没回报；unlinked = 召回链还没接上（没到 linked 态，或缺 orca_session_id）
+    # J6 未回报/未链接的派工被点名（**可见面**，本身不判死）：
+    #   pending = 还没回报（在跑的归 not_yet_reported，不判红）；
+    #   unlinked = 召回链还没接上（没到 linked 态，或缺 orca_session_id）
     pending = sorted(d for d, e in ledger_active.items() if e.get("status") == "dispatched")
     unlinked = sorted(d for d, e in ledger_active.items()
                       if e.get("status") == "dispatched"
@@ -1523,6 +1542,8 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
         "rows_by_dispatch": rows_by,
         "main_agent_rows": main_rows,
         "pending_dispatch": pending,
+        # 在跑还没回报的派工（协调者裁决 2026-12-27）：可见、不判红、不进三数
+        "not_yet_reported": not_yet_reported,
         "unlinked_dispatch": unlinked,
         "orchestrator": orch.status,
         "orchestrator_scope": orch.scope_source,
@@ -1800,15 +1821,25 @@ def selftest() -> None:
     expect(not r["ok"], "坏台账应判不通过")
     expect(any("合法 JSON" in p or "缺必填字段" in p for p in r["problems"]), "应点名台账格式问题")
 
-    # ⑦ 红：派工还没回报（status=dispatched）⇒ 三数不平 + 被点名
+    # ⑦ 绿：派工还没回报（status=dispatched）⇒ 归「尚未回报」（not_yet_reported），
+    #     不进三数、不判红（协调者裁决 2026-12-27：worker 还在跑/还没回报，
+    #     台账本来就没有回报行，判「缺回报/漏蒸」是假红）。
+    #     夹具注意：orch 必须用 unavailable 形态（全量夹具 scope_source=bound，
+    #     ctx_pending 不在 known 里 ⇒ 会假红「台账与事实源漂移」）；warden 只盖
+    #     ctx_pending（全量 warden 的锚不属于派发集合 ⇒ 会假红 J8 来源锚）。
     pending_ledger = _write(tmp / "pending.jsonl", json.dumps({
         "dispatch_id": "ctx_pending", "task_id": "task_p", "agent": "builder",
         "worktree": "wt-demo", "task_brief": "做一件小事", "done_means": "做完",
         "started_at": "2026-12-26T10:00:00+08:00", "status": "dispatched",
     }, ensure_ascii=False) + "\n")
-    r = check(pending_ledger, warden, orch, agent_ids, agent_status)
-    expect(not r["ok"], "未回报的派工应判不通过")
-    expect(r["pending_dispatch"] == ["ctx_pending"], "未回报派工应被点名")
+    pending_warden = _write(tmp / "warden-pending.md", WARDEN_TEMPLATE.format(did="ctx_pending"))
+    r = check(pending_ledger, pending_warden,
+              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable")
+    expect(r["ok"], "未回报的在跑派工应判绿（裁决 2026-12-27），实际 problems=%s" % r["problems"])
+    expect(r["pending_dispatch"] == ["ctx_pending"], "未回报派工应被点名（可见面）")
+    expect(r["not_yet_reported"] == ["ctx_pending"], "在跑未回报应归 not_yet_reported")
+    expect(not any("缺回报" in p for p in r["problems"]),
+           "未回报派工不许判「缺回报」（裁决 3），实际=%s" % r["problems"])
 
     # ⑦b 红：落库数对不上号（总数相等但换了 dispatch_id）⇒ J4 + J8 抓
     swapped_warden = _write(tmp / "warden-swapped.md", (WARDEN_TEMPLATE.format(did=ids[0])
@@ -2117,14 +2148,21 @@ def selftest() -> None:
     expect(json.loads(wr_one.stdout.strip().splitlines()[-1])["transcript_recalled"] == 1,
            "单条形态的 transcript_recalled 应为 1")
 
-    # ⑲ 缺陷 1 判定用例 + 源码哨兵（变异注入防线）
-    #     一个「既没回报也没落库」的派工，只该出现在「缺回报」+ J4（裁决表里没有来源行）里，
-    #     **绝不**出现在「有回报但没落库」里——那是两句语义相反的话（文案说有回报，实际没有）。
+    # ⑲ 裁决 3 判定用例 + 源码哨兵（变异注入防线）
+    #     协调者裁决 2026-12-27：「缺回报」只判 **done** 行——status=done 却既没有回报列、
+    #     也没有对应报告文件 ⇒ 真缺回报（判红 + J4 点名），但**绝不**出现在「有回报但没落库」里
+    #     （那是语义相反的话）；dispatched/linked 未回报 ⇒ 归 not_yet_reported（判绿、可见），
+    #     不判漏蒸。旧夹具拿 dispatched 行判「缺回报」红——那正是裁决要消灭的假红。
     judge_id = "ctx_judge001"
+    # 红侧：done 行 + 报告文件不存在 ⇒ 缺回报 + J4 点名（task_001 = _orch_payload 按
+    # did[-3:] 推导的 taskId，必须对齐，否则先撞「task_id 不一致」那条）
     judge_ledger = _write(tmp / "judge.jsonl", json.dumps({
         "dispatch_id": judge_id, "task_id": "task_001", "agent": "builder",
         "worktree": "wt-demo", "task_brief": "做一件小事", "done_means": "做完",
-        "started_at": "2026-12-26T10:00:00+08:00", "status": "dispatched",
+        "started_at": "2026-12-26T10:00:00+08:00", "ended_at": "2026-12-26T10:20:00+08:00",
+        "status": "done", "report_path": "reports/task-%s.md" % judge_id,
+        "outcome": "succeeded", "orca_session_id": session_id_for(judge_id),
+        "workspace": "wt-demo", "linked_at": "2026-12-26T10:05:00+08:00",
     }, ensure_ascii=False) + "\n")
     judge_warden = _write(tmp / "judge-warden.md",
                           "| 工作簇 | 主题指纹（一句话） | 裁决 | 本次是否用过 | 去向 / 跳过理由 | 来源 |\n"
@@ -2132,7 +2170,7 @@ def selftest() -> None:
                           "| 台账格式 | 两阶段台账怎么写 | 提炼 | 用过 | 进 Step 2 | 主 agent |\n")
     r = check(judge_ledger, judge_warden, parse_orchestrator(_orch_payload([judge_id])),
               set(), "unavailable")
-    expect(not r["ok"], "既没回报也没落库的派工应判不通过")
+    expect(not r["ok"], "done 却缺回报的派工应判不通过")
     expect(any("缺回报的派工" in p and judge_id in p for p in r["problems"]),
            "该派工必须出现在「缺回报的派工」里，实际=%s" % r["problems"])
     expect(any("在裁决表里没有任何来源行" in p and judge_id in p for p in r["problems"]),
@@ -2141,6 +2179,17 @@ def selftest() -> None:
            "「既没回报也没落库」的派工不许出现在「有回报但没落库」里（语义相反），实际=%s" % r["problems"])
     expect(not any("有回报但没落库" in p for p in r["problems"]),
            "一个回报都没有时不该出现「有回报但没落库」这条消息，实际=%s" % r["problems"])
+    # 绿侧对照：同一行改成 dispatched（去掉回报/链接列）⇒ 尚未回报，判绿 + 归 not_yet_reported
+    judge_ctrl_ledger = _write(tmp / "judge-ctrl.jsonl", json.dumps({
+        "dispatch_id": judge_id, "task_id": "task_001", "agent": "builder",
+        "worktree": "wt-demo", "task_brief": "做一件小事", "done_means": "做完",
+        "started_at": "2026-12-26T10:00:00+08:00", "status": "dispatched",
+    }, ensure_ascii=False) + "\n")
+    r_nyd = check(judge_ctrl_ledger, judge_warden,
+                  parse_orchestrator(_orch_payload([judge_id])), set(), "unavailable")
+    expect(r_nyd["ok"], "dispatched 未回报的派工应判绿（裁决 3），实际 problems=%s" % r_nyd["problems"])
+    expect(r_nyd["not_yet_reported"] == [judge_id],
+           "未回报的 dispatched 行应归 not_yet_reported，实际=%s" % r_nyd["not_yet_reported"])
     # 对照组：有回报但没落库 ⇒ **该**出现在「有回报但没落库」里（判据不许被改瞎）
     r_ctrl = check(ledger, short_warden, orch, agent_ids, agent_status)
     expect(any("有回报但没落库" in p for p in r_ctrl["problems"]),
@@ -2321,15 +2370,18 @@ def selftest() -> None:
     # ㉔ D8 语料存在性（第十四封 D8 / 判据 J15）：
     #     台账行带 workspace 却 join 不到语料会话 ⇒ 判红并点名；
     #     两个例外不判红：① 库被轮转/重建（自称的语料会话创建时刻早于库里最早可用时刻）
-    #     ⇒ unavailable；② 派工刚发生（status=dispatched 且在宽限窗口内）⇒ pending。
+    #     ⇒ unavailable；② 派工刚发生（status=dispatched 且在宽限窗口内，默认 1440 分钟）
+    #     ⇒ pending。窗口两侧各有边界用例（⑥ 窗口内 1439 分钟 ⇒ pending 全绿；
+    #     ⑦ 窗口外 1441 分钟 ⇒ missing 判红）——窗口值被人改成任意数都躲不过这两条。
     #     再加两道「宁可不红」：域判定 unknown ⇒ 只记可见结论；不在被检查的台账里 ⇒ 只记可见结论。
     def _corpus_row(did: str, status: str = "linked",
-                    created: str = "2026-12-26T10:00:00+08:00") -> str:
+                    created: str = "2026-12-26T10:00:00+08:00",
+                    started: str = "2026-12-26T10:00:00+08:00") -> str:
         row = {
             "dispatch_id": did, "task_id": "task_" + did[-3:], "agent": "builder",
             "worktree": "wt-demo", "task_brief": "做一件小事",
             "done_means": "跑通 check_recall.py --self-test 并贴出输出",
-            "started_at": "2026-12-26T10:00:00+08:00", "status": status,
+            "started_at": started, "status": status,
             "orca_session_id": session_id_for(did), "workspace": "wt-miss",
             "linked_at": "2026-12-26T10:05:00+08:00",
         }
@@ -2362,6 +2414,9 @@ def selftest() -> None:
            "库被轮转/重建时不该判红（unavailable），实际=%s" % r["problems"])
     expect(r["corpus_unavailable"] == ["ctx_corp002"],
            "轮转/重建应记进 corpus_unavailable，实际=%s" % r["corpus_unavailable"])
+    # 裁决 3 的 linked 侧：linked 未回报 ⇒ 归 not_yet_reported（可见、不判红、不进三数）
+    expect(r["not_yet_reported"] == ["ctx_corp002"],
+           "linked 未回报的行应归 not_yet_reported，实际=%s" % r["not_yet_reported"])
     # ③ 不红：派工刚发生（status=dispatched 且在宽限窗口内）⇒ pending
     led_pend = _write(tmp / "corpus-pend.jsonl", _corpus_row("ctx_corp003", status="dispatched"))
     now_fixed = parse_instant("2026-12-26T10:00:00+08:00")
@@ -2399,15 +2454,53 @@ def selftest() -> None:
               corpus_earliest="2026-12-05T00:00:00+00:00")
     expect(not any("ctx_other999" in p for p in r["problems"]),
            "别的会话的派工不该由本台账判红，实际=%s" % r["problems"])
+    # ⑥ 窗口内侧边界（裁决 2：1440 分钟写明 + 两侧用例）：started 距 now 恰好 1439 分钟
+    #    （< 1440）⇒ 仍在宽限窗口 ⇒ pending，全绿。窗口常量被人改小（如 10 分钟）⇒ 这条红。
+    led_win_in = _write(tmp / "corpus-win-in.jsonl",
+                        _corpus_row("ctx_corp005", status="dispatched",
+                                    started="2026-12-25T10:01:00+08:00"))
+    r = check(led_win_in, _write(tmp / "warden-c6.md", WARDEN_TEMPLATE.format(did="ctx_corp005")),
+              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable",
+              mechanism_since="2026-12-01T00:00:00+00:00",
+              corpus_missing={"ctx_corp005": {"workspace": "wt-miss",
+                                              "expected_at": "2026-12-26T10:00:00+08:00"}},
+              corpus_earliest="2026-12-05T00:00:00+00:00",
+              now_epoch=now_fixed)
+    expect(r["ok"], "窗口内（1439 分钟 < 1440）的 dispatched 应全绿，实际 problems=%s" % r["problems"])
+    expect(r["corpus_pending"] == ["ctx_corp005"],
+           "窗口内应记 corpus_pending，实际=%s" % r["corpus_pending"])
+    expect(r["not_yet_reported"] == ["ctx_corp005"],
+           "窗口内未回报应归 not_yet_reported，实际=%s" % r["not_yet_reported"])
+    # ⑦ 窗口外侧边界：started 距 now 恰好 1441 分钟（> 1440）⇒ 超出宽限 ⇒ missing 判红。
+    #    窗口常量被人改大（如 99999 分钟）⇒ 这条绿 = 窗口形同虚设，被抓住。
+    led_win_out = _write(tmp / "corpus-win-out.jsonl",
+                         _corpus_row("ctx_corp006", status="dispatched",
+                                     started="2026-12-25T09:59:00+08:00"))
+    r = check(led_win_out, _write(tmp / "warden-c7.md", WARDEN_TEMPLATE.format(did="ctx_corp006")),
+              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable",
+              mechanism_since="2026-12-01T00:00:00+00:00",
+              corpus_missing={"ctx_corp006": {"workspace": "wt-miss",
+                                              "expected_at": "2026-12-26T10:00:00+08:00"}},
+              corpus_earliest="2026-12-05T00:00:00+00:00",
+              now_epoch=now_fixed)
+    expect(not r["ok"], "窗口外（1441 分钟 > 1440）应判红，实际 problems=%s" % r["problems"])
+    expect(any("join 不到会话" in p and "ctx_corp006" in p for p in r["problems"]),
+           "窗口外 join 不到语料应判红并点名，实际=%s" % r["problems"])
+    expect(any(d.get("dispatch_id") == "ctx_corp006" and d.get("verdict") == "missing"
+               for d in r["corpus_missing_detail"]),
+           "窗口外应留 missing 判定记录，实际=%s" % r["corpus_missing_detail"])
+    expect("ctx_corp006" not in r["corpus_pending"],
+           "窗口外不该进 corpus_pending，实际=%s" % r["corpus_pending"])
 
     if problems:
         print("check_recall 自检失败：", file=sys.stderr)
         for p in problems:
             print("  ✗ " + p, file=sys.stderr)
         sys.exit(1)
-    print("check_recall 自检：三数对账 + 编排器双向差集 + 来源锚 + 踩坑账逐条三要素 + "
+    print("check_recall 自检：三数对账（成熟行域）+ 尚未回报不判红 + 编排器双向差集 + 来源锚 + "
+          "踩坑账逐条三要素 + "
           "回报契约 + 漏蒸点名 + 台账格式 + CLI 先红后绿 + 「有回报但没落库」语义闸 + "
-          "D1 三档/D3 四条/D4 取数域/D8 语料存在性 + 派工事实三形态 + "
+          "D1 三档/D3 四条/D4 取数域/D8 语料存在性（1440 分钟窗口两侧边界）+ 派工事实三形态 + "
           "防串号（串号 + 落点不带 id） + "
           "绿基线③（仓内自造夹具）全过")
     sys.exit(0)
