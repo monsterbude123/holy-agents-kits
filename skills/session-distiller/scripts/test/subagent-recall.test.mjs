@@ -335,11 +335,43 @@ test('召回契约：--dispatch-facts 是补充（不改派工集合）+ 三形�
   assert.ok(text.includes('corpus_session_created_at'), '缺 lb/ub 别名说明');
 });
 
+// 语料 join 的口径哨兵：**两半都要在**——
+//   ① 「语料 join 是**只读**的」（不改库）；
+//   ② 「唯一**影响退出码」+ D8（join 的结果在**唯一**一处影响退出码 = 语料存在性 J15）。
+// 为什么拆成两半断言：旧文案「永远不影响退出码」是错的（语料存在性确实影响退出码），
+// 但新文案也不能只留后半句——只留「唯一影响退出码」而不留「只读」，就等于允许探测方改库。
+// 两半任一被删 ⇒ 下面那条用例必须翻红（恒绿防护见文件头）。
+function assertJoinWording(text) {
+  assert.ok(text.includes('语料 join 是**只读**的'), '缺「语料 join 是**只读**的」的口径');
+  assert.ok(text.includes('唯一**影响退出码'), '缺「唯一影响退出码的地方是 D8」的口径');
+  assert.ok(text.includes('D8'), '缺 D8（语料存在性）的口径');
+}
+
 test('召回契约：语料 join 的键与取法（工作区去 `::` + 多会话取第一个有正文的）', () => {
   const text = read('skills/session-distiller/references/subagent-recall.md');
   assert.ok(text.includes('sessions_by_workspace'), '缺语料 join API 说明');
   assert.ok(text.includes('session_created_at'), '缺「按 session id 查创建时刻」API 说明');
   assert.ok(text.includes('::'), '缺「join 键 = workspace 去掉 :: 之后那半」的说明');
   assert.ok(text.includes('parts_count > 0'), '缺「多会话取第一个有正文的」的取法');
-  assert.ok(text.includes('永远不影响退出码'), '缺「语料 join 只读、不影响退出码」的口径');
+  assertJoinWording(text);
+});
+
+test('变异注入自证：把正文那两半各改掉一次 ⇒ 上面那条哨兵必须翻红（不许恒绿）', () => {
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  // 变异一：删掉「只读」那半
+  const mutatedReadonly = text.replace('语料 join 是**只读**的', '语料 join 是随便的');
+  assert.notEqual(mutatedReadonly, text, '变异没生效（正文已不含「语料 join 是**只读**的」）');
+  assert.throws(
+    () => assertJoinWording(mutatedReadonly),
+    /只读/,
+    '删掉「只读」那半时哨兵必须翻红',
+  );
+  // 变异二：把「唯一影响退出码」改成「完全不影响退出码」
+  const mutatedExit = text.replace('唯一**影响退出码', '完全不影响退出码');
+  assert.notEqual(mutatedExit, text, '变异没生效（正文已不含「唯一**影响退出码」）');
+  assert.throws(
+    () => assertJoinWording(mutatedExit),
+    /唯一/,
+    '改掉「唯一影响退出码」那半时哨兵必须翻红',
+  );
 });

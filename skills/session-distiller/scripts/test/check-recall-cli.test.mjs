@@ -384,17 +384,65 @@ test('红：派工未回报 ⇒ 被点名', () => {
   assert.deepEqual(r.payload.pending_dispatch, ['ctx_pending']);
 });
 
-test('红：编排器有、台账无 ⇒ 「派工未记账」被点名', () => {
+test('红：编排器有、台账无 + 在域内 + 已收尾 ⇒ 「派工未记账」被点名', () => {
   mustHaveScript();
   const fx = buildFixtures();
-  // 编排器（事实源）多派了一个工，台账没记 ⇒ 漏蒸不可检出 ⇒ 必须红
+  // 编排器（事实源）多派了一个工，台账没记 ⇒ 漏蒸不可检出 ⇒ 必须红。
+  // 判红要三道闸同时成立（第十四封 D1 + J13）：在域内（LB ≥ T）∧ 已收尾 ∧ 属于本 run。
+  // 夹具的 T = 台账 min(started_at) = 2026-12-26T10:00:00+08:00 ⇒ LB 取 11:00（≥ T）。
   writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, ['ctx_extra999'])), 'utf8');
-  const r = runFixture(fx);
+  const facts = join(fx.root, 'facts.json');
+  writeFileSync(facts, JSON.stringify({
+    ctx_extra999: { lb: '2026-12-26T11:00:00+08:00', ub: '2026-12-26T12:00:00+08:00' },
+  }), 'utf8');
+  const r = runFixture(fx, { dispatchFacts: facts });
   assert.notEqual(r.code, 0, '派工未记账必须非零退出');
   assert.ok(
     r.payload.problems.some((p) => p.includes('派工未记账') && p.includes('ctx_extra999')),
     `应点名派工未记账 ctx_extra999，实际：${JSON.stringify(r.payload.problems)}`
   );
+});
+
+test('绿：编排器有、台账无但域判定 unknown ⇒ 不判红，但必须可见（unaccounted_deferred）', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, ['ctx_extra999'])), 'utf8');
+  const r = runFixture(fx);
+  assert.equal(r.code, 0, `域判定 unknown 时不该判红：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('派工未记账')),
+    `域判定 unknown 时不该出现「派工未记账」：${JSON.stringify(r.payload.problems)}`
+  );
+  const deferred = (r.payload.unaccounted_deferred || []).find(
+    (d) => d.dispatch_id === 'ctx_extra999'
+  );
+  assert.ok(deferred, '未判红的差集必须可见（unaccounted_deferred），不许静默消失');
+  assert.equal(deferred.in_domain, false, '域判定 unknown ⇒ in_domain 闸没过');
+});
+
+test('绿：D4 取数域 —— 别的会话的派工（编排器有、台账无）不许进三数、不许判漏蒸/缺回报', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, ['ctx_extra999'])), 'utf8');
+  const r = runFixture(fx);
+  assert.equal(r.code, 0, `别的会话的派工不该让本台账判红：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('ctx_extra999')),
+    `别的会话的派工不许出现在本台账的判词里：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.equal(r.payload.dispatched, 2);
+  assert.equal(r.payload.reported, 2);
+  assert.equal(r.payload.distilled, 2);
+});
+
+test('绿：D4 —— 编排器多出来的派工不许把派发数带上去（三数只从被检查的台账算）', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, ['ctx_extra999'])), 'utf8');
+  const r = runFixture(fx);
+  assert.equal(r.payload.dispatched, 2, `派发数只算被检查的台账（2），实际 ${r.payload.dispatched}`);
+  assert.equal(r.payload.reported, 2);
+  assert.equal(r.payload.distilled, 2);
 });
 
 test('显式豁免（--ignore-dispatch）⇒ 不红但要记进输出（不许无声消失）', () => {
@@ -455,6 +503,38 @@ test('绿：会话 id 不在当前枚举里 ⇒ 不判红，但必须点名到 u
   );
   assert.equal(r.payload.recalled_session, 0, '枚举查不到时 recalled_session（枚举命中数）应为 0');
   assert.equal(r.payload.recalled_corpus, 0, '没喂语料事实时 recalled_corpus（语料命中数）应为 0');
+});
+
+test('绿：D3 分支不崩 —— linked 行的会话不在枚举里 ⇒ 出 JSON 判定，不出 traceback', () => {
+  mustHaveScript();
+  const fx = buildFixtures([IDS[0]]);
+  // status=linked + 会话不在枚举里 = D3 本来就要判的那条分支。
+  // 之前 read_map 在 D3 段之后才绑定 ⇒ 走到这里直接 UnboundLocalError（脚本崩，不出判定）。
+  writeFileSync(
+    fx.ledger,
+    JSON.stringify(ledgerRow(IDS[0], {
+      status: 'linked',
+      orca_session_id: 'sess-evicted',
+      report_path: undefined,
+      ended_at: undefined,
+      outcome: undefined,
+    })) + '\n',
+    'utf8'
+  );
+  const r = runFixture(fx);
+  assert.ok(
+    !/Traceback|UnboundLocalError/.test(r.stderr),
+    `不该崩（traceback）：${r.stderr.slice(0, 400)}`
+  );
+  assert.ok(r.payload.problems, '脚本必须输出 JSON 判定（problems 段存在）');
+  assert.ok(
+    Object.prototype.hasOwnProperty.call(r.payload, 'session_evicted_detail'),
+    'D3 分支应留下判定记录（session_evicted_detail）'
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('会话被回收')),
+    `D3 四条未同时成立时不该判会话被回收，实际：${JSON.stringify(r.payload.problems)}`
+  );
 });
 
 test('红：回报路径串号（指向别的 dispatch 的回报）⇒ 防串号被点名', () => {

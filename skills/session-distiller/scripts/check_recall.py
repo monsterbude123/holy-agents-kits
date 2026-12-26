@@ -33,6 +33,12 @@
       D1 三档（out_of_scope_pre_mechanism / in_domain / undetermined）——**只有 LB 能证明在域内**；
       D3 四条（status==linked ∧ liveness==live ∧ truncated==false ∧ host 在 hostScope 内）
       ⇒ 会话在枚举里查不到**不等于**召回链断了：只有四条同时成立才判红。
+  J14 三数对账的取数域（D4）：派发/回报/落库三数只从**被检查的那一个台账文件**的 dispatch_ids 算；
+      别的会话的派工只出现在 D1/D2 的可见字段里（不进三数、不判漏蒸）。
+  J15 语料存在性（D8）：台账行带 workspace ⇒ 按工作区 join 宿主语料库；命中 = 有语料
+      （进 recalled_corpus）；**不命中 ⇒ 判红并点名**（子代理的活儿没留下语料 ⇒ 召不回来），
+      两个例外**不判红**：① 库被轮转/重建（台账行记的语料会话创建时刻早于库里最早可用时刻）
+      ⇒ unavailable；② 派工刚发生（status=dispatched 且在宽限窗口内）⇒ pending。
 
 **为什么台账不是唯一事实源**：台账是主 agent 手写的——台账漏写一行 ⇒ 那个派工完全不在对账
 视野里 ⇒ 漏蒸不可检出（洞只是从 A 挪到 B）。所以本脚本另取一路独立输入：**编排器的派发集合**
@@ -50,7 +56,8 @@ I/O 契约：stdout 只输出一行 JSON
  main_agent_rows, pending_dispatch, orchestrator, agent_list, worker_read, out_of_scope,
  unverified_session, threshold, threshold_source, scope_by_dispatch, dispatch_facts_status,
  dispatch_facts_count, dispatch_facts_conflicts, dispatch_facts_only, session_evicted,
- unverifiable_host, corpus_status, problems}；
+ unverifiable_host, corpus_status, corpus_missing_detail, corpus_unavailable, corpus_pending,
+ problems}；
 成功 0、失败 1；stdout 强制 UTF-8（Windows cp1252/gbk 直跑不崩）。
 --self-test：离线夹具回归（先红后绿：缺召回的夹具必须非零退出），不碰真实台账、不调外部命令。
 
@@ -70,6 +77,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -241,7 +249,8 @@ class OrchestratorView:
                  run_id: str = "", scope_source: str = "",
                  task_ids: dict[str, str] | None = None,
                  states: dict[str, dict] | None = None,
-                 pages: int = 0, page_cap_hit: bool = False) -> None:
+                 pages: int = 0, page_cap_hit: bool = False,
+                 run_scoped: bool = False) -> None:
         self.status = status
         self.reason = reason
         self.comparable = comparable if comparable is not None else set()
@@ -252,6 +261,9 @@ class OrchestratorView:
         self.states = states if states is not None else {}
         self.pages = pages
         self.page_cap_hit = page_cap_hit
+        # 可比集是否**按 run 收窄过**（scope=bound/flag 或按 --run 收窄）
+        # ⇒ 收窄过 ⇒ 可比集按构造就是本 run 的派工（「可归到本 run」直接成立）
+        self.run_scoped = run_scoped
 
     def state_of(self, dispatch_id: str) -> dict:
         return self.states.get(dispatch_id, {})
@@ -266,6 +278,43 @@ class OrchestratorView:
         if str(st.get("liveness") or "") == "exited":
             return True
         return str(st.get("state") or "") in ("succeeded", "stopped", "failed", "abandoned")
+
+
+def _checked_run_id(orch: OrchestratorView, entries: dict[str, dict]) -> str:
+    """被检查的这次 run 的 id（编排器 scope 的 run；没有 ⇒ 台账行里的 run_id）。"""
+    run = str(orch.run_id or "").strip()
+    if run:
+        return run
+    runs = {str(e.get("run_id") or "").strip() for e in entries.values()}
+    runs.discard("")
+    return runs.pop() if len(runs) == 1 else ""
+
+
+def _dispatch_run_id(dispatch_id: str, orch: OrchestratorView,
+                     show_map: dict[str, dict]) -> str:
+    """某个派工自己的 run id（事实 > worker-show > 空）。"""
+    st = orch.state_of(dispatch_id)
+    for key in ("run_id", "runId"):
+        val = str(st.get(key) or "").strip()
+        if val:
+            return val
+    return str((show_map.get(dispatch_id) or {}).get("runId") or "").strip()
+
+
+def _same_run(dispatch_id: str, orch: OrchestratorView, show_map: dict[str, dict],
+              checked_run: str) -> bool | None:
+    """该派工是否可归到被检查的这次 run（True/False/**None=未知**）。
+
+    · 可比集本来就按 run 收窄过（scope=bound/flag 或按 --run 收窄）⇒ 构造上就是本 run；
+    · 它的 run id 已知且被检查的 run 也已知 ⇒ 直接比对（不同 ⇒ 串台，不是漏记）；
+    · 任一未知 ⇒ **不判**（宁可不红，不许假红）。
+    """
+    if orch.scope_source in ("bound", "flag") or orch.run_scoped:
+        return True
+    run = _dispatch_run_id(dispatch_id, orch, show_map)
+    if not run or not checked_run:
+        return None
+    return run == checked_run
 
 
 def parse_orchestrator(payload: dict | None, reason: str = "") -> OrchestratorView:
@@ -333,6 +382,7 @@ def merge_run_scoped(view: OrchestratorView, run_payload: dict | None) -> Orches
     view.known |= comparable
     view.run_id = run_id or view.run_id
     view.scope_source = view.scope_source or "flag"
+    view.run_scoped = True
     return view
 
 
@@ -969,7 +1019,8 @@ def merge_dispatch_facts(view: OrchestratorView, facts: dict[str, dict]) -> tupl
         states[did] = merged
     merged_view = OrchestratorView(view.status, view.reason, set(view.comparable),
                                    set(view.known), view.run_id, view.scope_source,
-                                   dict(view.task_ids), states, view.pages, view.page_cap_hit)
+                                   dict(view.task_ids), states, view.pages, view.page_cap_hit,
+                                   run_scoped=view.run_scoped)
     return merged_view, conflicts, facts_only
 
 
@@ -1034,17 +1085,23 @@ def host_in_scope(host: str, scope: dict) -> bool:
     return True
 
 
-def probe_corpus_facts(entries: dict[str, dict], db_path: str) -> tuple[dict[str, dict], str]:
+def probe_corpus_facts(entries: dict[str, dict], db_path: str) -> tuple[dict[str, dict], dict[str, dict], str]:
     """按工作区目录 join 语料会话（只读）⇒ 每个派工有没有可召回语料（D8 取数面）。
 
     语料探测的**单一真源**是同技能 `host_corpus.py`（这里不许另写一份 sqlite 查询）。
     探测不到语料真源 ⇒ unavailable（不静默、不假装有语料）。
+
+    返回三元组 `(命中, 未命中, 状态)`：
+      · 命中 = 那个工作区在语料库里有一个 `parts_count > 0` 的会话（= 有语料，可召回）；
+      · 未命中 = 工作区带得出、但语料库里 join 不到 ⇒ D8 要判的「召不回来」那一类；
+        里面记着台账行**自称**的语料会话创建时刻（轮转/重建例外要拿它比对库里最早时刻）。
     """
     try:
         import host_corpus
     except Exception as exc:  # 导入失败不许静默当「没有语料」
-        return {}, "unavailable: %s" % exc
+        return {}, {}, "unavailable: %s" % exc
     out: dict[str, dict] = {}
+    misses: dict[str, dict] = {}
     for did, entry in sorted(entries.items()):
         ws = normalize_workspace(str(entry.get("workspace") or ""))
         if not ws:
@@ -1052,15 +1109,23 @@ def probe_corpus_facts(entries: dict[str, dict], db_path: str) -> tuple[dict[str
         try:
             sessions = host_corpus.sessions_by_workspace(ws, db_path)
         except Exception as exc:
-            return out, "unavailable: %s" % exc
+            return out, misses, "unavailable: %s" % exc
+        hit = None
         for sess in sessions:
             if int(sess.get("parts_count") or 0) > 0:
-                out[did] = {"corpus_session_id": str(sess.get("session_id") or ""),
-                            "lb": str(sess.get("created_at") or ""),
-                            "ub": str(sess.get("last_part_at") or ""),
-                            "corpus_parts_count": int(sess.get("parts_count") or 0)}
+                hit = sess
                 break
-    return out, "ok"
+        if hit is None:
+            misses[did] = {
+                "workspace": ws,
+                "expected_at": str(entry.get("corpus_session_created_at") or ""),
+            }
+            continue
+        out[did] = {"corpus_session_id": str(hit.get("session_id") or ""),
+                    "lb": str(hit.get("created_at") or ""),
+                    "ub": str(hit.get("last_part_at") or ""),
+                    "corpus_parts_count": int(hit.get("parts_count") or 0)}
+    return out, misses, "ok"
 
 
 # ---------------------------------------------------------------------------
@@ -1080,7 +1145,11 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
           host_scope: dict | None = None,
           corpus_facts: dict[str, dict] | None = None,
           corpus_status: str = "skipped",
-          corpus_lookup=None) -> dict:
+          corpus_lookup=None,
+          corpus_missing: dict[str, dict] | None = None,
+          corpus_earliest: str = "",
+          pending_window_minutes: int = DEFAULT_PENDING_WINDOW_MINUTES,
+          now_epoch: float | None = None) -> dict:
     problems: list[str] = []
     entries, ledger_problems = parse_ledger(ledger_path)
     problems.extend(ledger_problems)
@@ -1091,6 +1160,10 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
     orch, facts_conflicts, facts_only = merge_dispatch_facts(orch, facts)
     agent_set = agent_ids if agent_ids is not None else set()
     show_map = worker_show or {}
+    # 转录核验结果（D3 的 truncated 判据要读它）⇒ 必须**先**绑定。
+    # 为什么：之前它在函数后半段才赋值，而 D3 段在前面读它 ⇒ 只要走到「linked 行的会话
+    # 不在枚举里」那条分支（= D3 本来就要判的场景），就 UnboundLocalError 崩掉。
+    read_map = worker_read or {}
     ignored = ignore_dispatch or set()
 
     # 候选根：显式工作区根 → 台账目录的上上级（= 会话工作区根）→ 当前工作目录 → 台账目录
@@ -1106,7 +1179,10 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
     ledger_ids = set(ledger_active)
     comparable = set(orch.comparable) - ignored
     dispatch_set = ledger_ids | comparable
-    dispatched = len(dispatch_set)
+    # D4（第十四封）：派发/回报/落库三数**只从被检查的这一个台账文件的 dispatch_ids 算**。
+    #   dispatch_set 仍留给 D1/D2 的可见字段与差集（跨会话的派工只出现在可见面，不进三数）。
+    #   为什么必须这样：三数随**别人的派工**变化 ⇒ 同一份代码两个时刻两个结论 ⇒ 基线不可复跑。
+    dispatched = len(ledger_ids)
 
     # D1 阈值 T（机制生效时刻）：台账文件名 = 协调者 session id ⇒ 查它的创建时刻；
     # 查不到 ⇒ --mechanism-since ⇒ 台账 min(started_at)（此时必须说清「阈值随台账漂移」）。
@@ -1121,14 +1197,85 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
     for did in sorted(dispatch_set):
         fact = facts.get(did, {})
         corpus = (corpus_facts or {}).get(did, {})
-        lb = str(fact.get("lb") or corpus.get("lb") or "")
+        entry = ledger_active.get(did, {})
+        # LB（语料会话创建时刻）的取数优先级：显式事实 > 台账行自带的
+        # corpus_session_created_at > 语料探测结果。台账行自带那一份是**同一个量**
+        # （第十四封 §五的 LB 定义就是「语料 time_created」）⇒ 用它不必每次重扫语料库，
+        # 域判定也就不随「此刻语料库里有没有那条会话」漂移。
+        lb = str(fact.get("lb") or entry.get("corpus_session_created_at")
+                 or corpus.get("lb") or "")
         ub = str(fact.get("ub") or corpus.get("ub") or "")
         scope_by_dispatch[did] = scope_verdict(lb, ub, threshold)
         if corpus.get("corpus_session_id"):
             recalled_corpus_ids.add(did)
 
+    # D8 语料存在性（第十四封 D8 / 判据 J15）：台账行带 workspace ⇒ 按工作区 join 语料库；
+    #   join 不到 ⇒ **判红并点名**（子代理的活儿没留下语料 ⇒ 召不回来）。
+    # 两个例外**不判红**（只记可见结论）：
+    #   ① 库被轮转/重建：台账行自称的语料会话创建时刻**早于**库里最早可用时刻 ⇒ `unavailable`；
+    #   ② 派工刚发生：`status == dispatched` 且还在宽限窗口内 ⇒ `pending`（语料可能还没落库）。
+    # 另外两道「宁可不红，不许假红」的闸：
+    #   · 域判定 `undetermined`（连 LB 都查不到 ⇒ 连是不是本机制的派工都不知道）⇒ 只记可见结论；
+    #   · 不在被检查的这一个台账文件里（别的会话的派工）⇒ 只记可见结论（D4 取数域一致）。
+    corpus_missing_detail: list[dict] = []
+    corpus_unavailable: list[str] = []
+    corpus_pending: list[str] = []
+    now = now_epoch if now_epoch is not None else time.time()
+    for did in sorted(corpus_missing or {}):
+        info = (corpus_missing or {}).get(did) or {}
+        expected = str(info.get("expected_at") or "")
+        scope = scope_by_dispatch.get(did, SCOPE_UNDETERMINED)
+        entry = ledger_active.get(did, {})
+        detail = {"dispatch_id": did, "workspace": str(info.get("workspace") or ""),
+                  "expected_at": expected, "scope": scope,
+                  "in_ledger": did in ledger_ids}
+        exp_ts = parse_instant(expected)
+        earliest_ts = parse_instant(corpus_earliest)
+        if exp_ts is not None and earliest_ts is not None and exp_ts < earliest_ts:
+            detail["verdict"] = "unavailable"
+            corpus_unavailable.append(did)
+            corpus_missing_detail.append(detail)
+            continue
+        started_ts = parse_instant(entry.get("started_at"))
+        if (entry.get("status") == "dispatched" and started_ts is not None
+                and (now - started_ts) <= pending_window_minutes * 60):
+            detail["verdict"] = "pending"
+            corpus_pending.append(did)
+            corpus_missing_detail.append(detail)
+            continue
+        detail["verdict"] = "missing"
+        corpus_missing_detail.append(detail)
+        if did in ledger_ids and scope == SCOPE_IN_DOMAIN:
+            problems.append("派工 %s 的工作区在宿主语料库里 join 不到会话"
+                            "（子代理的活儿没留下语料 ⇒ 召不回来）" % did)
+
     # J7 双向差集：编排器有、台账无 ⇒ 派工未记账（最该抓的一类漏）
-    unaccounted = sorted(comparable - ledger_ids)
+    #
+    # **判红要三道闸同时成立**（第十四封 D1 + J13）：
+    #   ① 在域内（in_domain：只有 LB 能证明；机制生效**之前**的派工不算漏记）；
+    #   ② 派工**已收尾**（还在跑的兄弟派工此刻没有回报可落、台账那行也可能还没落盘
+    #      ⇒ 拿它判「未记账」是假红）；
+    #   ③ 可归到被检查的这次 run（别的 run 的派工落到这台账上是**串台**，不是漏记）。
+    # 不满足的只记**可见结论**（unaccounted_deferred），不判红——宁可不红，不许假红。
+    unaccounted_all = sorted(comparable - ledger_ids)
+    unaccounted: list[str] = []
+    unaccounted_deferred: list[dict] = []
+    checked_run = _checked_run_id(orch, entries)
+    for did in unaccounted_all:
+        scope = scope_by_dispatch.get(did, SCOPE_UNDETERMINED)
+        gates = {
+            "in_domain": scope == SCOPE_IN_DOMAIN,
+            "terminal": orch.is_terminal(did),
+            "same_run": _same_run(did, orch, show_map, checked_run),
+        }
+        if all(gates.values()):
+            unaccounted.append(did)
+        else:
+            unaccounted_deferred.append({
+                "dispatch_id": did, "scope": scope,
+                "in_domain": gates["in_domain"], "terminal": gates["terminal"],
+                "same_run": gates["same_run"],
+            })
     if orch.status == "ok" and unaccounted:
         problems.append("派工未记账（编排器有、台账无）：%s" % "、".join(unaccounted))
     # 台账有、编排器无 ⇒ 漂移（跨 run 的不算漂移，列进 out_of_scope）
@@ -1239,7 +1386,7 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
 
     # 转录召回核验（worker-read 通道）：这才是「召回链通不通」的权威探针
     # 探测范围 = 台账里的本会话派工（编排器里别的会话的派工不探——省时且不串味）。
-    read_map = worker_read or {}
+    # read_map 已在函数开头绑定（D3 段要用它）。
     transcript_recalled: set[str] = set()
     transcript_unreadable: list[str] = []
     transcript_truncated: list[str] = []
@@ -1267,7 +1414,10 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
         problems.append("找不到裁决表（markdown 表格，表头含 工作簇/裁决/来源 列）")
     elif not any("来源" in cell for cell in table["header"]):
         problems.append("裁决表没有「来源」列（Step 1.5 增列要求：来源列是落库数的取数面）")
-    distilled_ids, rows_by, main_rows, anchors = extract_sources(table, dispatch_set)
+    anchors_ids, rows_by, main_rows, anchors = extract_sources(table, dispatch_set)
+    # D4：落库数只算**被检查的这一个台账文件**里的派工（别的会话的派工不进三数、
+    # 也不判漏蒸——它们出现在 rows_by_dispatch / anchors 这些可见字段里）。
+    distilled_ids = anchors_ids & ledger_ids
     distilled = len(distilled_ids)
 
     # J8 来源锚零缺失门禁：每个 子代理:<id> 都必须 ∈ 派发集合
@@ -1291,14 +1441,16 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
     if not (dispatched == len(reported_ids) == distilled):
         problems.append("三数对账不平：派发数 %d ≠ 回报数 %d ≠ 落库数 %d" %
                         (dispatched, len(reported_ids), distilled))
-        missing_report = sorted(dispatch_set - reported_ids)
+        missing_report = sorted(ledger_ids - reported_ids)
         # 「有回报但没落库」= **有回报** ∧ **没落库**（严格，J12）：
         #   集合必须是 reported_ids − distilled_ids。若写成 dispatch_set − distilled_ids，
         #   「既没回报也没落库」的派工会同时出现在「缺回报」与「有回报但没落库」两条
         #   **语义相反**的消息里（文案说有回报，实际没有）⇒ 自相矛盾。
         #   「既没回报也没落库」的那些由「缺回报的派工」与 J4（裁决表里没有任何来源行）覆盖。
         missing_landing = sorted(reported_ids - distilled_ids)
-        extra_landing = sorted(distilled_ids - dispatch_set)
+        # 锚指向**已知派工集合之外**的 id（幽灵锚）：D4 之后落库数只算台账里的派工，
+        # 所以这条要按「锚的全体」算，否则幽灵锚会被 D4 顺手抹掉。
+        extra_landing = sorted(anchors_ids - dispatch_set)
         if missing_report:
             problems.append("缺回报的派工：%s" % "、".join(missing_report))
         if missing_landing:
@@ -1307,7 +1459,8 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
             problems.append("落库数里有台账之外的 dispatch_id：%s" % "、".join(extra_landing))
 
     # J4 每个派工在裁决表里 ≥1 行（有回报却没落库 = 漏蒸）
-    for did in sorted(dispatch_set):
+    #   D4：只针对**被检查的这个台账文件**里的派工（别的会话的派工没有来源行是正常的）
+    for did in sorted(ledger_ids):
         if did not in distilled_ids:
             problems.append("派工 %s 在裁决表里没有任何来源行（漏蒸）" % did)
 
@@ -1345,6 +1498,9 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
         "transcript_pages": transcript_pages,
         "out_of_scope": out_of_scope,
         "unverified_scope": unverified,
+        # 派工未记账的三道闸没全过的那些（可见、不判红；不许静默消失）
+        "unaccounted_deferred": unaccounted_deferred,
+        "checked_run": checked_run,
         "unverified_session": unverified_session,
         "ignored_dispatch": sorted(ignored),
         # D1 域判定 / D3 会话回收 / D8 语料存在性（第十四封）
@@ -1357,6 +1513,11 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
         "unverifiable_host": unverifiable_host,
         "corpus_status": corpus_status,
         "corpus_hit": sorted(recalled_corpus_ids),
+        # D8 语料存在性（第十四封 D8 / 判据 J15）：join 不到的那些，逐条留判定记录
+        "corpus_missing_detail": corpus_missing_detail,
+        "corpus_unavailable": corpus_unavailable,
+        "corpus_pending": corpus_pending,
+        "corpus_earliest": corpus_earliest,
         # 派工事实（--dispatch-facts）：补充，不改派工集合
         "dispatch_facts_status": dispatch_facts_status,
         "dispatch_facts_count": len(facts),
@@ -1644,11 +1805,50 @@ def selftest() -> None:
     pit_no_lesson.write_text(saved, encoding="utf-8")
 
     # ⑨ 红：编排器有、台账无 ⇒ 派工未记账（台账漏写一行 = 那个派工不在召回视野里）
+    #     判红要**三道闸同时成立**（第十四封 D1 + J13）：在域内（LB ≥ T）∧ 已收尾 ∧ 属于本 run。
     orch_extra = parse_orchestrator(_orch_payload(ids, extra=["ctx_ccc333"]))
-    r = check(ledger, warden, orch_extra, agent_ids, agent_status)
-    expect(not r["ok"], "编排器有台账无时应判不通过")
+    # ① 有 LB（≥ T）⇒ 在域内 ⇒ 判红并点名
+    r = check(ledger, warden, orch_extra, agent_ids, agent_status,
+              dispatch_facts={"ctx_ccc333": {"lb": "2026-12-26T11:00:00+08:00"}})
+    expect(not r["ok"], "编排器有台账无 + 在域内 + 已收尾时应判不通过")
     expect(any("派工未记账" in p and "ctx_ccc333" in p for p in r["problems"]),
            "应点名派工未记账 ctx_ccc333，实际=%s" % r["problems"])
+    # ② 没有 LB ⇒ 域判定 undetermined ⇒ **不判红**，但必须可见（unaccounted_deferred）
+    r = check(ledger, warden, orch_extra, agent_ids, agent_status)
+    expect(not any("派工未记账" in p for p in r["problems"]),
+           "域判定 unknown 时不该判派工未记账（宁可不红，不许假红），实际=%s" % r["problems"])
+    expect(any(d.get("dispatch_id") == "ctx_ccc333" and d.get("in_domain") is False
+               for d in r["unaccounted_deferred"]),
+           "域判定 unknown 的派工应进 unaccounted_deferred（可见，不静默），实际=%s"
+           % r["unaccounted_deferred"])
+    # ③ 在域内但**还在跑**（未收尾）⇒ 不判红（兄弟派工此刻还没回报可落）
+    live_payload = {"ok": True, "result": {"workers": [
+        {"dispatchId": ids[0], "taskId": "task_111", "state": "running", "liveness": "live"},
+        {"dispatchId": "ctx_live004", "taskId": "task_004", "state": "running",
+         "liveness": "live"}], "scope": {"source": "bound", "run": "run_demo"}}}
+    r = check(ledger, warden, parse_orchestrator(live_payload), agent_ids, agent_status,
+              dispatch_facts={"ctx_live004": {"lb": "2026-12-26T11:00:00+08:00"}})
+    expect(not any("派工未记账" in p for p in r["problems"]),
+           "还在跑的派工不该判派工未记账（此刻没有回报可落），实际=%s" % r["problems"])
+    expect(any(d.get("dispatch_id") == "ctx_live004" and d.get("terminal") is False
+               for d in r["unaccounted_deferred"]),
+           "还在跑的派工应进 unaccounted_deferred，实际=%s" % r["unaccounted_deferred"])
+    # ④ 串台：可比集没收窄（scope=all）且该派工属于别的 run ⇒ 不判红（是串台，不是漏记）
+    cross_payload = {"ok": True, "result": {"workers": [
+        {"dispatchId": ids[0], "taskId": "task_111", "state": "succeeded", "liveness": "exited"},
+        {"dispatchId": "ctx_cross005", "taskId": "task_005", "state": "succeeded",
+         "liveness": "exited"}], "scope": {"source": "all", "run": "run_demo"}}}
+    r = check(ledger, warden, parse_orchestrator(cross_payload), agent_ids, agent_status,
+              dispatch_facts={"ctx_cross005": {"lb": "2026-12-26T11:00:00+08:00",
+                                              "run_id": "run_other"}},
+              worker_show={"ctx_cross005": {"runId": "run_other"}})
+    expect(not any("派工未记账" in p for p in r["problems"]),
+           "别的 run 的派工不该判派工未记账（那是串台），实际=%s" % r["problems"])
+    # ⑤ D4：编排器多出来的派工不许把**派发数**带上去（三数只从被检查的台账算）
+    r = check(ledger, warden, orch_extra, agent_ids, agent_status,
+              dispatch_facts={"ctx_ccc333": {"lb": "2026-12-26T11:00:00+08:00"}})
+    expect(r["dispatched"] == 2,
+           "派发数只算被检查的台账（2）；编排器多出来的派工不许带进三数，实际=%d" % r["dispatched"])
 
     # ⑩ 红：台账有、编排器没有（同 run）⇒ 台账与事实源漂移
     one_only = parse_orchestrator(_orch_payload([ids[0]]))
@@ -2017,6 +2217,127 @@ def selftest() -> None:
                             errors="replace", env=env)
     expect(r_bad.returncode != 0, "读不了 --dispatch-facts 文件必须非零退出")
 
+    # ㉓ D3 分支不崩：linked 行的会话不在枚举里 ⇒ 走 D3（这里之前 UnboundLocalError 崩）
+    evict_ledger = _write(tmp / "evict.jsonl", json.dumps({
+        "dispatch_id": ids[0], "task_id": "task_111", "agent": "builder",
+        "worktree": "wt-demo", "task_brief": "做一件小事",
+        "done_means": "跑通 check_recall.py --self-test 并贴出输出",
+        "started_at": "2026-12-26T10:00:00+08:00", "status": "linked",
+        "orca_session_id": "sess-evicted", "workspace": "wt-demo",
+        "linked_at": "2026-12-26T10:05:00+08:00"}, ensure_ascii=False) + "\n")
+    warden_evict = _write(tmp / "warden-evict.md", WARDEN_TEMPLATE.format(did=ids[0]))
+    r = check(evict_ledger, warden_evict, parse_orchestrator(_orch_payload([ids[0]])),
+              set(), "ok")
+    expect(ids[0] in r["session_evicted_detail"],
+           "D3 分支应真的跑到（会话查不到 ⇒ 留判定记录），实际=%s" % r["session_evicted_detail"])
+    expect(not any("会话被回收" in p for p in r["problems"]),
+           "D3 四条未同时成立时不该判会话被回收，实际=%s" % r["problems"])
+
+    # ㉓b D3 四条同时成立 ⇒ 判红（会话被回收）：
+    #      status=linked ∧ liveness=live ∧ 未截断 ∧ host 在 hostScope 内
+    live_orch = parse_orchestrator({"ok": True, "result": {"workers": [
+        {"dispatchId": ids[0], "taskId": "task_111", "state": "running",
+         "liveness": "live", "host": "local"}],
+        "scope": {"source": "bound", "run": "run_demo"}}})
+    r = check(evict_ledger, warden_evict, live_orch, set(), "ok",
+              worker_read={ids[0]: {"ok": True, "truncated": False, "warnings": [],
+                                    "pages": 1, "messages": 3, "ended": True}},
+              worker_read_status="ok",
+              host_scope={"known": True, "host_ids": {"local"}, "omitted": set()})
+    expect(not r["ok"], "D3 四条同时成立时应判红")
+    expect(any("会话被回收" in p and ids[0] in p for p in r["problems"]),
+           "应点名会话被回收，实际=%s" % r["problems"])
+    expect(ids[0] in r["session_evicted"], "被回收的派工应进 session_evicted")
+
+    # ㉓c 源码哨兵：read_map 必须在 D3 段**之前**绑定（绑定晚了 ⇒ UnboundLocalError）
+    src_lines = [ln.strip() for ln in src.splitlines() if ln.strip().startswith("read_map =")]
+    expect(len(src_lines) == 1,
+           "read_map 的赋值点应恰好一处，实际 %d 处：%s" % (len(src_lines), src_lines))
+    expect(src.index("read_map = worker_read or {}") < src.index("info = read_map.get(did)"),
+           "read_map 必须在 D3 段读它之前绑定（否则一走到 D3 就崩）")
+
+    # ㉔ D8 语料存在性（第十四封 D8 / 判据 J15）：
+    #     台账行带 workspace 却 join 不到语料会话 ⇒ 判红并点名；
+    #     两个例外不判红：① 库被轮转/重建（自称的语料会话创建时刻早于库里最早可用时刻）
+    #     ⇒ unavailable；② 派工刚发生（status=dispatched 且在宽限窗口内）⇒ pending。
+    #     再加两道「宁可不红」：域判定 unknown ⇒ 只记可见结论；不在被检查的台账里 ⇒ 只记可见结论。
+    def _corpus_row(did: str, status: str = "linked",
+                    created: str = "2026-12-26T10:00:00+08:00") -> str:
+        row = {
+            "dispatch_id": did, "task_id": "task_" + did[-3:], "agent": "builder",
+            "worktree": "wt-demo", "task_brief": "做一件小事",
+            "done_means": "跑通 check_recall.py --self-test 并贴出输出",
+            "started_at": "2026-12-26T10:00:00+08:00", "status": status,
+            "orca_session_id": session_id_for(did), "workspace": "wt-miss",
+            "linked_at": "2026-12-26T10:05:00+08:00",
+        }
+        if created:
+            row["corpus_session_created_at"] = created
+        return json.dumps(row, ensure_ascii=False) + "\n"
+
+    # ① 红：join 不到语料 + 在域内 + 不在两个例外里 ⇒ 判红并点名
+    led_red = _write(tmp / "corpus-red.jsonl", _corpus_row("ctx_corp001"))
+    r = check(led_red, _write(tmp / "warden-c1.md", WARDEN_TEMPLATE.format(did="ctx_corp001")),
+              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable",
+              mechanism_since="2026-12-01T00:00:00+00:00",
+              corpus_missing={"ctx_corp001": {"workspace": "wt-miss",
+                                             "expected_at": "2026-12-26T10:00:00+08:00"}},
+              corpus_earliest="2026-12-05T00:00:00+00:00")
+    expect(any("join 不到会话" in p and "ctx_corp001" in p for p in r["problems"]),
+           "join 不到语料且不在例外里时应判红并点名，实际=%s" % r["problems"])
+    expect(any(d.get("dispatch_id") == "ctx_corp001" and d.get("verdict") == "missing"
+               for d in r["corpus_missing_detail"]),
+           "应留下 join 不到语料的判定记录，实际=%s" % r["corpus_missing_detail"])
+    # ② 不红：库被轮转/重建（自称的创建时刻早于库里最早可用时刻）⇒ unavailable
+    led_rot = _write(tmp / "corpus-rot.jsonl", _corpus_row("ctx_corp002", created="2026-12-02T00:00:00+00:00"))
+    r = check(led_rot, _write(tmp / "warden-c2.md", WARDEN_TEMPLATE.format(did="ctx_corp002")),
+              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable",
+              mechanism_since="2026-12-01T00:00:00+00:00",
+              corpus_missing={"ctx_corp002": {"workspace": "wt-miss",
+                                             "expected_at": "2026-12-02T00:00:00+00:00"}},
+              corpus_earliest="2026-12-20T00:00:00+00:00")
+    expect(not any("join 不到会话" in p for p in r["problems"]),
+           "库被轮转/重建时不该判红（unavailable），实际=%s" % r["problems"])
+    expect(r["corpus_unavailable"] == ["ctx_corp002"],
+           "轮转/重建应记进 corpus_unavailable，实际=%s" % r["corpus_unavailable"])
+    # ③ 不红：派工刚发生（status=dispatched 且在宽限窗口内）⇒ pending
+    led_pend = _write(tmp / "corpus-pend.jsonl", _corpus_row("ctx_corp003", status="dispatched"))
+    now_fixed = parse_instant("2026-12-26T10:00:00+08:00")
+    r = check(led_pend, _write(tmp / "warden-c3.md", WARDEN_TEMPLATE.format(did="ctx_corp003")),
+              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable",
+              mechanism_since="2026-12-01T00:00:00+00:00",
+              corpus_missing={"ctx_corp003": {"workspace": "wt-miss",
+                                             "expected_at": "2026-12-26T10:00:00+08:00"}},
+              corpus_earliest="2026-12-05T00:00:00+00:00",
+              now_epoch=now_fixed)
+    expect(not any("join 不到会话" in p for p in r["problems"]),
+           "刚派不久时不该判红（pending），实际=%s" % r["problems"])
+    expect(r["corpus_pending"] == ["ctx_corp003"],
+           "刚派不久应记进 corpus_pending，实际=%s" % r["corpus_pending"])
+    # ④ 不红：域判定 unknown（连 LB 都查不到 ⇒ 是不是本机制的派工都不知道）⇒ 只记可见结论
+    led_unk = _write(tmp / "corpus-unk.jsonl", _corpus_row("ctx_corp004", created=""))
+    r = check(led_unk, _write(tmp / "warden-c4.md", WARDEN_TEMPLATE.format(did="ctx_corp004")),
+              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable",
+              mechanism_since="2026-12-01T00:00:00+00:00",
+              corpus_missing={"ctx_corp004": {"workspace": "wt-miss", "expected_at": ""}},
+              corpus_earliest="2026-12-05T00:00:00+00:00")
+    expect(not any("join 不到会话" in p for p in r["problems"]),
+           "域判定 unknown 时不该判红（宁可不红，不许假红），实际=%s" % r["problems"])
+    expect(any(d.get("dispatch_id") == "ctx_corp004" and d.get("scope") == SCOPE_UNDETERMINED
+               for d in r["corpus_missing_detail"]),
+           "域判定 unknown 的应留可见记录，实际=%s" % r["corpus_missing_detail"])
+    # ⑤ 不红：不在被检查的这一个台账里的派工（别的会话）⇒ 只记可见结论（D4 取数域一致）
+    r = check(led_red, _write(tmp / "warden-c5.md", WARDEN_TEMPLATE.format(did="ctx_corp001")),
+              OrchestratorView("unavailable", "未提供编排器输入"), set(), "unavailable",
+              mechanism_since="2026-12-01T00:00:00+00:00",
+              corpus_missing={"ctx_corp001": {"workspace": "wt-miss",
+                                             "expected_at": "2026-12-26T10:00:00+08:00"},
+                              "ctx_other999": {"workspace": "wt-other",
+                                               "expected_at": "2026-12-26T10:00:00+08:00"}},
+              corpus_earliest="2026-12-05T00:00:00+00:00")
+    expect(not any("ctx_other999" in p for p in r["problems"]),
+           "别的会话的派工不该由本台账判红，实际=%s" % r["problems"])
+
     if problems:
         print("check_recall 自检失败：", file=sys.stderr)
         for p in problems:
@@ -2024,7 +2345,8 @@ def selftest() -> None:
         sys.exit(1)
     print("check_recall 自检：三数对账 + 编排器双向差集 + 来源锚 + 踩坑账逐条三要素 + "
           "回报契约 + 漏蒸点名 + 台账格式 + CLI 先红后绿 + 「有回报但没落库」语义闸 + "
-          "D1 三档/D3 四条 + 派工事实三形态 + 绿基线③（仓内自造夹具）全过")
+          "D1 三档/D3 四条/D4 取数域/D8 语料存在性 + 派工事实三形态 + "
+          "绿基线③（仓内自造夹具）全过")
     sys.exit(0)
 
 
@@ -2140,6 +2462,8 @@ def main() -> None:
     # 语料真源（第十四封 §五）：按宿主探测；探测不到 ⇒ unavailable（不静默回退）
     corpus_status = "skipped"
     corpus_facts: dict[str, dict] = {}
+    corpus_missing: dict[str, dict] = {}
+    corpus_earliest = ""
     corpus_lookup = None
     db_path = ""
     if args.no_corpus:
@@ -2156,18 +2480,31 @@ def main() -> None:
                 return host_corpus.session_created_at(session_id, db_path)
             except Exception:
                 return ""
+        # 库里最早可用的会话时刻（D8 的轮转/重建例外要拿它比对）
+        try:
+            corpus_earliest = str(host_corpus.earliest_session_time(db_path) or "")
+        except Exception:
+            corpus_earliest = ""
         # 语料探测的取数面 = 每个派工的工作区（优先级：facts > 编排器 > 台账）
         ledger_entries, _ = parse_ledger(ledger_path)
         probe_entries: dict[str, dict] = {}
         for did, entry in ledger_entries.items():
-            probe_entries[did] = {"workspace": str(entry.get("workspace") or "")}
+            probe_entries[did] = {
+                "workspace": str(entry.get("workspace") or ""),
+                # 台账行自称的语料会话创建时刻 = 轮转/重建例外的比对基准
+                "corpus_session_created_at": str(entry.get("corpus_session_created_at") or ""),
+            }
         for did, st in view.states.items():
             if st.get("workspace"):
                 probe_entries[did] = {"workspace": str(st["workspace"])}
         for did, fact in facts.items():
             if fact.get("workspace"):
-                probe_entries[did] = {"workspace": str(fact["workspace"])}
-        corpus_facts, corpus_status = probe_corpus_facts(probe_entries, db_path)
+                probe_entries[did] = {
+                    "workspace": str(fact["workspace"]),
+                    "corpus_session_created_at": str(fact.get("corpus_session_created_at")
+                                                    or fact.get("lb") or ""),
+                }
+        corpus_facts, corpus_missing, corpus_status = probe_corpus_facts(probe_entries, db_path)
 
     show_map: dict[str, dict] = {}
     if args.worker_show:
@@ -2202,7 +2539,8 @@ def main() -> None:
                    args.mechanism_since,
                    host_scope,
                    corpus_facts, corpus_status,
-                   corpus_lookup)
+                   corpus_lookup,
+                   corpus_missing, corpus_earliest)
     if view.status != "ok":
         result["orchestrator_reason"] = orch_reason
     reply(result, 0 if result["ok"] else 1)

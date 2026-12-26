@@ -328,8 +328,13 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
   `recalled_corpus:0`；探测不到真源时 `corpus_status:"unavailable: …"`（**不回退到别的库**）。
 - 语料探测**只读**（不写库），**只在一处影响退出码**：D8 的语料存在性（判据 J15）——
   台账行带 `workspace` 却 join 不到语料会话 ⇒ **判红并点名**（子代理的活儿没留下语料，召不回来）；
-  两个例外**不判红**：库被轮转/重建 ⇒ `unavailable`；刚派不久 ⇒ `pending`。
-  其余情况（探测不到真源、库打不开、`--no-corpus`）**不影响退出码**，只补 `recalled_corpus` 与 D1 的时间界。
+  两个例外**不判红**：库被轮转/重建（台账行自称的语料会话创建时刻**早于**库里最早可用时刻）
+  ⇒ `unavailable`；派工刚发生（`status==dispatched` 且在宽限窗口内，默认 1440 分钟）⇒ `pending`。
+  再加两道「宁可不红，不许假红」：域判定 `undetermined`（连 LB 都查不到）⇒ 只记可见结论；
+  不在被检查的这一个台账里（别的会话的派工）⇒ 只记可见结论。
+  判定记录落在 `corpus_missing_detail` / `corpus_unavailable` / `corpus_pending`（可见，不静默）。
+  其余情况（探测不到真源、库打不开、`--no-corpus`）**不影响退出码**，只补 `recalled_corpus` 与 D1 的时间界；
+  语料不可得时 D1 的阈值 T 按优先级退回 `--mechanism-since` / 台账 `min(started_at)`（`threshold_source` 如实报来源）。
 
 - stdout：一行 JSON `{ok, dispatched, reported, distilled, recalled_session, recalled_corpus,
   linked, rows_by_dispatch, main_agent_rows, pending_dispatch, unlinked_dispatch, orchestrator,
@@ -338,6 +343,8 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
   transcript_truncated, transcript_pages, out_of_scope, unverified_scope, unverified_session,
   ignored_dispatch, threshold, threshold_source, threshold_note, scope_by_dispatch,
   session_evicted, session_evicted_detail, unverifiable_host, corpus_status, corpus_hit,
+  corpus_missing_detail, corpus_unavailable, corpus_pending, corpus_earliest,
+  unaccounted_deferred, checked_run,
   dispatch_facts_status, dispatch_facts_count, dispatch_facts_conflicts, dispatch_facts_only,
   problems}`；
 - 退出码：0 = 对平；1 = 有缺口（三数不等 / 双向差集有缺口 / 来源锚缺失 / 回报不可读 / 回报缺段 /
@@ -361,9 +368,9 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 | J10 | 转录召回截断：`worker-read` 的 warnings 里有截断信号 ⇒ 该派工的转录召回不完整 | 点名该 `dispatch_id`（**红**），除非裁决表里显式标注「仅取到尾部 N 条」（标注须与该 id 同行、措辞显式指认转录——泛用词不算） |
 | J11 | 死路小节（第 4 段 `### 死路`）必须被**明确回答**：整段留空 ⇒ 判红；写「无」⇒ 判绿 | 点名「缺第 4 段的『死路』小节」/「『死路』小节为空」/「仍是模板占位符未填」 |
 | J12 | 「有回报但没落库」的集合口径 = **回报数 − 落库数**（严格含义：确实有回报、确实没落库） | 一条 dispatch 被「缺回报」与「有回报但没落库」**同时**点名 ⇒ 自相矛盾（判红，但问题在判词） |
-| J13 | 域判定（D1）与会话回收（D3）：D1 三档 `out_of_scope_pre_mechanism` / `in_domain` / `undetermined`（**只有 LB 能证明在域内**）；**「派工未记账」只有三道闸同时成立才判红**：① `in_domain`（只有 LB 能证明）② 派工**已收尾**（`liveness==exited` 或 `state ∈ {succeeded, stopped, failed, abandoned}`）③ 可归到被检查的这次 run；D3 四条**同时**成立（`status==linked` ∧ `liveness==live` ∧ 未截断 ∧ host 在 `hostScope` 内）⇒ 会话在枚举里查不到 = 召回链真的断了 | D3 判红时点名该 `dispatch_id`；D1 结论报在 `scope_by_dispatch`（**可见，不判红**）；三道闸不全 ⇒ 「派工未记账」**不判红**（可见结论，不假红） |
+| J13 | 域判定（D1）与会话回收（D3）：D1 三档 `out_of_scope_pre_mechanism` / `in_domain` / `undetermined`（**只有 LB 能证明在域内**）；**「派工未记账」只有三道闸同时成立才判红**：① `in_domain`（只有 LB 能证明）② 派工**已收尾**（`liveness==exited` 或 `state ∈ {succeeded, stopped, failed, abandoned}`）③ 可归到被检查的这次 run；D3 四条**同时**成立（`status==linked` ∧ `liveness==live` ∧ 未截断 ∧ host 在 `hostScope` 内）⇒ 会话在枚举里查不到 = 召回链真的断了 | D3 判红时点名该 `dispatch_id`；D1 结论报在 `scope_by_dispatch`（**可见，不判红**）；三道闸不全 ⇒ 「派工未记账」**不判红**（记进 `unaccounted_deferred`，可见结论，不假红） |
 | J14 | 三数对账的**取数域**（D4）：派发数 / 回报数 / 落库数只从**被检查的那一个台账文件**的 `dispatch_ids` 算；别的会话的派工只出现在 D1/D2 的**可见字段**里，不进三数、也不判「漏蒸」 | 三数域被算成「台账 ∪ 编排器可比集」⇒ 派发数随**别人的派工**变化（同一份代码两个时刻两个结论，基线不可复跑） |
-| J15 | 语料存在性（D8）：台账行带 `workspace` ⇒ 按工作区 join 宿主语料库；命中 = 有语料（进 `recalled_corpus`），**不命中 ⇒ 判红并点名**（子代理的活儿没留下语料，召不回来）；两个例外**不判红**：① 语料会话的创建时刻早于库里最早可用时刻（库被轮转/重建）⇒ `unavailable`；② 台账行 `status==dispatched` 且刚派不久 ⇒ `pending` | 点名那个 join 不到语料的 `dispatch_id`；两个例外只记可见结论（不红） |
+| J15 | 语料存在性（D8）：台账行带 `workspace` ⇒ 按工作区 join 宿主语料库；命中 = 有语料（进 `recalled_corpus`），**不命中 ⇒ 判红并点名**（子代理的活儿没留下语料，召不回来）；两个例外**不判红**：① 台账行自称的语料会话创建时刻**早于**库里最早可用时刻（库被轮转/重建）⇒ `unavailable`；② `status==dispatched` 且在宽限窗口内（派工刚发生）⇒ `pending`；再两道「宁可不红」：域判定 `undetermined`、或不在被检查的这一个台账里 ⇒ 只记可见结论 | 点名那个 join 不到语料的 `dispatch_id`；两个例外与两道「宁可不红」只记可见结论（`corpus_missing_detail` / `corpus_unavailable` / `corpus_pending`） |
 
 **J12 为什么值得单列一条**：判词与集合必须对得上——文案说「有回报」，集合就得是 `reported − distilled`；写成 `dispatch − distilled` ⇒「既没回报也没落库」的派工会被两条**语义相反**的消息同时点名 ⇒ 自相矛盾的判词比没有判词更坏。
 ⇒ 脚本里这一行有**源码哨兵**（`missing_landing` 必须写成 `reported_ids − distilled_ids`），谁改回去自检立刻红。
@@ -442,9 +449,10 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
   取「第一个 `parts_count > 0` 的会话」当作 worker 会话，别拿「最新一个」当答案。
 - 语料 join 是**只读**的；它**唯一**影响退出码的地方是 D8 的语料存在性（判据 J15：
   台账行带 `workspace` 却 join 不到语料会话 ⇒ 判红并点名；例外 = 库被轮转/重建 ⇒ `unavailable`、
-  刚派不久 ⇒ `pending`）；
+  派工刚发生 ⇒ `pending`；域判定 `undetermined` 与别的会话的派工 ⇒ 只记可见结论）；
   语料不可得（探测不到真源）⇒ `corpus_status:"unavailable: …"`（**明确报，不静默回退到别的库**），
-  **不影响退出码**。
+  此时 D8 无 join 结果可判 ⇒ **不影响退出码**（但 D1 的阈值 T 会按优先级退回
+  `--mechanism-since` / 台账 `min(started_at)`，`threshold_source` / `threshold_note` 如实报来源）。
 
 ---
 
