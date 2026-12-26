@@ -12,11 +12,11 @@
 
 | 路径 | 是什么 | 是不是语料真源 |
 |---|---|---|
-| `~/.local/share/opencode/opencode.db` | **opencode / opencode2 宿主**（本机当前，458 MB，mtime 当天） | ✅ 真源：`session` / `session_v2` / `message` / `part`，载荷在 `data` JSON 列（与 zcode 同构） |
-| `~/.zcode/cli/db/db.sqlite` | zcode 宿主（11.2 GB，mtime 2026-12-23，库里最新 session 2026-12-21） | ✅ 真源，但**在别的宿主上是 3 天前的旧库** |
+| `~/.local/share/opencode/opencode.db` | **opencode / opencode2 宿主**（本机当前） | ✅ 真源：schema 探测要 `session`/`message`/`part` 三表齐（`host_corpus.REQUIRED_TABLES`）；**库里有两代表**——`session`+`message`+`part` 与 `session_v2`+`session_message`+`session_part`（仓内 join 面用后者，见 §〇 第 3 条） |
+| `~/.zcode/cli/db/db.sqlite` | zcode 宿主 | ✅ 真源，但**在别的宿主上是旧库**（跨宿主直接扫 = 取到几天前的语料） |
 | `~/AppData/Roaming/rune-opencode.stable/opencode.sqlite` | 桌面版 opencode 的库 | ❌ **不是语料真源**：schema 不同（`document` / `state` / `session_preview`，**无 `session` 表**） |
 
-**为什么必须探测**：照旧口径（写死 zcode 路径）在本宿主上会静默取到 3 天前的旧库，
+**为什么必须探测**：照旧口径（写死 zcode 路径）在本宿主上会静默取到旧库，
 「子代理经验召不回来」有一个直接来源就在这里——**被扫的库里根本没有子代理会话**。
 
 **口径**：
@@ -24,10 +24,25 @@
 - 真源解析只有一处实现 → `scripts/host_corpus.py`（候选顺序 opencode → zcode；
   按 schema 判定（必须有 `session`/`message`/`part` 三表）；**探测不到明确报错，不静默回退**）。
 - `extract_signals.py` 不再写死路径：`--host opencode|zcode` 指定宿主，不给则自动探测，
-  也可 `--db` 显式指定；探测不到 ⇒ 非零退出 + 错误文案，**不回退到旧库**。
-- ⚠️ 本机 opencode.db **能 join 出「worker 是哪个 opencode2 会话」**（`session_v2.directory` = worker 工作区，
-  `session.parent_id` 对 Orca 托管会话**全为 NULL**，12/12），但这些会话在同库 `message`/`part` 表里 **0 行**
-  ⇒ **拿不到 worker 对话正文**。别把「从 opencode.db 读 worker 正文」当成方案。
+  也可 `--db` 显式指定；探测不到（或指定的库不合 schema）⇒ **退出码 2** + 错误文案，**不回退到旧库**。
+- ⚠️ **worker 对话正文：拿得到**（2026-12-26 本机复核）——三条事实，替代旧口径：
+  1. **能按工作区 join 出 worker 会话**：`session_v2.directory` = 会话工作目录，
+     与编排器 `worker-list` 的 `workspace`（`::` 后段）同形 ⇒ 按目录 join 命中
+     （`host_corpus.sessions_by_workspace` 就是这条 join）。
+  2. **join 得到的会话有正文**：命中判据 = `session_part` 行数 > 0；
+     **旧表里查不到 worker 会话不代表库里没有正文**——那是另一代表，与 v2 的正文表不是一回事
+     （实测：`message` 的 `session_id` 全落在 `session` 里，`session_message` 的全落在 `session_v2` 里，
+     两代只有部分重叠 ⇒ 按旧表查 worker 正文必然查空）。
+  3. **取数面只有一处**：读 worker 正文用 `host_corpus.sessions_by_workspace`
+     （仓内唯一实现），**别自己写 sqlite 查询**（⇒ 口径漂移 + 判据与实测脱节）。
+
+  **新旧口径对照（防止下一轮又按旧表判「无正文」）**：
+
+  | 旧口径（已作废） | 新事实 | 复核手段 |
+  |---|---|---|
+  | 「`message`/`part` 里查不到 worker 会话 ⇒ 没有 worker 正文」 | 两代表各查各的：v2 的正文在 `session_part`；按旧表查必然查空，**不代表库里没有** | 对 worker 工作区跑 `host_corpus.sessions_by_workspace(<工作区>, <db>)`，看 `parts_count` |
+  | 「别把从 opencode.db 读 worker 正文当成方案」 | 读 worker 正文**就是**方案（用 `host_corpus.sessions_by_workspace`） | `host_corpus.sessions_by_workspace(<worker 工作区>, <db>)` |
+  | 「worker 正文拿不到 ⇒ 子代理经验召不回来」 | 召不回来的真因是**取数面错**（扫了别的宿主/别的库，或按错的那代表查），不是「库里没有」 | `host_corpus.resolve()` 看 `host` / `selected_by`，再对 worker 工作区 join |
 
 ---
 

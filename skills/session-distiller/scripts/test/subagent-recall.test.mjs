@@ -403,3 +403,61 @@ test('变异注入自证：删掉「查不到不判」那档 ⇒ 上面那条哨
     '删掉「查不到不判」那档时哨兵必须翻红',
   );
 });
+
+// —— 缺陷 3：corpus-locating §〇 的「worker 正文」旧口径 ————————————————
+// 旧口径（旧判断，已作废）：「message/part 0 行 ⇒ 没有 worker 正文」——
+//   只看旧形态的表就断言「库里没有正文」⇒ 下一轮又按旧表判「召不回来」⇒ 取数面永远错。
+// 新口径（三条事实，必须都在正文里）：① 能 join 出 worker 会话 ② 有正文（旧表没填 ≠ 没有）
+//   ③ 取数面只有一处（host_corpus.sessions_by_workspace，别自己写 sqlite 查询）。
+// 恒绿防护：每个否定断言都配「反向对照」（三条事实必须为正），下面再配一条变异注入自证。
+function assertCorpusFactsWording(text) {
+  assert.ok(text.includes('能按工作区 join 出 worker 会话'), '缺事实①「能按工作区 join 出 worker 会话」');
+  assert.ok(text.includes('不代表库里没有正文'), '缺事实②「不代表库里没有正文」（旧表没填 ≠ 没有正文）');
+  assert.ok(text.includes('取数面只有一处'), '缺事实③「取数面只有一处」');
+  assert.ok(text.includes('sessions_by_workspace'), '缺唯一取数面的 API 名（sessions_by_workspace）');
+  assert.ok(!text.includes('拿不到 worker 对话正文'),
+    '正文还在断言「拿不到 worker 对话正文」（旧口径已作废，留着就是教下一轮取错数）');
+}
+
+test('召回契约：worker 正文口径必须是三条事实（旧口径「拿不到正文」不许留在正文里）', () => {
+  assertCorpusFactsWording(read('skills/session-distiller/references/corpus-locating.md'));
+});
+
+test('变异注入自证：把「旧表没填 ≠ 没有正文」那半改掉 ⇒ 上面那条哨兵必须翻红（不许恒绿）', () => {
+  const text = read('skills/session-distiller/references/corpus-locating.md');
+  const mutated = text.replace('不代表库里没有正文', '代表库里确实没有正文');
+  assert.notEqual(mutated, text, '变异没生效（正文已不含「不代表库里没有正文」）');
+  assert.throws(
+    () => assertCorpusFactsWording(mutated),
+    /不代表库里没有正文/,
+    '把旧口径那半改成「确实没有正文」时哨兵必须翻红',
+  );
+});
+
+// —— 缺陷 13：SKILL.md 的「派工未记账」三道闸 ————————————————————
+// 「派工未记账」判红要三道闸同时成立（① in_domain ② 已收尾 ③ 可归到这次 run）——
+// 口径只写在 references 里、SKILL.md 这条摘要却写「都判红并点名」⇒ 摘要教人把
+// 「三道闸不全」也当成红 ⇒ 假红。摘要必须带上三道闸。
+// 恒绿防护：三条闸各自为正（反向对照）＋ 变异注入自证（删掉任一闸 ⇒ 哨兵翻红）。
+function assertThreeGatesWording(text) {
+  assert.ok(text.includes('三道闸同时成立'), '缺「三道闸同时成立」的措辞');
+  assert.ok(text.includes('in_domain'), '缺第①道闸「in_domain」');
+  assert.ok(text.includes('已收尾'), '缺第②道闸「已收尾」');
+  assert.ok(text.includes('可归到被检查的这次 run'), '缺第③道闸「可归到被检查的这次 run」');
+  assert.ok(text.includes('unaccounted_deferred'), '缺「三道闸不全 ⇒ 记 unaccounted_deferred（可见结论，不假红）」');
+}
+
+test('召回契约：SKILL.md 摘要必须带上「派工未记账」的三道闸（宁可不红不许假红）', () => {
+  assertThreeGatesWording(read('skills/session-distiller/SKILL.md'));
+});
+
+test('变异注入自证：改掉「已收尾」那道闸 ⇒ 上面那条哨兵必须翻红（不许恒绿）', () => {
+  const text = read('skills/session-distiller/SKILL.md');
+  const mutated = text.replace('② 派工已收尾', '② 派工收没收尾都行');
+  assert.notEqual(mutated, text, '变异没生效（SKILL.md 已不含「② 派工已收尾」）');
+  assert.throws(
+    () => assertThreeGatesWording(mutated),
+    /已收尾/,
+    '改掉「已收尾」那道闸时哨兵必须翻红',
+  );
+});
