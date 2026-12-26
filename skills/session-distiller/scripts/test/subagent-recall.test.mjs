@@ -214,11 +214,40 @@ test('session-distiller：召回节口径更新（三阶段 + 事实源 + 落点
   assert.ok(!sd.includes('真源是 `~/.zcode/cli/db/db.sqlite`'), '旧口径「真源是写死的 zcode 路径」残留');
 });
 
-test('session-distiller：Step 5.5 轮次上限 2 轮且旧「最多 3 轮」已清', () => {
+test('session-distiller：轮次上限正文只在 task-brief.md 一处（SKILL.md 只指路）', () => {
+  const brief = read('skills/adversarial-design-review/references/task-brief.md');
   const sd = read('skills/session-distiller/SKILL.md');
-  assert.ok(sd.includes('轮次上限 2 轮'), 'Step 5.5 未写 2 轮上限');
+  assertRoundCapSingleSource(sd, brief);
+});
+
+// 恒绿防护：上面那条哨兵配一条变异注入自证（把复述塞回消费侧 ⇒ 哨兵必须翻红）。
+// 为什么必须配：这条哨兵是**否定型**断言（消费侧不得含某句）——不配守卫的话，
+// 「正文里根本没这句」与「正文里那句被删了」两种情况都恒绿，测不出任何东西。
+function assertRoundCapSingleSource(sd, brief) {
+  // 对比型断言：先断言权威侧为正，再断言消费侧不再复述正文
+  // （D8：SKILL.md 曾逐字复述 task-brief.md 的「轮次上限 2 轮」正文，而它自己写着「权威正文，本技能不复述」）
+  assert.ok(brief.includes('轮次上限 2 轮'), '权威侧（task-brief.md）必须含「轮次上限 2 轮」正文');
+  assert.ok(!sd.includes('轮次上限 2 轮'),
+    '消费侧（session-distiller/SKILL.md）不得复述「轮次上限 2 轮」正文（两处各写一遍必然漂移）');
+  assert.ok(sd.includes('task-brief.md'), 'session-distiller 必须指路 task-brief.md');
   assert.ok(!sd.includes('最多 3 轮'), '旧轮次上限「最多 3 轮」残留（与 #180 冲突）');
   assert.ok(!sd.includes('轮次上限 3 轮'), '轮次上限被改回 3 轮（与 #180 冲突）');
+}
+
+test('变异注入自证：把「轮次上限 2 轮」复述塞回 session-distiller/SKILL.md ⇒ 上面那条哨兵必须翻红（不许恒绿）', () => {
+  const brief = read('skills/adversarial-design-review/references/task-brief.md');
+  const sd = read('skills/session-distiller/SKILL.md');
+  const anchor = '  `references/task-brief.md` §派发纪律（issue #153，权威正文，本技能不复述——两处各写一遍必然漂移）。';
+  const mutated = sd.replace(
+    anchor,
+    anchor + '\n- **轮次上限 2 轮**（issue #180）——第 1 轮未达门槛 → 返工并只验证「已裁定已修」条目。'
+  );
+  assert.notEqual(mutated, sd, '变异没生效（SKILL.md 已不含锚点句）');
+  assert.throws(
+    () => assertRoundCapSingleSource(mutated, brief),
+    /不得复述/,
+    '把轮次上限复述塞回消费侧时哨兵必须翻红',
+  );
 });
 
 test('裁决表模板带「来源」列（check_recall.py 的取数面有模板可抄）', () => {
