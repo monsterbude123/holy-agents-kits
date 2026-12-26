@@ -524,7 +524,9 @@ test('绿：D3 分支不崩 —— linked 行的会话不在枚举里 ⇒ 出 JS
   const r = runFixture(fx);
   assert.ok(
     !/Traceback|UnboundLocalError/.test(r.stderr),
-    `不该崩（traceback）：${r.stderr.slice(0, 400)}`
+    // 报错信息带 stderr 的**头尾**两截：异常类型在 traceback 末尾（UnboundLocalError
+    // 之类），只截头 400 字会把它截掉 ⇒ 复现者看不到「到底是哪个错」。
+    `不该崩（traceback）：${r.stderr.slice(0, 400)} …尾… ${r.stderr.slice(-300)}`
   );
   assert.ok(r.payload.problems, '脚本必须输出 JSON 判定（problems 段存在）');
   assert.ok(
