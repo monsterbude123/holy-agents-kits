@@ -45,7 +45,7 @@
 // 见 65c667f 实测：operations.md 保留「旧检查名已移除」注记 + 测试负向断言，均合法。
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, dirname } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -144,17 +144,43 @@ function collectCandidates(range, migratedSubtrees) {
   return { idents: [...idents], oldPaths: [...new Set(oldPaths)], addedTokens, excludedFiles: excludedFiles.size };
 }
 
-function listFiles(dir, out = []) {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) {
-      if (EXCLUDE_DIR_RE.test(p)) continue;
-      listFiles(p, out);
-    } else {
-      if (EXCLUDE_FILE_RE.test(p)) continue;
-      if (statSync(p).size > TEXT_MAX_BYTES) continue;
-      out.push(p);
-    }
+function listFiles() {
+  // 扫描面 = **仓内已入库文件**（git ls-files），内容仍取工作树当前内容。
+  //
+  // 为什么不是「整个磁盘工作树」（2026-12-27 修）：本仓工作树里堆着大量**本机未入库**的
+  // 产物（.local/ 派工台账与证据包、.tmp/ 过程件、.planning/ .auto/ .video_agent/ 宿主
+  // 状态、skills/*/.venv/ 依赖缓存……实测 6363 个文件里只有 724 个已入库）。旧口径会把
+  // 这些文件里的**旧名残留**算成「仓内仍有残留」⇒ 假红。实测旧口径 18 个提交窗口里有 4 个
+  // 假红（命中全在本机未入库目录：.local/ 派工台账与证据包、.tmp/ 过程件），收敛扫描面后
+  // 这 4 个窗口全部转绿，且**没有任何一个已入库文件的命中被漏掉**（逐窗口比对：差异命中
+  // 100% 落在未入库目录）。
+  // 本机临时文件里出现旧名，与「仓内引用没同步」是两回事 —— 门禁结论不能被「这台机器上
+  // 有没有那个本机生成的文件」改写（与 exceptions-fresh.mjs 的 locator 口径同一条原则）。
+  //
+  // 迁移注记（旧实现自述，防误判为「重命名未同步」）：旧实现用
+  // readdirSync(dir, { withFileTypes: true }) 递归整个磁盘工作树，靠 e.isDirectory()
+  // 判目录。这三个名字是 Node 内置 API 名（仓内另有 exceptions-fresh.mjs:416 自有的
+  // isDirectory(p) 定义），在别的脚本里独立在用，删掉本文件这次调用**不是**改名 ⇒ 按
+  // 头注 §1「added 行仍出现旧名 ⇒ 不算候选」的口径，它们在本窗口 added 侧自证，不会
+  // 被本门当重命名候选扫全仓（否则每次删一处 readdirSync 调用都会把仓内 60+ 处合法
+  // 用法报成残留）。它们在别的窗口若真的被改名/删掉，本门照常按候选扫。
+  //
+  // 边界：内容仍读工作树（未提交的改动照常参与判定），只是**文件清单**收敛到已入库集合；
+  // 未入库的新文件不参与残留判定（它们不是「仓内」内容）。
+  const r = sh("git", ["-c", "core.quotepath=false", "ls-files", "-z"]);
+  if (r.code !== 0) {
+    // 取不到清单 ⇒ 报退出码 2（环境错误），不许静默当空集放行（fail-closed）。
+    console.error(`环境错误 ${GATE_ID}：git ls-files 失败（${r.out.trim().slice(0, 120)}）`);
+    process.exit(2);
+  }
+  const out = [];
+  for (const rel of r.out.split("\0")) {
+    if (!rel) continue;
+    if (EXCLUDE_DIR_RE.test(rel)) continue;
+    if (EXCLUDE_FILE_RE.test(rel)) continue;
+    const p = join(ROOT, rel);
+    try { if (statSync(p).size > TEXT_MAX_BYTES) continue; } catch { continue; }
+    out.push(p);
   }
   return out;
 }
@@ -170,7 +196,7 @@ function sectionTokens(lines, idx) {
 
 function findResiduals(candidates, addedTokens, exemptTokens) {
   const residuals = [];
-  for (const p of listFiles(ROOT)) {
+  for (const p of listFiles()) {
     let text;
     try {
       text = readFileSync(p, "utf8");
@@ -244,6 +270,52 @@ function selfTest() {
     git("add", "-A"); git("commit", "-m", "migration note");
     r = gate();
     expect("added 行自引旧名 → 不算候选 → exit 0", r.status, 0);
+    // ── 扫描面口径（2026-12-27）：残留只认**仓内已入库文件**（git ls-files）——
+    //    未入库的本机产物（.local/ .tmp/ 之类）里的旧名不算「仓内残留」⇒ 不得报红；
+    //    已入库文件里的旧名仍然必须报红（口径收紧不得把真命中一起放掉）。
+    // 夹具：SCANFACE_LEGACY 这个旧名在 a.mjs / b.mjs 之间轮转制造「删除候选」窗口，
+    // 另备一份**未入库**的 scratch/keep-old-token.txt 携带同一个旧名。
+    put("lib/a.mjs", "export const SCANFACE_LEGACY = 1;\n");
+    put("lib/b.mjs", "export const SCANFACE_LEGACY = 2;\n");
+    git("add", "-A"); git("commit", "-m", "scan-face fixture base");
+    // 窗口①：a.mjs 去掉旧名（造候选），b.mjs 仍持有旧名（已入库残留）⇒ 必须报红
+    put("lib/a.mjs", "export const SCANFACE_NEW = 1;\n");
+    git("add", "lib/a.mjs"); git("commit", "-m", "drop old token from a");
+    r = gate();
+    expect("已入库文件里的旧名 → 报红 → exit 1", r.status, 1);
+    const outTracked = (r.stdout || "") + (r.stderr || "");
+    cases.push(["已入库残留被点名（lib/b.mjs）", outTracked.includes("lib/b.mjs:"), outTracked.slice(0, 300)]);
+    // 窗口②：b.mjs 也去掉旧名 ⇒ 已入库面无残留 ⇒ 绿（先建立「候选存在但无残留」的绿基线）
+    put("lib/b.mjs", "export const SCANFACE_NEW = 2;\n");
+    git("add", "lib/b.mjs"); git("commit", "-m", "drop old token from b");
+    r = gate();
+    expect("已入库面无残留 → exit 0", r.status, 0);
+    // 窗口③：备一份**未入库**的 scratch 文件携带旧名，再制造一个删除候选窗口
+    //   ⇒ 旧名只存在于本机未入库文件里 ⇒ 不得报红（旧口径会误报 exit 1）
+    put("scratch/keep-old-token.txt", "过期残留 SCANFACE_LEGACY 留在这里\n");
+    put("lib/b.mjs", "export const SCANFACE_LEGACY = 4;\n");
+    git("add", "lib/b.mjs"); git("commit", "-m", "re-add old token to b");
+    put("lib/b.mjs", "export const SCANFACE_NEW = 4;\n");
+    git("add", "lib/b.mjs"); git("commit", "-m", "drop old token from b again");
+    r = gate();
+    expect("旧名只在未入库文件里 → 不算残留 → exit 0", r.status, 0);
+    const outScratch = (r.stdout || "") + (r.stderr || "");
+    cases.push(["未入库文件里的旧名不被点名", !outScratch.includes("scratch/keep-old-token.txt:"), outScratch.slice(0, 300)]);
+    // 阳性注入：同一份文件一旦入库 ⇒ 旧名立刻被点名（证明上例是「未入库不算残留」而绿，
+    // 不是「根本找不到残留」而绿 —— 口径收紧没有把真命中一起放掉）
+    git("add", "-A"); git("commit", "-m", "commit the scratch file");
+    put("lib/a.mjs", "export const SCANFACE_LEGACY = 5;\n");
+    git("add", "lib/a.mjs"); git("commit", "-m", "re-add old token to a");
+    put("lib/a.mjs", "export const SCANFACE_NEW = 5;\n");
+    git("add", "lib/a.mjs"); git("commit", "-m", "drop old token from a again");
+    r = gate();
+    expect("同一文件入库后 → 旧名被点名 → exit 1", r.status, 1);
+    const outNowTracked = (r.stdout || "") + (r.stderr || "");
+    cases.push(["入库后旧名被点名（scratch/keep-old-token.txt）", outNowTracked.includes("scratch/keep-old-token.txt:"), outNowTracked.slice(0, 300)]);
+    git("rm", "-q", "scratch/keep-old-token.txt");
+    git("add", "-A"); git("commit", "-m", "remove scratch file");
+    r = gate();
+    expect("删除后 → exit 0", r.status, 0);
     // D/R 旧路径红：git mv 后旧路径引用残留 → exit 1 点名 [path]
     git("mv", "doc.md", "guide.md");
     git("add", "-A"); git("commit", "-m", "move doc");

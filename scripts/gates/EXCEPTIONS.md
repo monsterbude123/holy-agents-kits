@@ -240,6 +240,17 @@ except-rename-sync: session_
 # 出处：skills/session-distiller/references/corpus-locating.md:29、skills/session-distiller/scripts/extract_signals.py:404
 except-rename-sync: message_id
 
+# parent_id：宿主会话库 schema 列名（`session.parent_id` / `session_v2.parent_id`），
+# session-distiller 的语料定位与召回机制正文/脚本里在讲「按父子链接找子代理」这条现成路径时
+# 独立在用，不是被改掉内容的残留。
+# 登记原因：3c90506 窗口删掉了含 `session.parent_id` 的一行文档 ⇒ 残留扫描把该 token 提成删除候选；
+# 残留扫描是子串匹配 ⇒ 现网在用的新写法（同一个真实列名）也被算成旧名残留（假红），
+# 该次提交被迫 --no-verify 绕过。按门禁协议登记 token 豁免（性质 B：独立在用的 schema 字段名）。
+# 命中情况：命中文件 4 / 命中处数 8；性质 B：corpus-locating.md、subagent-recall.md、host_corpus.py
+# 与 subagent-recall.test.mjs 四处各自独立在用宿主会话库的真实列名 parent_id。
+# 出处：skills/session-distiller/references/corpus-locating.md:33、skills/session-distiller/references/subagent-recall.md:40、skills/session-distiller/references/subagent-recall.md:44、skills/session-distiller/scripts/host_corpus.py:21、skills/session-distiller/scripts/host_corpus.py:22、skills/session-distiller/scripts/host_corpus.py:297、skills/session-distiller/scripts/test/subagent-recall.test.mjs:116
+except-rename-sync: parent_id
+
 ### 机器路径族的豁免走行内标记（不登记在本文件）
 
 `check-doc-hygiene.sh`（human-docs）与 `validate_skill.py` 的 forbid_windows_paths 共用
