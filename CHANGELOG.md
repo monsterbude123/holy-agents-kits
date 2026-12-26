@@ -4,6 +4,64 @@
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
 
+## 0.30.7
+
+> **子代理工作经验从「默认丢掉」变成「机器可对账」** —— 本版把子 agent 的过程从只存在于
+> 上下文里，改成有台账、有回报契约、有对账判据的资产；同时落地装机副本的版本标记与
+> 自动更新通道，并把例外门禁的结论从「随机器而变」改成「随仓库而变」。
+
+### 变更
+
+- **skills/session-distiller（子代理经验召回机制，PR #186）**：派工即记账（`.local/subagent-ledger/*.jsonl`
+  的 last-wins 台账）+ 7 段回报契约（任务与判据 / 交付物清单 / 证据 / 偏离与未决项 / 踩坑账 /
+  经验候选 / 成本账；第 3 段「证据」与第 5 段「踩坑账」非空、第 5 段逐条含
+  「当时以为 / 实际是 / 教训是」三要素、第 1 段逐字复述台账里的 `done_means`）+ 三数对账
+  （`check_recall.py`：成熟派发数 = 回报数 = 成熟落库数，dispatch_id 去重计）。判据实现落在
+  `skills/session-distiller/scripts/check_recall.py`，正文口径落在
+  `skills/session-distiller/references/subagent-recall.md`；新增 `host_corpus.py`
+  （语料真源只读探测）与 `extract_signals.py` 自检，`npm test` 链新增这两条 python self-test。
+  - **为什么需要它**：蒸馏的原料是整轮工作（主 agent 的过程 + 每个子 agent 的过程），而子 agent
+    的过程默认被丢掉——**漏蒸没有任何机制会暴露**。台账之外另取一路独立输入（编排器的派发集合）
+    做双向差集：两侧任一有缺口即非零退出并点名。
+  - **对账域 = 成熟行**（`status=done` ∪ 已有可读回报）：在跑的派工（`dispatched`/`linked` 且尚无
+    回报）归「尚未回报」（`not_yet_reported`）——可见、不判红、不进三数。判「漏蒸」只看成熟行，
+    否则会把「worker 还在跑」误报成「回报丢了」。
+  - **pending 窗口显式化**：默认 1440 分钟，docstring / 正文 / J15 三处同值，并有窗口两侧边界用例
+    （1439 分钟绿 / 1441 分钟红）与代码常量↔正文数字的对账哨兵。
+  - **可见面口径**：`matured_dispatched`（对账域里的派工数）= `reported` = `distilled`；
+    `dispatched` 是台账行总数（**含**在跑行），它与 `reported` 不相等是正常的，差值即
+    `not_yet_reported` 的个数——不许拿 `dispatched` 当对账用的派发数。
+- **bin/cli.js + .agents/skills/kit-release（PR #179，issue #178）**：装机副本版本标记
+  （`<安装目录>/.kits-state.json`）+ `check-update`（只读，退出码 `0`/`10`/`2`）+ `update`
+  （覆盖更新，退出码 `0`/`1`/`2`）+ `check-update --notify-cmd` 通知钩子。
+  - **状态不许说谎**：部分失败时**不推进**状态里的版本号（坏掉的技能必须能被每日闭环重试）；
+    技能集合取「旧集合 ∪ 本次意图集合」并集，不按磁盘实况重算。`skipped=`（没覆盖）与
+    `failed=`（复制失败）分开记，但两者同样意味着「没装到本版本」。
+  - **退出码契约冻结**（issue #178）：`check-update ∈ {0,10,2}`、`update ∈ {0,1,2}`；`10` 的含义
+    不扩。
+- **scripts/gates（PR #182 + #187）**：EXCEPTIONS.md 逐条重写（登记原因 / 命中情况 / 出处三段 +
+  匹配口径说明）+ 新增「登记↔实况」机器门禁 `exceptions-fresh`（harness-check 第六个检查器）；
+  例外必要性探针改按**仓内已入库**内容判定——原先按本机磁盘判定 ⇒ 同一个 commit 在有/无本机
+  凭据文件的机器上结论相反（假红）⇒ 门禁结论不再随机器漂移。
+- **skills/kit-release**：冷上下文审查判据写成机器可判的形式（≥10 文件或跨 ≥3 技能即开独立上下文
+  审查，**只给材料不给自审结论**）；第 8 步装机核对的权威口径（逐文件 `sha256` 比对、npm 发包剥离
+  还原件属已知例外、禁从工作树复制）。
+
+### 已验
+
+- kits `npm test` 全量绿：node 537 通过 / 0 失败 · pytest 141 通过 · `check:pack` 1050 文件干净 ·
+  `npm run check` exit 0
+- **失败集合与基线逐条比对、不新增失败**：基线（0.30.6 树）唯一非零来源是 run-tests 的 node 批次
+  环境型超时（判 exit 2）；本轮同形态超时经「饱和自动复跑」自愈 ⇒ 退出码 0，比基线少一项。
+  比对留痕见 `.local/release-evidence/0.30.7-npm-test-baseline-compare.md`
+- `check_recall.py` / `host_corpus.py` / `extract_signals.py` 三条自检 EXIT=0；
+  `check-skill.mjs` 通过；`check-skill-graph.mjs` 硬依赖无环
+
+### 已知残留
+
+- `package-lock.json` 长期漂移（lock 停在 0.13.3、`package.json` 已是 0.30.7）——按冻结口径本版
+  只登记不改。
+
 ## 0.30.6
 
 > **收口两轮外部波次 + 环境型失败沉淀** —— 4 个外部 PR（#171–#174）审查合并（quotePath 缺陷修复 +
