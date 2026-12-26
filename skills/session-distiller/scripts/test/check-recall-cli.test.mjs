@@ -579,6 +579,85 @@ test('红：回报路径串号（指向别的 dispatch 的回报）⇒ 防串号
   );
 });
 
+// ── 防串号补漏：一份回报顶两个派工（落点不带 id）不许假绿 ─────────────────────
+// 为什么要有这条用例：防串号原来只在「落点串里出现 ctx_ token」时才比对
+// ⇒ 一份**不带 id** 的回报被两个 done 行同时指认时，两边都「比不出问题」
+// ⇒ exit 0 假绿（实测缺陷：两份 done 行都指向同一个 shared.md）。
+// 落点不带本派工 id = J2「落点 id == 台账 dispatch_id」违约 ⇒ 判红且两个派工都点名。
+test('红：两份派工指向同一个不带 id 的回报 ⇒ 判红且两个派工都点名', () => {
+  mustHaveScript();
+  const root = mkdtempSync(join(tmpdir(), 'check-recall-shared-'));
+  const reports = join(root, 'reports');
+  mkdirSync(reports, { recursive: true });
+  writeFileSync(join(reports, 'shared.md'),
+    REPORT.replace('{done_means}', DONE_MEANS).replaceAll('{did}', IDS[0]), 'utf8');
+  const lines = IDS.map((did) => JSON.stringify(ledgerRow(did, { report_path: 'reports/shared.md' })));
+  const ledger = join(root, '.local', 'subagent-ledger', 'sess-shared.jsonl');
+  mkdirSync(join(root, '.local', 'subagent-ledger'), { recursive: true });
+  writeFileSync(ledger, lines.join('\n') + '\n', 'utf8');
+  const warden = join(root, 'warden.md');
+  writeFileSync(warden, wardenFor(IDS), 'utf8');
+  const orch = join(root, 'orch.json');
+  writeFileSync(orch, JSON.stringify(orchPayload(IDS)), 'utf8');
+  const agents = join(root, 'agents.json');
+  writeFileSync(agents, JSON.stringify(agentPayload(IDS.map(SESSION))), 'utf8');
+
+  const r = runScript(ledger, warden, { orchestrator: orch, agentList: agents });
+  assert.notEqual(r.code, 0, '一份回报顶两个派工必须非零退出（修前实测是 0 = 假绿）');
+  const named = r.payload.problems.filter((p) => p.includes('没有带本派工的 dispatch_id'));
+  assert.equal(named.length, 2, `两个派工都该被点名，实际：${JSON.stringify(r.payload.problems)}`);
+  for (const did of IDS) {
+    assert.ok(
+      r.payload.problems.some((p) => p.includes('没有带本派工的 dispatch_id') && p.includes(did)),
+      `必须点名 ${did}，实际：${JSON.stringify(r.payload.problems)}`
+    );
+  }
+
+  // 变异注入：把「落点必须带本派工 id」那半改回修复前 ⇒ 必须回到 exit 0（证明本用例不是恒绿）
+  const mutated = mutateScript((src) => {
+    const out = src.replace('if not tokens and dispatch_id not in landing:', 'if False:');
+    assert.notEqual(out, src, '变异注入没有生效（源码没变）——变异自证失效');
+    return out;
+  });
+  const m = runScriptAt(mutated, ledger, warden, {
+    orchestrator: orch, agentList: agents, corpus: false,
+  });
+  assert.equal(
+    m.code, 0,
+    `变异体（删掉「落点必带本派工 id」判据）必须回到 exit 0：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+// 防串号的比对面 = **落点串**（台账 report_path 原文 / 落点约定路径），不是解析后的绝对路径：
+// 绝对路径里出现的别的 ctx_ token 是工作区目录名，不是落点 id ⇒ 拿它比对会假红。
+// （夹具目录名故意带一个别的 ctx_ token，模拟「工作区目录名里恰好有 id 字样」。）
+test('绿：落点串带本派工 id、但绝对路径里含别的 ctx_ token ⇒ 不误判串号', () => {
+  mustHaveScript();
+  const root = mkdtempSync(join(tmpdir(), 'ctx_other999-'));
+  const reports = join(root, 'reports');
+  mkdirSync(reports, { recursive: true });
+  const did = IDS[0];
+  writeFileSync(join(reports, `task-${did}.md`),
+    REPORT.replace('{done_means}', DONE_MEANS).replaceAll('{did}', did), 'utf8');
+  const ledger = join(root, '.local', 'subagent-ledger', 'sess-land.jsonl');
+  mkdirSync(join(root, '.local', 'subagent-ledger'), { recursive: true });
+  writeFileSync(ledger, JSON.stringify(ledgerRow(did)) + '\n', 'utf8');
+  const warden = join(root, 'warden.md');
+  writeFileSync(warden, wardenFor([did]), 'utf8');
+  const orch = join(root, 'orch.json');
+  writeFileSync(orch, JSON.stringify(orchPayload([did])), 'utf8');
+  const agents = join(root, 'agents.json');
+  writeFileSync(agents, JSON.stringify(agentPayload([SESSION(did)])), 'utf8');
+
+  assert.ok(root.includes('ctx_other999'), '夹具目录名必须带一个别的 ctx_ token，否则本用例测不到');
+  const r = runScript(ledger, warden, { orchestrator: orch, agentList: agents });
+  assert.equal(r.code, 0, `不该因目录名里的 ctx_ token 判红：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('防串号')),
+    `不该报防串号：${JSON.stringify(r.payload.problems)}`
+  );
+});
+
 test('绿：同一个 task 的两个 dispatch（追问轮次）⇒ 不判重复', () => {
   mustHaveScript();
   const fx = buildFixtures();

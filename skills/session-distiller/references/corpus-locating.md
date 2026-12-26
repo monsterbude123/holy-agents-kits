@@ -12,7 +12,7 @@
 
 | 路径 | 是什么 | 是不是语料真源 |
 |---|---|---|
-| `~/.local/share/opencode/opencode.db` | **opencode / opencode2 宿主**（本机当前，458 MB，mtime 当天） | ✅ 真源：`session` / `session_v2` / `message` / `part`，载荷在 `data` JSON 列（与 zcode 同构） |
+| `~/.local/share/opencode/opencode.db` | **opencode / opencode2 宿主**（本机当前，mtime 当天） | ✅ 真源：**两代表并存**——老代 `session` / `message` / `part` ＋ 新代 `session_v2` / `session_message` / `session_part`，载荷在 `data` JSON 列（与 zcode 同构） |
 | `~/.zcode/cli/db/db.sqlite` | zcode 宿主（11.2 GB，mtime 2026-12-23，库里最新 session 2026-12-21） | ✅ 真源，但**在别的宿主上是 3 天前的旧库** |
 | `~/AppData/Roaming/rune-opencode.stable/opencode.sqlite` | 桌面版 opencode 的库 | ❌ **不是语料真源**：schema 不同（`document` / `state` / `session_preview`，**无 `session` 表**） |
 
@@ -22,12 +22,19 @@
 **口径**：
 
 - 真源解析只有一处实现 → `scripts/host_corpus.py`（候选顺序 opencode → zcode；
-  按 schema 判定（必须有 `session`/`message`/`part` 三表）；**探测不到明确报错，不静默回退**）。
+  按 schema 判定——**两套表任一齐即算真源**：旧代 `session`/`message`/`part`，
+  新代 `session_v2`/`session_message`/`session_part`；**探测不到明确报错，不静默回退**）。
 - `extract_signals.py` 不再写死路径：`--host opencode|zcode` 指定宿主，不给则自动探测，
   也可 `--db` 显式指定；探测不到 ⇒ 非零退出 + 错误文案，**不回退到旧库**。
-- ⚠️ 本机 opencode.db **能 join 出「worker 是哪个 opencode2 会话」**（`session_v2.directory` = worker 工作区，
-  `session.parent_id` 对 Orca 托管会话**全为 NULL**，12/12），但这些会话在同库 `message`/`part` 表里 **0 行**
-  ⇒ **拿不到 worker 对话正文**。别把「从 opencode.db 读 worker 正文」当成方案。
+- ✅ **worker 对话正文拿得到，但不在老表里**（2026-12-26 实测本机 opencode.db）：
+  worker 会话在 `session_v2`（`directory` = worker 工作区；`parent_id` 对 Orca 托管会话全为 NULL
+  ⇒ 别走父子链接），它们在**老表** `message`/`part` 里确实 **0 行**（老表只覆盖老代 `session` 的 163 个会话），
+  但**新表** `session_message`（26365 行）/`session_part`（35223 行）按 `session_v2.id` join 就有正文。
+  实测逐工作区（message/part）：kits-subagent-recall 1391/2493、kits-exceptions-audit 215/428、
+  fix-exceptions-gate 175/421、release-cold-review 178/329、kits-update-mech 163/302、
+  kits-issues-175-177 110/222、logperch 168/329、shag 300/537。
+  ⇒ 「从 opencode.db 读 worker 正文」**是可行方案**，取数面 = 新表 join `session_v2.id`；
+  `host_corpus.sessions_by_workspace` 已按这个口径取（老代宿主则取 `part` 表）。
 
 ---
 

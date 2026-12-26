@@ -403,3 +403,87 @@ test('变异注入自证：删掉「查不到不判」那档 ⇒ 上面那条哨
     '删掉「查不到不判」那档时哨兵必须翻红',
   );
 });
+
+// 独立审查缺陷②（防串号假绿）的口径哨兵——比对面必须写清是**落点串**：
+//   ① 「防串号的比对面 = 落点串」（不比解析后绝对路径——根目录里碰巧带别的 ctx_ token 是假红来源）；
+//   ② 「存在性规则」（落点串必须含 ctx_ token 或本派工 id；一份不带 id 的回报被两个派工
+//   同时指认 ⇒ 判红，否则 exit 0 假绿）。
+// 为什么要有这条哨兵：这两条是**判据层**口径，只留在 check_recall.py 代码里，
+// 下一个人读正文会以为「比的是绝对路径」「id 对上就行」⇒ 正文必须写清。
+// 恒绿防护：下面配两条变异注入自证（改比对面 / 删存在性规则 ⇒ 哨兵必须翻红）。
+function assertLandingStringWording(text) {
+  assert.ok(text.includes('防串号的比对面 = 落点串'), '缺「防串号的比对面 = 落点串」的口径');
+  assert.ok(text.includes('不是解析后的绝对路径'), '缺「不比解析后绝对路径」的口径（根目录 token 假红来源）');
+  assert.ok(text.includes('存在性规则'), '缺「存在性规则：落点必须带本派工 id」的口径');
+  assert.ok(text.includes('一份回报不能顶多个派工'), '缺「一份回报不能顶多个派工」的判红文案');
+}
+
+test('召回契约：防串号比对面 = 落点串 + 落点必须带本派工 id（缺陷②口径必须写在正文）', () => {
+  assertLandingStringWording(read('skills/session-distiller/references/subagent-recall.md'));
+  // J2 判据行同步（判据清单不许与正文脱节）
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  const j2 = text.split('\n').find((l) => l.startsWith('| J2 |'));
+  assert.ok(j2, '判据清单缺 J2 行');
+  assert.ok(j2.includes('落点串'), 'J2 行缺「比对面 = 落点串」');
+  assert.ok(j2.includes('落点没带 id'), 'J2 行失败形态缺「落点没带 id」');
+  // 代码侧对账：正文说的两件事在 check_recall.py 里必须真的实现（防文档漂移）
+  const code = read('skills/session-distiller/scripts/check_recall.py');
+  assert.ok(code.includes('防串号（补漏）'), 'check_recall.py 缺存在性规则的实现注释');
+  assert.ok(code.includes('没有带本派工的 dispatch_id'), 'check_recall.py 缺存在性规则的判红文案');
+});
+
+test('变异注入自证：改掉比对面/删存在性规则 ⇒ 缺陷②哨兵必须翻红（不许恒绿）', () => {
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  // 变异一：把比对面改回「绝对路径」（缺陷②修前的错误口径）
+  const mutatedSurface = text.replace('防串号的比对面 = 落点串', '防串号的比对面 = 绝对路径');
+  assert.notEqual(mutatedSurface, text, '变异没生效（正文已不含「防串号的比对面 = 落点串」）');
+  assert.throws(
+    () => assertLandingStringWording(mutatedSurface),
+    /落点串/,
+    '改回「绝对路径」比对面时哨兵必须翻红',
+  );
+  // 变异二：删掉存在性规则那半
+  const mutatedPresence = text.replace('**存在性规则**', '**可选规则**');
+  assert.notEqual(mutatedPresence, text, '变异没生效（正文已不含「**存在性规则**」）');
+  assert.throws(
+    () => assertLandingStringWording(mutatedPresence),
+    /存在性规则/,
+    '删掉存在性规则时哨兵必须翻红',
+  );
+});
+
+// 独立审查缺陷③（corpus-locating.md 陈旧断言）的口径哨兵——worker 正文**拿得到**：
+//   老断言「拿不到 worker 对话正文」是错的：老表 message/part 只覆盖老代 session，
+//   worker 正文在新代表 session_message/session_part（按 session_v2.id join）。
+//   schema 判定必须认两代表（只认老表 ⇒ 新代库被判「不是语料真源」⇒ 假红）。
+// 恒绿防护：正向断言先立（拿得到），否定断言（不许再出现「拿不到 worker 对话正文」）
+// 配变异注入自证（把「拿得到」改回「拿不到」⇒ 哨兵必须翻红）。
+function assertWorkerCorpusWording(text) {
+  assert.ok(text.includes('worker 对话正文拿得到'), '缺「worker 对话正文拿得到」的更正口径');
+  assert.ok(text.includes('session_message'), '缺新代表 session_message（worker 正文取数面）');
+  assert.ok(text.includes('session_part'), '缺新代表 session_part（worker 正文取数面）');
+  assert.ok(text.includes('两套表任一齐即算真源'), '缺「schema 判定认两代表」的口径');
+  // 否定断言：修前的错误结论不许回潮（正向对照 = 上面的「拿得到」已在）
+  assert.ok(!text.includes('拿不到 worker 对话正文'),
+    '陈旧断言「拿不到 worker 对话正文」回潮（实测 worker 正文在新代表里，拿得到）');
+}
+
+test('语料定位：worker 正文拿得到（新代表）+ schema 判定认两代表（缺陷③更正不许回潮）', () => {
+  assertWorkerCorpusWording(read('skills/session-distiller/references/corpus-locating.md'));
+  // 代码侧对账：host_corpus.py 必须真的认两代表（防文档漂移）
+  const code = read('skills/session-distiller/scripts/host_corpus.py');
+  assert.ok(code.includes('REQUIRED_TABLE_SETS'), 'host_corpus.py 缺两代表判定（REQUIRED_TABLE_SETS）');
+  assert.ok(code.includes('session_v2') && code.includes('session_message') && code.includes('session_part'),
+    'host_corpus.py 缺新代表三表');
+});
+
+test('变异注入自证：把「拿得到」改回「拿不到」⇒ 缺陷③哨兵必须翻红（不许恒绿）', () => {
+  const text = read('skills/session-distiller/references/corpus-locating.md');
+  const mutated = text.replace('worker 对话正文拿得到', 'worker 对话正文拿不到');
+  assert.notEqual(mutated, text, '变异没生效（正文已不含「worker 对话正文拿得到」）');
+  assert.throws(
+    () => assertWorkerCorpusWording(mutated),
+    /拿得到/,
+    '改回「拿不到」时哨兵必须翻红',
+  );
+});

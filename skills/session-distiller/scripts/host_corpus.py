@@ -40,8 +40,17 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-# 语料真源必须有的表（session/message/part：zcode 与 opencode 同构，载荷在 data JSON 列）。
+# 语料真源必须有的表。**两套 schema 都算**（同一宿主的新旧两代表并存）：
+#   旧代（zcode 形态）：session / message / part
+#   新代（opencode 形态）：session_v2 / session_message / session_part
+# 实测（2026-12-26，本机 opencode.db）：两套都在库里，老表（message 9331 行 / part 31117 行）
+# 只覆盖老代 `session` 表的 163 个会话；worker 会话在 `session_v2` 里，正文在新表
+# ⇒ **只认老表会把新代库判成「不是真源」，也会让 worker 正文查不到**。
 REQUIRED_TABLES = ("session", "message", "part")
+REQUIRED_TABLE_SETS = (
+    REQUIRED_TABLES,
+    ("session_v2", "session_message", "session_part"),
+)
 
 # 候选宿主（顺序 = 探测优先级：当前宿主在前）。不含 rune —— 它没有 session 表（H3）。
 HOST_ORDER = ("opencode", "zcode")
@@ -91,12 +100,20 @@ def probe(path: Path) -> dict:
         info["reason"] = "打不开（%s）" % exc
         return info
     info["tables"] = tables
-    missing = [t for t in REQUIRED_TABLES if t not in tables]
-    if missing:
-        info["reason"] = "schema 不合：缺表 %s（不是语料真源）" % "、".join(missing)
+    matched: tuple[str, ...] | None = None
+    misses: list[str] = []
+    for tableset in REQUIRED_TABLE_SETS:
+        missing = [t for t in tableset if t not in tables]
+        if not missing:
+            matched = tableset
+            break
+        misses.append("%s（缺 %s）" % ("/".join(tableset), "、".join(missing)))
+    if matched is None:
+        info["reason"] = "schema 不合：两套表都没齐 —— %s（不是语料真源）" % "；".join(misses)
         return info
     info["ok"] = True
-    info["reason"] = "schema 合（session/message/part 齐）"
+    info["schema_tables"] = list(matched)
+    info["reason"] = "schema 合（%s 三表齐）" % "/".join(matched)
     return info
 
 
@@ -254,6 +271,24 @@ def _session_table(con) -> str:
     return "session"
 
 
+def _part_table(con) -> str:
+    """part 表名（新代 = session_part；旧代 = part）。取不到 ⇒ session_part（查不到 ⇒ 0 行）。
+
+    实测依据：zcode 宿主的库里没有 `session_part` ⇒ 只查 `session_part` 会让
+    **每个**会话的 parts_count 都是 0 ⇒ D8「有 parts_count > 0 的会话才算命中」永远不成立
+    ⇒ 在 zcode 宿主上把「有语料」误判成「召不回来」⇒ 假红。故两代都认。
+    """
+    try:
+        names = {r[0] for r in con.execute(
+            "select name from sqlite_master where type='table'")}
+    except sqlite3.Error:
+        names = set()
+    for table in ("session_part", "part"):
+        if table in names:
+            return table
+    return "session_part"
+
+
 def sessions_by_workspace(workspace: str, db_path: str | Path) -> list[dict]:
     """按**工作区目录** join 语料会话（只读）⇒ 第十四封 D8 的取数面。
 
@@ -290,11 +325,12 @@ def sessions_by_workspace(workspace: str, db_path: str | Path) -> list[dict]:
         if not hits:
             return []
         counts: dict[str, tuple[int, object]] = {}
+        part_table = _part_table(con)
         try:
             for sid, cnt, last in con.execute(
-                    "select session_id, count(*), max(time_created) from session_part "
+                    "select session_id, count(*), max(time_created) from %s "
                     "where session_id in (%s) group by session_id"
-                    % ",".join("?" * len(hits)),
+                    % (part_table, ",".join("?" * len(hits))),
                     [h[0] for h in hits]):
                 counts[str(sid)] = (int(cnt or 0), last)
         except sqlite3.Error:
@@ -368,6 +404,31 @@ def _make_corpus_db(path: Path, sessions: list[tuple[str, str, int]],
                         (sid, directory, created, created + 1000))
         for mid, sid, created in parts:
             con.execute("insert into session_part values (?,?,?,?,?)",
+                        (mid, sid, 1, "text", created))
+        con.commit()
+    finally:
+        con.close()
+    return path
+
+
+def _make_legacy_corpus_db(path: Path, sessions: list[tuple[str, str, int]],
+                           parts: list[tuple[str, str, int]]) -> Path:
+    """造一个「旧代 schema」的语料库（session + part，**没有** session_part）。
+
+    用途：zcode 宿主形态。只查 `session_part` 会让每个会话的 parts_count 恒为 0
+    ⇒ D8「有 parts_count > 0 的会话才算命中」永远不成立 ⇒ 在 zcode 上假红。
+    """
+    con = sqlite3.connect(str(path))
+    try:
+        con.execute("create table session (id text primary key, directory text, "
+                    "time_created integer, time_updated integer)")
+        con.execute("create table part (message_id text, session_id text, "
+                    "ordinal integer, type text, time_created integer)")
+        for sid, directory, created in sessions:
+            con.execute("insert into session values (?,?,?,?)",
+                        (sid, directory, created, created + 1000))
+        for mid, sid, created in parts:
+            con.execute("insert into part values (?,?,?,?,?)",
                         (mid, sid, 1, "text", created))
         con.commit()
     finally:
@@ -483,11 +544,36 @@ def selftest() -> int:
         expect(earliest_session_time(root / "not-a-db.db") == "",
                "打不开的库 ⇒ 最早时刻为空串（不返回 0 时刻）")
 
+        # ⑬ 新代表（session_v2/session_message/session_part）单独存在 ⇒ 也算真源
+        #    （只认老表会把新代库判成「不是语料真源」——实测缺陷：worker 正文就在新表里）
+        new_set = _make_db(root / "newset.db",
+                           ("session_v2", "session_message", "session_part"))
+        info = probe(new_set)
+        expect(info["ok"] and info.get("schema_tables") ==
+               ["session_v2", "session_message", "session_part"],
+               "只带新代表的库 ⇒ 也算语料真源，实际=%s" % info["reason"])
+        # ⑭ 两套都没齐 ⇒ 仍判「不是语料真源」（不许放宽成「有 session 就算」）
+        half = _make_db(root / "half.db", ("session_v2", "session_message"))
+        info = probe(half)
+        expect(not info["ok"] and "不是语料真源" in info["reason"],
+               "两套都没齐 ⇒ 判不是语料真源，实际=%s" % info["reason"])
+
+        # ⑮ 旧代 part 表（zcode 形态）⇒ parts_count 也数得到（否则 D8 在 zcode 上恒假红）
+        legacy_db = _make_legacy_corpus_db(
+            root / "legacy-corpus.db",
+            [("ses_l1", "/wt/legacy", 1798400000000)],
+            [("m1", "ses_l1", 1798400001000), ("m2", "ses_l1", 1798400002000)])
+        lrows = sessions_by_workspace("/wt/legacy", legacy_db)
+        expect(len(lrows) == 1 and lrows[0]["parts_count"] == 2,
+               "旧代 part 表也要数得到语料行数（zcode 形态），实际=%s" % lrows)
+        expect(sessions_by_workspace("/wt/nowhere-legacy", legacy_db) == [],
+               "旧代库里目录对不上 ⇒ 空列表（不假装有语料）")
+
     if failures:
         print("host_corpus 自检失败：\n  - " + "\n  - ".join(failures), file=sys.stderr)
         return 1
     print("host_corpus 自检：显式指定/指定宿主/自动探测 + 缺表拒收 + 探测不到明确报错 + 候选顺序 + "
-          "按工作区 join 语料会话 + 按 session id 查创建时刻全过")
+          "按工作区 join 语料会话（新旧两代表 + 旧代 part 表）+ 按 session id 查创建时刻全过")
     return 0
 
 
