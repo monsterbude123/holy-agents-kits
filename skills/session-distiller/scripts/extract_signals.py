@@ -36,7 +36,13 @@ references/corpus-locating.md §四）。
 
 I/O 契约：stdout 只输出一行 JSON 摘要（``data.input`` 注明所用输入路径与口径）；事件明细
 JSONL 写 --out（给 --out 才写；两种宿主的事件同名键同义，MCode 侧多带 message_id/
-is_error/text_hit/source 供两栏计数与审计）；日志走 stderr；成功退出 0、失败退出 1。
+is_error/text_hit/source 供两栏计数与审计）；日志走 stderr。
+**退出码口径（0/1/2，与 host_corpus.py 一致）**：
+  0 = 扫描完成（哪怕语料为空：空语料是**结论的一部分**，由 payload.warning 承担）；
+  1 = 扫描过程出错（库能打开但读不动、写不出 --out 等）；
+  2 = **语料真源不可得**（--db 指到的库不存在/schema 不合，或按宿主探测不到真源）
+      ——两种入口（--db / 探测）**同一个错、同一个退出码**（旧实现 --db 给 1、探测给 2
+      ⇒ 脚本没有稳定的退出码契约，调用方没法按码分支）。
 stdout 强制 UTF-8（Windows cp1252/gbk 直跑不崩）。
 --self-test：构造临时夹具（sqlite 夹具库 + MCode 合成会话语料目录）离线跑通全链并断言
 计数/去重/抽样/信封首部/自回显/空语料报警（回归用例，不碰真库与真语料 ~/.minimax）。
@@ -709,11 +715,18 @@ def main() -> None:
         reply(payload, 0)
 
     # 语料真源：显式 --db > 指定 --host > 自动探测；探测不到 ⇒ 明确报错（不回退到旧库）
+    #   --db 分支也走 host_corpus.resolve(explicit=...)：同一套探测与报错口径
+    #   （旧实现自己判「文件不存在」⇒ 同一个错（语料真源不可得）有两个退出码：--db 给 1、
+    #   探测给 2 ⇒ 脚本没有稳定的退出码契约）。
     db_host = None
     if args.db is not None:
-        db_path = args.db
-        if not Path(db_path).exists():
-            reply({"ok": False, "error": "找不到会话库：%s" % db_path}, 1)
+        try:
+            resolved = resolve_corpus_db(explicit=args.db)
+        except CorpusDbError as exc:
+            reply({"ok": False, "error": "语料真源探测失败：%s" % exc,
+                   "hint": "用 --host opencode|zcode 指定宿主，或用 --db 显式给路径（不回退到旧库）"}, 2)
+        db_path = resolved["path"]
+        db_host = resolved.get("host")
     else:
         try:
             resolved = resolve_corpus_db(host=args.host)

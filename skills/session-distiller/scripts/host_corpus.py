@@ -233,11 +233,11 @@ def corpus_facts() -> dict:
     return chosen
 
 
-def _normalize_workspace(value: str) -> str:
-    """工作区 join key 归一（与 check_recall.normalize_workspace 同口径，别造第二套）。
+def normalize_workspace(value: str) -> str:
+    """工作区 join key 归一（**全仓唯一实现**：check_recall.py 也用它，别造第二份）。
 
     编排器给的 workspace 形如 `<worktree-uuid>::<绝对路径>` ⇒ 取 `::` 后段；
-    库里的 directory 形如 `<绝对路径>` ⇒ 正斜杠 + 去尾斜杠 + 小写。
+    库里的 directory 形如 `<绝对路径>` ⇒ 正斜杠 + 去尾斜杠 + **小写**（盘符无关）。
     """
     text = str(value or "").strip()
     if "::" in text:
@@ -300,7 +300,7 @@ def sessions_by_workspace(workspace: str, db_path: str | Path) -> list[dict]:
     按创建时刻升序；查不到 ⇒ 空列表（调用方自己判「没命中」，不许假装有语料）。
     库打不开 ⇒ 抛异常（调用方自己决定降级，不静默当「没有语料」）。
     """
-    target = _normalize_workspace(workspace)
+    target = normalize_workspace(workspace)
     if not target:
         return []
     uri = Path(db_path).resolve().as_uri() + "?mode=ro"
@@ -319,7 +319,7 @@ def sessions_by_workspace(workspace: str, db_path: str | Path) -> list[dict]:
             for sid, directory, created, updated in con.execute(
                     "select id, directory, time_created, time_updated from %s limit %d"
                     % (table, MAX_JOIN_ROWS)):
-                if _normalize_workspace(directory) != target:
+                if normalize_workspace(directory) != target:
                     continue
                 hits.append((str(sid), created, updated))
         if not hits:

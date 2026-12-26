@@ -18,11 +18,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = join(SKILL_DIR, 'scripts', 'check_recall.py');
+const HOST_SCRIPT = join(SKILL_DIR, 'scripts', 'host_corpus.py');
+const EXTRACT_SCRIPT = join(SKILL_DIR, 'scripts', 'extract_signals.py');
 
 const DONE_MEANS = '跑通 check_recall.py --self-test 并贴出输出';
 const IDS = ['ctx_aaa111', 'ctx_bbb222'];
@@ -170,7 +172,7 @@ function runScriptAt(scriptPath, ledger, warden, extra = {}) {
   const r = spawnSync('python', args, {
     encoding: 'utf8',
     timeout: 120_000,
-    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8', ...(extra.env || {}) },
   });
   let payload = {};
   const lines = String(r.stdout || '').trim().split('\n').filter((x) => x.trim());
@@ -191,19 +193,22 @@ function runScript(ledger, warden, extra = {}) {
 // ── 变异注入：把被测条件改回「修复前」的形态，用例必须翻红 ─────────────────
 // 假红修复最危险的失败模式是「用例恒真」：判据其实没被测到，绿是假的。
 // ⇒ 每条假红修复的回归用例都带一次变异注入（改回旧行为 ⇒ 必须重新报红）。
-function mutateScript(mutator) {
+//
+// opts.target  = 被变异的脚本（默认 check_recall.py）
+// opts.extra   = 变异体还需要一起复制过去的同目录模块（脚本 import 同目录模块）
+function mutateScript(mutator, opts = {}) {
+  const source = opts.target || SCRIPT;
   const root = mkdtempSync(join(tmpdir(), 'check-recall-mut-'));
-  const src = readFileSync(SCRIPT, 'utf8');
+  const src = readFileSync(source, 'utf8');
   const patched = mutator(src);
   assert.notEqual(patched, src, '变异注入没有生效（源码没变）——变异自证失效，用例可能恒真');
-  const target = join(root, 'check_recall.py');
+  const target = join(root, basename(source));
   writeFileSync(target, patched, 'utf8');
-  // 脚本 import 同目录的 check_warden_table ⇒ 一并复制（否则变异体起不来，报错不是判红）
-  writeFileSync(
-    join(root, 'check_warden_table.py'),
-    readFileSync(join(SKILL_DIR, 'scripts', 'check_warden_table.py'), 'utf8'),
-    'utf8'
-  );
+  // 脚本 import 同目录的模块 ⇒ 一并复制（否则变异体起不来，报错不是判红）
+  const extras = opts.extra || (basename(source) === 'check_recall.py' ? ['check_warden_table.py'] : []);
+  for (const name of extras) {
+    writeFileSync(join(root, name), readFileSync(join(SKILL_DIR, 'scripts', name), 'utf8'), 'utf8');
+  }
   return target;
 }
 
@@ -499,6 +504,12 @@ test('红：台账有、同 run 的编排器没有 ⇒ 「台账与事实源漂�
   assert.ok(
     r.payload.problems.some((p) => p.includes('漂移') && p.includes(IDS[1])),
     `应点名台账与事实源漂移 ${IDS[1]}，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 判词必须落到「同 run」这一支（worker-show 已证明该派工属本 run）——与 :1414 的
+  // 「编排器没有这个派工」可区分；否则把 :1408 同 run 红线改坏（if False）会静默漂移到 :1414 而逃过断言。
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('同 run 的编排器没有') && p.includes(IDS[1])),
+    `同 run 漂移必须由「同 run 的编排器没有」判词点名（不许与「编排器没有这个派工」混同），实际：${JSON.stringify(r.payload.problems)}`
   );
 });
 
@@ -870,6 +881,10 @@ test('红：done 却没回报没落库的派工 ⇒ 只出现在「缺回报」+
     `该派工必须被 J4 点名，实际：${JSON.stringify(r.payload.problems)}`
   );
   assert.ok(
+    !r.payload.problems.some((p) => p.includes('尚未回报') && p.includes(noreport)),
+    `done 行不许被说成「尚未回报」（那是 in-flight 行的措辞），实际：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
     !r.payload.problems.some((p) => p.includes('有回报但没落库')),
     `「既没回报也没落库」不许出现在「有回报但没落库」里（语义相反），实际：${JSON.stringify(r.payload.problems)}`
   );
@@ -1100,5 +1115,860 @@ test('绿：done_means 按模板贴成多行引用块（每行带 `>`）⇒ 不�
   assert.ok(
     m.payload.problems.some((x) => x.includes('未逐字复述')),
     `变异体必须重新报出「未逐字复述」假红，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 1（major，阻塞）——§1.5 字面写法的三阶段台账被自己的判据脚本判红
+//
+// 现象（复现）：按 references/subagent-recall.md §1.5 字面写三行
+//   ① dispatched 行带全派工列 ② linked 行只带 4 列 ③ done 行只带 3 列
+// ⇒ 旧实现逐行要求全量派工列 ⇒ 后两行整行丢弃 ⇒ 末态停在 dispatched
+// ⇒ 三数 1 ≠ 0 ≠ 1 并冤枉「缺回报」（那份回报其实存在）。
+//
+// 修法：字段级合并（后行只覆盖它带来的字段）+ 派工列只在**首行**要求齐全。
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** 按 §1.5 字面写法造三阶段台账（首行全列，后续行只带本阶段新增的列）。 */
+function stageLedgerRows(did) {
+  const first = ledgerRow(did, {
+    status: 'dispatched',
+    ended_at: undefined,
+    report_path: undefined,
+    outcome: undefined,
+    orca_session_id: undefined,
+    workspace: undefined,
+    linked_at: undefined,
+  });
+  delete first.report_path;
+  delete first.ended_at;
+  delete first.outcome;
+  delete first.orca_session_id;
+  delete first.workspace;
+  delete first.linked_at;
+  const linked = {
+    dispatch_id: did,
+    status: 'linked',
+    orca_session_id: SESSION(did),
+    workspace: 'wt-demo',
+    linked_at: '2026-12-26T10:05:00+08:00',
+  };
+  const done = {
+    dispatch_id: did,
+    status: 'done',
+    report_path: `reports/task-${did}.md`,
+    ended_at: '2026-12-26T10:20:00+08:00',
+  };
+  return [first, linked, done];
+}
+
+test('缺陷 1：按正文 §1.5 字面写的三阶段台账 ⇒ exit 0 / 1-1-1（不许冤枉「缺回报」）', () => {
+  mustHaveScript();
+  const did = 'ctx_stage001';
+  const fx = buildFixtures([did]);
+  // 首行带全派工列 + linked 行只带 4 列 + done 行只带 3 列（= §1.5 的写法）
+  writeFileSync(fx.ledger, stageLedgerRows(did).map((x) => JSON.stringify(x)).join('\n') + '\n', 'utf8');
+  const r = runFixture(fx);
+  assert.equal(r.code, 0, `§1.5 字面写法必须绿：${JSON.stringify(r.payload.problems)}`);
+  assert.equal(r.payload.dispatched, 1, '派发数应为 1');
+  assert.equal(r.payload.reported, 1, '回报数应为 1（回报文件真的在）');
+  assert.equal(r.payload.distilled, 1, '落库数应为 1');
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('缺回报')),
+    `不该冤枉「缺回报」：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('缺必填字段')),
+    `§1.5 的增量行不该被判「缺必填字段」：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：字段级合并退回**整行 last-wins**（= 修复前形态）⇒ 必须重新报红
+  const mutated = mutateScript((src) =>
+    src.replace(
+      `            merged = entries[dispatch_id]
+            for key, val in obj.items():
+                if key == "dispatch_id":
+                    continue
+                if val is None:
+                    continue
+                if isinstance(val, str) and not val.strip():
+                    continue
+                merged[key] = val`,
+      '            entries[dispatch_id] = dict(obj)  # 变异：整行 last-wins（修复前形态）'
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.notEqual(m.code, 0, '变异体（整行 last-wins）必须非零退出（证明用例不是恒真）');
+});
+
+test('缺陷 1：台账被压成末行（只剩 done 行）⇒ 派工不许从三数里消失，且要被点名', () => {
+  mustHaveScript();
+  const did = 'ctx_compress01';
+  const fx = buildFixtures([did]);
+  // 只留 §1.5 的最后一行（done 行只带 3 列）⇒ 首行缺派工列
+  const rows = stageLedgerRows(did);
+  writeFileSync(fx.ledger, JSON.stringify(rows[rows.length - 1]) + '\n', 'utf8');
+  const r = runFixture(fx);
+  assert.notEqual(r.code, 0, '压成末行 ⇒ 缺派工列，必须非零退出');
+  assert.equal(r.payload.dispatched, 1, '派工不许从三数里消失（仍计入派发数）');
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('缺必填字段') && p.includes(did)),
+    `必须点名这个派工（不许静默丢弃），实际：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('计入派发数')),
+    `判词必须说清它被算成什么（计入派发数），实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：首行缺派工列就整行丢弃（= 修复前形态）⇒ 派工从三数里消失
+  const mutated = mutateScript((src) =>
+    src.replace(
+      '            entries[dispatch_id] = dict(obj)\n            first_line[dispatch_id] = lineno',
+      '            first_line[dispatch_id] = lineno\n            continue  # 变异：缺派工列整行丢弃（修复前形态）'
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.equal(
+    m.payload.dispatched,
+    0,
+    `变异体（缺派工列整行丢弃）必须让派工从三数里消失（证明用例不是恒真），实际 ${m.payload.dispatched}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 2（major，阻塞）——防串号在路径无 id 时整条空转 ⇒ 一份回报顶两个派工（假绿）
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 2：两个派工共用一份无 id 路径的回报 ⇒ 必须判红并点名「落点与 dispatch_id 不符」', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  // 两个派工的 report_path 都写 reports/shared.md（路径里没有 ctx_ token ⇒ 旧判据空转）
+  const shared = join(fx.root, 'reports', 'shared.md');
+  writeFileSync(shared, REPORT.replace('{done_means}', DONE_MEANS).replaceAll('{did}', IDS[0]), 'utf8');
+  writeFileSync(
+    fx.ledger,
+    IDS.map((did) => JSON.stringify(ledgerRow(did, { report_path: 'reports/shared.md' }))).join('\n') + '\n',
+    'utf8'
+  );
+  const r = runFixture(fx);
+  assert.notEqual(r.code, 0, '一份回报顶两个派工必须非零退出（假绿洞）');
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('回报落点与台账 dispatch_id 不符')),
+    `应点名「回报落点与台账 dispatch_id 不符」，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：归属校验空转（= 修复前形态）⇒ 不再报落点不符 ⇒ 回到 exit 0 假绿
+  const mutated = mutateScript((src) =>
+    src.replace(
+      '    if tokens and all(token == dispatch_id for token in tokens):',
+      '    if True:  # 变异：归属校验空转（修复前形态）'
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.ok(
+    !m.payload.problems.some((p) => p.includes('回报落点与台账 dispatch_id 不符')),
+    `变异体（归属校验空转）必须不再报「落点不符」，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 4 ——「落库数里有台账之外的 dispatch_id」与 J8 同义双报（判词自相矛盾）
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 4：来源锚指向台账与编排器都没有的派工 ⇒ 只报一条（J8），不许同义双报', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const ghost = 'ctx_ghost999';
+  const warden = readFileSync(fx.warden, 'utf8')
+    + `| 幽灵簇 | 查无此派工的来源行 | 提炼 | 用过 | 进 Step 2 | 子代理:${ghost} |\n`;
+  writeFileSync(fx.warden, warden, 'utf8');
+  const r = runFixture(fx);
+  assert.notEqual(r.code, 0, '幽灵锚必须非零退出');
+  const hits = r.payload.problems.filter((p) => p.includes(ghost));
+  assert.equal(
+    hits.length,
+    1,
+    `同一个幽灵锚只许报一条（J8），实际 ${hits.length} 条：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    hits[0].includes('来源锚'),
+    `幽灵锚必须由 J8 点名，实际：${JSON.stringify(hits)}`
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('落库数里有台账之外的 dispatch_id')),
+    `同义双报必须删掉（旧判词「落库数里有台账之外的 dispatch_id」），实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：把旧的双报判词加回来 ⇒ 必须重新出现两条
+  const mutated = mutateScript((src) =>
+    src.replace(
+      '    # J8 来源锚零缺失门禁',
+      '    problems.append("落库数里有台账之外的 dispatch_id：%s" % "、".join(sorted(anchors_ids - dispatch_set)))  # 变异：旧双报判词\n    # J8 来源锚零缺失门禁'
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.ok(
+    m.payload.problems.some((p) => p.includes('落库数里有台账之外的 dispatch_id')),
+    `变异体（旧双报判词）必须重新报出同义双报，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 5 ——来源列贪婪匹配：跟着说明文字的 id 被改坏 ⇒ 假红 + 幽灵锚误报
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 5：来源格不合法（`子代理:ctx_x（独立簇）`）⇒ 只报一条「来源列格式非法」，不许造幽灵锚', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const badCell = '子代理:ctx_x（独立簇）';
+  const warden = readFileSync(fx.warden, 'utf8')
+    + `| 说明簇 | 来源列带了说明文字 | 提炼 | 用过 | 进 Step 2 | ${badCell} |\n`;
+  writeFileSync(fx.warden, warden, 'utf8');
+  const r = runFixture(fx);
+  const bad = r.payload.problems.filter((p) => p.includes('来源列格式非法'));
+  assert.equal(
+    bad.length,
+    1,
+    `一个非法来源格只许报一条格式问题，实际 ${bad.length} 条：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    bad[0].includes(badCell),
+    `格式问题必须原文点名那一格，实际：${JSON.stringify(bad)}`
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('来源锚指向不存在的派工') && p.includes('ctx_x')),
+    `错字不许被当成幽灵锚报出去，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：整格匹配退回贪婪匹配（= 修复前形态）⇒ 幽灵锚回来、格式问题消失
+  const mutated = mutateScript((src) =>
+    src.replace(
+      '        m = SRC_CELL_RE.match(cell)',
+      '        m = SRC_RE.search(cell)  # 变异：贪婪匹配（修复前形态）'
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.ok(
+    !m.payload.problems.some((p) => p.includes('来源列格式非法')),
+    `变异体（贪婪匹配）必须不再报「来源列格式非法」，实际：${JSON.stringify(m.payload.problems)}`
+  );
+  assert.ok(
+    m.payload.problems.some((p) => p.includes('来源锚指向不存在的派工')),
+    `变异体（贪婪匹配）必须重新造出幽灵锚，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 6 ——J4 措辞按 status 分流：还没回报的派工不许被说成「漏蒸」
+//   （按协调者裁决 2026-12-27 改写：对账域 = **成熟行**（done ∪ 已有可读回报）；
+//     在跑行（linked/dispatched 且尚无回报）⇒ 归「尚未回报」（not_yet_reported，可见、不判红），
+//     不许被说成「漏蒸」——worker 还在跑时台账本来就没有回报行，判「漏蒸」是假红。）
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 6（按裁决 3 改写）：已链接但还没回报的派工 ⇒ 归「尚未回报」不判红，也不许被说成「漏蒸」', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const linked = 'ctx_linked01';
+  writeFileSync(
+    fx.ledger,
+    JSON.stringify(ledgerRow(IDS[0])) + '\n'
+      + JSON.stringify(ledgerRow(IDS[1])) + '\n'
+      + JSON.stringify({
+        dispatch_id: linked, task_id: 'task_d01', agent: 'builder', worktree: 'wt-demo',
+        task_brief: '做一件小事', done_means: DONE_MEANS,
+        started_at: '2026-12-26T10:00:00+08:00', status: 'linked',
+        orca_session_id: SESSION(linked), workspace: 'wt-demo',
+        linked_at: '2026-12-26T10:05:00+08:00',
+      }) + '\n',
+    'utf8'
+  );
+  writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, [linked])), 'utf8');
+  const r = runFixture(fx);
+  assert.equal(r.code, 0, `还没回报的 linked 行不该判红：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    (r.payload.not_yet_reported || []).includes(linked),
+    `linked 行必须归 not_yet_reported（可见），实际：${JSON.stringify(r.payload.not_yet_reported)}`
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('漏蒸') && p.includes(linked)),
+    `还没回报的派工不许被说成「漏蒸」（措辞按 status 分流），实际：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('尚未回报') && p.includes(linked)),
+    `「尚未回报」只进 not_yet_reported 可见字段，不许进 problems，实际：${JSON.stringify(r.payload.problems)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 7 ——用法错与「有缺口」共用退出码 1（正文 §4.5 写的是 2）
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 7：不带参数调用 ⇒ exit 2（用法错，与正文 §4.5 一致）', () => {
+  mustHaveScript();
+  const r = spawnSync('python', [SCRIPT], {
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  assert.equal(r.status, 2, `用法错必须 exit 2，实际 ${r.status}：${r.stdout}${r.stderr}`);
+  // 变异注入：退出码退回 1 ⇒ 必须不再满足「exit 2」
+  const mutated = mutateScript((src) =>
+    src.replace(
+      '"problems": ["缺 --ledger 或 --warden（或用 --self-test）"]}, 2)',
+      '"problems": ["缺 --ledger 或 --warden（或用 --self-test）"]}, 1)  # 变异：用法错退回 1'
+    )
+  );
+  const m = spawnSync('python', [mutated], {
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  assert.equal(m.status, 1, `变异体（用法错退回 1）必须 exit 1，实际 ${m.status}`);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 8 ——extract_signals：--db 找不到库给 1、探测失败给 2（同一语义两个退出码）
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 8：extract_signals --db 指向不存在的库 ⇒ exit 2（与探测失败同码）', () => {
+  assert.ok(existsSync(EXTRACT_SCRIPT), `extract_signals.py 不存在（路径：${EXTRACT_SCRIPT}）`);
+  const missing = join(mkdtempSync(join(tmpdir(), 'extract-db-')), 'no-such.sqlite');
+  const r = spawnSync('python', [EXTRACT_SCRIPT, '--db', missing], {
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  assert.equal(r.status, 2, `语料真源不可得必须 exit 2，实际 ${r.status}：${r.stdout}${r.stderr}`);
+  assert.ok(
+    String(r.stdout || '').includes('语料真源探测失败'),
+    `应明确说「语料真源探测失败」，实际：${r.stdout}`
+  );
+  // 变异注入：--db 分支退回 exit 1 ⇒ 必须不再满足「exit 2」
+  const mutated = mutateScript(
+    (src) =>
+      src.replace(
+        `            resolved = resolve_corpus_db(explicit=args.db)
+        except CorpusDbError as exc:
+            reply({"ok": False, "error": "语料真源探测失败：%s" % exc,
+                   "hint": "用 --host opencode|zcode 指定宿主，或用 --db 显式给路径（不回退到旧库）"}, 2)`,
+        `            resolved = resolve_corpus_db(explicit=args.db)
+        except CorpusDbError as exc:
+            reply({"ok": False, "error": "语料真源探测失败：%s" % exc,
+                   "hint": "用 --host opencode|zcode 指定宿主，或用 --db 显式给路径（不回退到旧库）"}, 1)  # 变异：--db 分支退回 1（修复前形态）`
+      ),
+    { target: EXTRACT_SCRIPT, extra: ['host_corpus.py'] }
+  );
+  const m = spawnSync('python', [mutated, '--db', missing], {
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  assert.equal(m.status, 1, `变异体（--db 分支退回 1）必须 exit 1，实际 ${m.status}`);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 9 ——J10 标注用子串比对：ctx_ab 的截断能被 ctx_abc 的标注豁免掉（假绿面）
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 9：标注写给别的 id（ctx_abc）⇒ 不许豁免 ctx_ab 的转录截断', () => {
+  mustHaveScript();
+  const ab = 'ctx_ab';
+  const abc = 'ctx_abc';
+  const fx = buildFixtures([ab, abc]);
+  const wr = join(fx.root, 'wr.json');
+  writeFileSync(wr, JSON.stringify({
+    [ab]: {
+      ok: true, pages: 1, truncated: true,
+      warnings: ['Older journal items were omitted from this page.'],
+      messages: 2, ended: true,
+    },
+    [abc]: { ok: true, pages: 1, truncated: false, warnings: [], messages: 2, ended: true },
+  }), 'utf8');
+  // 标注行里写的是 ctx_abc —— 子串判会把 ctx_ab 的截断也豁免掉（判据漏检自己）
+  const annotated = readFileSync(fx.warden, 'utf8')
+    + `| 截断说明 | 该派工仅取到尾部 12 条 | 提炼 | 用过 | 进 Step 4 | 子代理:${abc} |\n`;
+  writeFileSync(fx.warden, annotated, 'utf8');
+  const r = runFixture(fx, { workerRead: wr });
+  assert.notEqual(r.code, 0, 'ctx_ab 的截断不许被 ctx_abc 的标注豁免（子串判 = 假绿）');
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('转录召回被截断') && p.includes(ab)),
+    `应仍点名 ctx_ab 的转录截断，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：标注 id 退回子串比对（= 修复前形态）⇒ ctx_ab 被豁免、不再报红
+  const mutated = mutateScript((src) =>
+    src.replace(
+      'annotated = any(_id_in_line(did, line) and any(mark in line for mark in ANNOTATION_MARKERS)',
+      'annotated = any(did in line and any(mark in line for mark in ANNOTATION_MARKERS)  # 变异：子串比对（修复前形态）'
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    workerRead: wr,
+    corpus: false,
+  });
+  assert.ok(
+    !m.payload.problems.some((p) => p.includes('转录召回被截断') && p.includes(ab)),
+    `变异体（子串比对）必须豁免掉 ctx_ab，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 10 ——第 5 段里一句合法的引导语被当成一条踩坑 ⇒ 「缺要素」假红
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 10：第 5 段首个列表项前的引导语 ⇒ 不判「第 5 段缺要素」（散文不是条目）', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const p = join(fx.root, 'reports', `task-${IDS[0]}.md`);
+  const text = readFileSync(p, 'utf8');
+  writeFileSync(
+    p,
+    text.replace(
+      '## 5. 踩坑账\n\n- 当时以为：',
+      '## 5. 踩坑账\n\n本段逐条记录当时以为与实际的偏差，每条都要能落到动作上。\n\n- 当时以为：'
+    ),
+    'utf8'
+  );
+  const r = runFixture(fx);
+  assert.equal(r.code, 0, `段说明（散文）不该判红：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    !r.payload.problems.some((x) => x.includes('第 5 段')),
+    `散文不该触发「第 5 段」判红，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：散文又当条目（= 修复前形态）⇒ 必须重新报出那条假红
+  const mutated = mutateScript((src) =>
+    src.replace(
+      `        elif cur is not None:
+            cur[1].append(stripped)
+        # else：首个列表项之前的散文 ⇒ 段说明，忽略（不是条目）`,
+      `        elif cur is not None:
+            cur[1].append(stripped)
+        else:
+            cur = (idx, [stripped])  # 变异：散文当条目（修复前形态）`
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.notEqual(m.code, 0, '变异体（散文当条目）必须非零退出（证明用例不是恒真）');
+  assert.ok(
+    m.payload.problems.some((x) => x.includes('第 5 段')),
+    `变异体必须重新报出「第 5 段」假红，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 11 ——同一 join key 归一写了两份且行为不同（违反「一个领域一个权威实现」）
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 11：工作区归一只许有一份实现（check_recall 复用 host_corpus 的）', () => {
+  mustHaveScript();
+  const src = readFileSync(SCRIPT, 'utf8');
+  assert.ok(
+    !/^def normalize_workspace\(/m.test(src),
+    'check_recall.py 不许自己再写一份 normalize_workspace（两份行为不同 ⇒ join 时好时坏）'
+  );
+  assert.ok(
+    /host_corpus\.normalize_workspace\(/.test(src),
+    'check_recall.py 必须复用 host_corpus.normalize_workspace（唯一实现）'
+  );
+  // 变异注入：把一份本地实现塞回去 ⇒ 哨兵必须抓到（证明用例不是恒真）
+  const mutated = mutateScript((src) =>
+    src.replace(
+      'def resolve_threshold(',
+      `def normalize_workspace(value):  # 变异：本地第二份实现
+    return str(value or "").strip().lower()
+
+
+def resolve_threshold(`
+    )
+  );
+  const mSrc = readFileSync(mutated, 'utf8');
+  assert.ok(
+    /^def normalize_workspace\(/m.test(mSrc),
+    '变异体（塞回本地实现）必须被哨兵抓到（证明用例不是恒真）'
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 12 ——scope=all（现场默认路径）下「台账与事实源漂移」永不出现
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 12：scope=all 下台账有、编排器没有 ⇒ 必须点名「漂移」（默认路径也要红）', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  // 编排器（scope=all，现场默认形态）只列第一个派工；台账里有两个 ⇒ 漂移
+  writeFileSync(fx.orch, JSON.stringify(orchPayload([IDS[0]], [], 'all')), 'utf8');
+  const r = runFixture(fx);
+  assert.notEqual(r.code, 0, 'scope=all 下的漂移必须非零退出');
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('漂移') && p.includes(IDS[1])),
+    `应点名台账与事实源漂移 ${IDS[1]}，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('漂移')),
+    `漂移判词必须点名「漂移」，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：漂移红线退回「只在 scope=bound/flag 时」（= 修复前形态）⇒ 不再报漂移
+  const mutated = mutateScript((src) =>
+    src.replace(
+      '        if did not in orch.known:\n            if orch.page_cap_hit or orch.status != "ok":',
+      '        if did not in orch.known and orch.scope_source in ("bound", "flag"):  # 变异：漂移红线退回（修复前形态）\n            if orch.page_cap_hit or orch.status != "ok":'
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.ok(
+    !m.payload.problems.some((p) => p.includes('漂移')),
+    `变异体（漂移红线退回）必须不再报漂移，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+test('缺陷 12 补完：编排器列表撞页数上限（_page_cap_hit）⇒「不在 known」不可靠 ⇒ 记 unverified_scope、不判红（带反向对照）', () => {
+  mustHaveScript();
+  const fx = buildFixtures(); // 台账有 IDS[0]、IDS[1]
+  // 编排器只列 IDS[0]，且结果带 _page_cap_hit（列表被页数上限截断 ⇒「IDS[1] 不在 known」可能是没翻到的假象）
+  const capped = orchPayload([IDS[0]]);
+  capped.result._page_cap_hit = true;
+  writeFileSync(fx.orch, JSON.stringify(capped), 'utf8');
+  const r = runFixture(fx);
+  assert.equal(r.code, 0, `撞页数上限时不许判红（「不在 known」不可靠，宁可不红）：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    (r.payload.unverified_scope || []).includes(IDS[1]),
+    `撞页数上限 ⇒ IDS[1] 应记 unverified_scope（可见、不点名漂移）：${JSON.stringify(r.payload)}`
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('漂移') && p.includes(IDS[1])),
+    `撞页数上限时不许点名漂移：${JSON.stringify(r.payload.problems)}`
+  );
+  // 反向对照：同样只列 IDS[0]、但**不带** _page_cap_hit ⇒ 列表完整 ⇒「不在 known」可靠 ⇒ 必须判红（漂移）
+  writeFileSync(fx.orch, JSON.stringify(orchPayload([IDS[0]])), 'utf8');
+  const r2 = runFixture(fx);
+  assert.notEqual(r2.code, 0, '没有页数上限信号时，台账有、编排器没有 ⇒ 必须判红（漂移）');
+  assert.ok(
+    r2.payload.problems.some((p) => p.includes('漂移') && p.includes(IDS[1])),
+    `无页数上限信号应点名漂移 ${IDS[1]}：${JSON.stringify(r2.payload.problems)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 14 ——J11 两个失败形态里「完全没有该小节 ⇒ 红」这一半没有用例
+//            （把分支改成 if False 后自检与黑盒双双保持全绿）
+// ═══════════════════════════════════════════════════════════════════════════
+
+test('缺陷 14：回报里完全没有「### 死路」小节 ⇒ 非零退出且判词含「死路」', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const report = join(fx.root, 'reports', `task-${IDS[0]}.md`);
+  const text = readFileSync(report, 'utf8');
+  // 整段小节连标题一起删掉（= 第一种失败形态：缺小节；不是第二种：留空）
+  writeFileSync(
+    report,
+    text.replace('### 死路\n\n- 试过先建索引再对账 → 卡在索引需要先有落库集合 → 走不通\n\n', ''),
+    'utf8'
+  );
+  const r = runFixture(fx);
+  assert.notEqual(r.code, 0, '缺「死路」小节必须非零退出');
+  const deadEnd = r.payload.problems.filter((p) => p.includes('死路'));
+  assert.ok(deadEnd.length >= 1, `应点名死路，实际：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    deadEnd.some((p) => p.includes('缺第 4 段')),
+    `缺小节这一形态必须单独点名（不许与「留空」合并成一句话），实际：${JSON.stringify(deadEnd)}`
+  );
+  // 变异注入：缺小节分支判成「没缺」（= 修复前形态：if False）⇒ 「缺小节」这半的判词必须消失
+  const mutated = mutateScript((src) =>
+    src.replace(
+      '    if not has_dead_end:',
+      '    if False:  # 变异：缺小节分支不判红（修复前形态）'
+    )
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.ok(
+    !m.payload.problems.some((p) => p.includes('缺第 4 段')),
+    `变异体（缺小节分支不判红）必须不再说「缺第 4 段」，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+test('缺陷 14（第二种形态）：「### 死路」小节留空 ⇒ 判词与「缺小节」形态必须可区分', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const report = join(fx.root, 'reports', `task-${IDS[0]}.md`);
+  const text = readFileSync(report, 'utf8');
+  writeFileSync(
+    report,
+    text.replace(
+      '### 死路\n\n- 试过先建索引再对账 → 卡在索引需要先有落库集合 → 走不通',
+      '### 死路'
+    ),
+    'utf8'
+  );
+  const r = runFixture(fx);
+  assert.notEqual(r.code, 0, '死路小节留空必须非零退出');
+  const deadEnd = r.payload.problems.filter((p) => p.includes('死路'));
+  assert.ok(deadEnd.length >= 1, `应点名死路，实际：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    deadEnd.some((p) => p.includes('为空')),
+    `留空这一形态必须单独点名，实际：${JSON.stringify(deadEnd)}`
+  );
+  assert.ok(
+    !deadEnd.some((p) => p.includes('缺第 4 段')),
+    `留空不许说成「缺小节」（两种失败形态必须可区分），实际：${JSON.stringify(deadEnd)}`
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 3 —— 正文断言「拿不到 worker 对话正文」，与仓内自己的探测结果相反
+//
+//   旧口径（已作废）：「message/part 里 0 行 ⇒ 没有 worker 正文」——只看旧形态
+//   的表就断言「库里没有正文」⇒ 下一轮又按旧表判「召不回来」⇒ 取数面永远错。
+//   新口径（三条事实）：① 能按工作区 join 出 worker 会话 ② join 到的会话有正文
+//   （正文在 v2 的 session_part，旧表 0 行只是另一代表）③ 取数面只有一处
+//   （host_corpus.sessions_by_workspace，check_recall.py 不许自己写 sqlite 查询）。
+//
+//   为什么是黑盒：这条缺陷的本体是**正文与实现的相反**⇒ 只断言正文措辞不够，
+//   必须真的拿一个「旧表 0 行 / v2 有正文」的库跑一遍 join，看 parts_count。
+// ═══════════════════════════════════════════════════════════════════════════
+
+// v2 形态的语料库：正文在 session_part；旧形态的 message/part 0 行
+// （真实库里两代表并存：message 的 session_id 全落在 session 里、
+//  session_message 的全落在 session_v2 里 ⇒ 拿旧表查 worker 正文必然查空）。
+const MAKE_V2_DB = [
+  'import sqlite3,os,sys',
+  'p=sys.argv[1]',
+  'os.makedirs(os.path.dirname(p),exist_ok=True)',
+  'c=sqlite3.connect(p)',
+  'c.execute("create table session (id text primary key, directory text, time_created integer, time_updated integer)")',
+  'c.execute("create table message (id text primary key, session_id text, data text)")',
+  'c.execute("create table part (id text primary key, session_id text, time_created integer, data text)")',
+  'c.execute("create table session_v2 (id text primary key, directory text, time_created integer, time_updated integer)")',
+  'c.execute("create table session_part (message_id text, session_id text, ordinal integer, type text, time_created integer)")',
+  'c.execute("insert into session_v2 values (?,?,?,?)",("ses_w1","/wt/alpha",1798200000000,1798200001000))',
+  'c.execute("insert into session_part values (?,?,?,?,?)",("m1","ses_w1",1,"text",1798200001000))',
+  'c.execute("insert into session_part values (?,?,?,?,?)",("m2","ses_w1",2,"text",1798200002000))',
+  'c.commit()',
+  'c.close()',
+].join(';');
+
+const PROBE_BY_WS = [
+  'import sys,json',
+  'sys.path.insert(0,sys.argv[1])',
+  'import host_corpus',
+  'print(json.dumps(host_corpus.sessions_by_workspace(sys.argv[2],sys.argv[3]),ensure_ascii=False))',
+].join(';');
+
+const COUNT_TABLES = [
+  'import sqlite3,sys,json',
+  'c=sqlite3.connect(sys.argv[1])',
+  'print(json.dumps({"part":c.execute("select count(*) from part").fetchone()[0],'
+  + '"message":c.execute("select count(*) from message").fetchone()[0],'
+  + '"session_part":c.execute("select count(*) from session_part").fetchone()[0]}))',
+].join(';');
+
+function makeV2Db(dbPath) {
+  const r = spawnSync('python', ['-c', MAKE_V2_DB, dbPath], {
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  assert.equal(r.status, 0, `造 v2 形态夹具库失败：${r.stderr}`);
+}
+
+function countTables(dbPath) {
+  const r = spawnSync('python', ['-c', COUNT_TABLES, dbPath], {
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  assert.equal(r.status, 0, `数表行数失败：${r.stderr}`);
+  return JSON.parse(String(r.stdout || '').trim().split('\n').filter((x) => x.trim()).pop());
+}
+
+// 按工作区 join 语料会话（scriptsDir 可换 ⇒ 变异体也能跑同一句探针）
+function probeSessionsByWorkspace(scriptsDir, workspace, dbPath) {
+  const r = spawnSync('python', ['-c', PROBE_BY_WS, scriptsDir, workspace, dbPath], {
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+  });
+  assert.equal(r.status, 0, `按工作区 join 语料失败：${r.stderr}${r.stdout}`);
+  const lines = String(r.stdout || '').trim().split('\n').filter((x) => x.trim());
+  return JSON.parse(lines[lines.length - 1]);
+}
+
+test('缺陷 3：v2 形态库（正文在 session_part、旧表 0 行）按工作区 join 必命中且 parts_count > 0；正文三条事实 + 取数面只有一处', () => {
+  mustHaveScript();
+  const root = mkdtempSync(join(tmpdir(), 'corpus-v2-'));
+  const db = join(root, 'corpus.db');
+  makeV2Db(db);
+
+  // 夹具前提（旧口径的成因）：旧表 0 行、v2 的 session_part 有正文
+  const counts = countTables(db);
+  assert.equal(counts.part, 0, '夹具前提：旧表 part 必须是 0 行');
+  assert.equal(counts.message, 0, '夹具前提：旧表 message 必须是 0 行');
+  assert.ok(counts.session_part > 0, '夹具前提：v2 的 session_part 必须有正文行');
+
+  // ① 能按工作区 join 出 worker 会话 ② join 到的会话**有正文**（parts_count > 0）
+  const rows = probeSessionsByWorkspace(join(SKILL_DIR, 'scripts'), '/wt/alpha', db);
+  assert.equal(rows.length, 1, `按工作区 join 必须命中该工作区的会话：${JSON.stringify(rows)}`);
+  assert.ok(
+    rows[0].parts_count > 0,
+    `命中会话必须有正文（session_part 行数 > 0）：${JSON.stringify(rows[0])}`
+  );
+
+  // ③ 正文三条事实必须在位；旧口径「拿不到 worker 对话正文」不许留着
+  const doc = readFileSync(join(SKILL_DIR, 'references', 'corpus-locating.md'), 'utf8');
+  assert.ok(doc.includes('能按工作区 join 出 worker 会话'), '正文缺事实①「能按工作区 join 出 worker 会话」');
+  assert.ok(doc.includes('不代表库里没有正文'), '正文缺事实②「旧表没填 ≠ 库里没有正文」');
+  assert.ok(doc.includes('取数面只有一处'), '正文缺事实③「取数面只有一处」');
+  assert.ok(doc.includes('sessions_by_workspace'), '正文缺唯一取数面的 API 名（sessions_by_workspace）');
+  assert.ok(
+    !doc.includes('拿不到 worker 对话正文'),
+    '正文还在断言「拿不到 worker 对话正文」（旧口径已作废，留着就是教下一轮取错数）'
+  );
+
+  // ③ 取数面只有一处 ⇒ check_recall.py 只许复用 host_corpus，不许自己写 sqlite 查询
+  const src = readFileSync(SCRIPT, 'utf8');
+  assert.ok(
+    src.includes('host_corpus.sessions_by_workspace('),
+    'check_recall.py 必须复用 host_corpus.sessions_by_workspace（唯一取数面）'
+  );
+  assert.ok(!/sqlite3/.test(src), 'check_recall.py 不许自己写 sqlite 查询（取数面只有一处）');
+});
+
+test('缺陷 3（变异自证）：正文计数从 session_part 退回旧表 part ⇒ parts_count 变 0（用例不许恒绿）', () => {
+  mustHaveScript();
+  const root = mkdtempSync(join(tmpdir(), 'corpus-v2-mut-'));
+  const db = join(root, 'corpus.db');
+  makeV2Db(db);
+
+  // 对照锚：未变异体必须命中且有正文
+  const good = probeSessionsByWorkspace(join(SKILL_DIR, 'scripts'), '/wt/alpha', db);
+  assert.ok(
+    good.length === 1 && good[0].parts_count > 0,
+    `未变异体必须命中且有正文（对照锚）：${JSON.stringify(good)}`
+  );
+
+  // 变异注入：正文行数改从旧表 part 取（旧口径的取数面）⇒ 正文行数必然变 0
+  //   锚点 = `host_corpus._part_table` 的取表顺序（新代表优先 ⇒ 旧代表优先 = 旧口径）
+  const mutated = mutateScript(
+    (src) => src.replace(
+      '    for table in ("session_part", "part"):',
+      '    for table in ("part", "session_part"):  # 变异：正文计数退回旧表 part',
+    ),
+    { target: HOST_SCRIPT }
+  );
+  const bad = probeSessionsByWorkspace(dirname(mutated), '/wt/alpha', db);
+  assert.equal(bad.length, 1, `变异体仍应命中同一会话（只是正文行数口径变了）：${JSON.stringify(bad)}`);
+  assert.equal(
+    bad[0].parts_count,
+    0,
+    '变异体（按旧表 part 计数）必须 parts_count=0 ⇒ 证明上面那条断言真的在测 v2 正文表'
+  );
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 缺陷 13 —— SKILL.md 摘要层把「都判红并点名」写成无条件，与三道闸口径不一致
+//
+//   「派工未记账」判红要三道闸同时成立（① in_domain ② 已收尾 ③ 可归到这次 run），
+//   不齐只记 unaccounted_deferred（可见结论，不假红）。SKILL.md 是 agent 的第一入口，
+//   摘要层写「都判红并点名」⇒ 读摘要的人会把「三道闸不全」也当成红 ⇒ 假红。
+// ═══════════════════════════════════════════════════════════════════════════
+
+// 造一个「编排器有、台账无、还在跑」的派工：看着像漏记，实际还没收尾 ⇒ 判红是假红
+function buildRunningExtra(fx, did = 'ctx_extra999') {
+  const payload = orchPayload(IDS, [did]);
+  const worker = payload.result.workers.find((w) => w.dispatchId === did);
+  worker.state = 'running';
+  worker.outcome = 'running';
+  worker.liveness = 'live';
+  writeFileSync(fx.orch, JSON.stringify(payload), 'utf8');
+  const facts = join(fx.root, 'facts.json');
+  writeFileSync(
+    facts,
+    JSON.stringify({
+      [did]: { lb: '2026-12-26T11:00:00+08:00', ub: '2026-12-26T12:00:00+08:00' },
+    }),
+    'utf8'
+  );
+  return facts;
+}
+
+test('缺陷 13：还在跑的派工只进 unaccounted_deferred（不判红、但可见）；SKILL.md 摘要必须写明三道闸', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const facts = buildRunningExtra(fx);
+  const r = runFixture(fx, { dispatchFacts: facts });
+  assert.equal(
+    r.code,
+    0,
+    `还在跑的派工不该判红（第②道闸「已收尾」不成立 ⇒ 假红）：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('派工未记账')),
+    `还在跑的派工不许被点名「派工未记账」：${JSON.stringify(r.payload.problems)}`
+  );
+  const deferred = (r.payload.unaccounted_deferred || []).find(
+    (d) => d.dispatch_id === 'ctx_extra999'
+  );
+  assert.ok(deferred, '未判红的差集必须可见（unaccounted_deferred），不许静默消失');
+  assert.equal(deferred.in_domain, true, '第①道闸 in_domain 应成立（LB ≥ T）');
+  assert.equal(deferred.terminal, false, '第②道闸 terminal 应不成立（还在跑）');
+  assert.equal(deferred.same_run, true, '第③道闸 same_run 应成立（scope=bound ⇒ 本 run）');
+
+  // 摘要层口径：三道闸必须写全（不许复述成无条件的「都判红并点名」）
+  const skill = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8');
+  for (const [needle, why] of [
+    ['三道闸同时成立', '「派工未记账」判红要三道闸同时成立'],
+    ['in_domain', '第①道闸 in_domain'],
+    ['已收尾', '第②道闸 已收尾'],
+    ['可归到被检查的这次 run', '第③道闸 可归到被检查的这次 run'],
+    ['不全 ⇒ 不判红', '闸不全 ⇒ 不判红'],
+    ['unaccounted_deferred', '闸不全 ⇒ 记 unaccounted_deferred（可见结论）'],
+  ]) {
+    assert.ok(skill.includes(needle), `SKILL.md 摘要缺${why}：${needle}`);
+  }
+});
+
+test('缺陷 13（变异自证）：把「已收尾」那道闸写死 True ⇒ 变异体必须改判红（不许恒绿）', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const facts = buildRunningExtra(fx);
+  const mutated = mutateScript((src) =>
+    src.replace('"terminal": orch.is_terminal(did),', '"terminal": True,')
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    dispatchFacts: facts,
+  });
+  assert.notEqual(m.code, 0, '变异体（第②道闸写死 True）必须改判红');
+  assert.ok(
+    m.payload.problems.some((p) => p.includes('派工未记账') && p.includes('ctx_extra999')),
+    `变异体必须点名派工未记账 ctx_extra999，实际：${JSON.stringify(m.payload.problems)}`
   );
 });

@@ -18,14 +18,27 @@
       **可见面口径**：三数对账用的三个数在 payload 里分别是 matured_dispatched / reported /
       distilled（对账域 = 成熟行）；dispatched 是台账行总数（**含**在跑行），它与 reported
       不相等是正常的（差值 = not_yet_reported），不许拿 dispatched 当对账用的派发数；
-  J2 每个 done 的 report_path 存在且可读（落点约定 `.local/subagent-reports/<dispatchId>.md`）；
+  J2 每个 done 的 report_path 存在且可读（落点约定 `.local/subagent-reports/<dispatchId>.md`），
+     **且归属必须可证**：落点串（台账 report_path 原文 / 落点约定路径，**不比工作区目录名**）里
+     出现的 id token 必须逐字等于台账那一行的 dispatch_id，或文件名逐字等于 `<dispatch_id>.md`
+     —— 两者都不成立 ⇒ 判红「回报落点与台账 dispatch_id 不符」
+     （否则一份不带 id 的回报可以顶两个派工：判据空转 = 假绿）；
   J3 每份回报含固定 7 段，第 3 段「证据」与第 5 段「踩坑账」非空（防应付性汇报）、
       第 5 段**逐条**含「当时以为/实际是/教训是」三要素、第 1 段逐字复述台账里的 done_means；
   J4 每个**成熟行**派工在裁决表里 ≥1 行（有回报却没落库 = 漏蒸；在跑行还没落库是正常的，不判）；
-  J5 台账每行是合法 JSON、必填字段齐、status 合法；
+      措辞按 status 分流（在成熟行域内保留）：成熟行没落库 = 「漏蒸」；**在跑行**
+      （dispatched/linked 且尚无回报）= 「尚未回报」（not_yet_reported，可见、不判红），
+      不许被说成「漏蒸」；
+  J5 台账每行是合法 JSON、必填字段齐、status 合法；同一 dispatch_id 的多行按**字段级合并**
+      （后行只覆盖它带来的字段）⇒ §1.5 的三阶段写法成立；派工列只在**首行**要求齐全，
+      压成末行时该派工仍计入派发数（并被点名，不静默丢弃）；
   J6 台账里仍是 dispatched（未链接）的派工被点名（可见面；在跑未回报归 not_yet_reported，不判红）；
-  J7 台账与编排器事实源**双向差集**：编排器有台账无 = 派工未记账；台账有编排器无 = 漂移；
+  J7 台账与编排器事实源**双向差集**：编排器有台账无 = 派工未记账；台账有编排器无 = 漂移
+      （判红红线：① 该 id 的 run == 被检查的这次 run；② 该 id 不在编排器已知的派工集合里；
+      第三态：查不到该 id 的 run ⇒ 记 unverified_scope，可见、不点名漂移——宁可不红，不许假红）；
   J8 裁决表来源列里每一个 `子代理:<dispatch_id>` 都必须 ∈ 派发集合（来源锚零缺失门禁）；
+      来源列**整格**只认 `主 agent` / `子代理:<dispatch_id>` / 裸已知 id，其余形态只报**一条**
+      「来源列格式非法」（不许把错字当 id 报成幽灵锚 = 又一条假红）；
   J9 链接后的派工必须带召回把手（status ∈ {linked,done} ⇒ orca_session_id 非空）——**台账侧硬判据**；
       会话 id 当前是否还在 `orca agent list --json` 枚举里 = **报告项、不判红**：
       枚举是有界活视图（已释放的 worker 会掉出列表，实测 `orca agent read <id>` 仍能读），
@@ -61,12 +74,14 @@ I/O 契约：stdout 只输出一行 JSON
 {ok, dispatched, matured_dispatched, reported, distilled, recalled_corpus, recalled_session, linked,
  transcript_recalled, transcript_unreadable, transcript_truncated, rows_by_dispatch,
  main_agent_rows, pending_dispatch, not_yet_reported, orchestrator, agent_list,
- worker_read, out_of_scope,
+ worker_read, out_of_scope, unverified_scope,
  unverified_session, threshold, threshold_source, scope_by_dispatch, dispatch_facts_status,
  dispatch_facts_count, dispatch_facts_conflicts, dispatch_facts_only, session_evicted,
  unverifiable_host, corpus_status, corpus_missing_detail, corpus_unavailable, corpus_pending,
  problems}；
-成功 0、失败 1；stdout 强制 UTF-8（Windows cp1252/gbk 直跑不崩）。
+**退出码口径（0/1/2）**：0 = 通过（对平）；1 = 有缺口（三数不平 / 判据红）；2 = **用法错**
+（缺 --ledger 或 --warden）——与正文 references/subagent-recall.md §4.5 一致；
+stdout 强制 UTF-8（Windows cp1252/gbk 直跑不崩）。
 --self-test：离线夹具回归（先红后绿：缺召回的夹具必须非零退出），不碰真实台账、不调外部命令。
 
 两路输入的分工（**不许含糊**，正文同口径在 references/subagent-recall.md §4.5）：
@@ -125,6 +140,11 @@ NEGATION_MARKERS = {"", "无", "无。", "n/a", "na", "none", "-", "--", "—", 
 SECTION_RE = re.compile(r"^#{2,4}\s*(\d)\s*[.、]\s*(?!\d)(.+?)\s*$")
 PLACEHOLDER_LINE_RE = re.compile(r"^<[^<>]*>$")
 SRC_RE = re.compile(r"子代理[:：]\s*([^\s|]+)")
+# 来源列的合法形态：**整格**必须等于 `主 agent` 或 `子代理:<dispatch_id>`（id 只吃 token 字符）。
+# 为什么不再用贪婪的 SRC_RE：`子代理:ctx_x（独立簇）` 会被截成 `ctx_x（独立簇）` ⇒ 造出幽灵锚
+# + 一串假问题（错字当 id 报出去 = 又一条假红）。整格匹配 ⇒ 非法格只报**一条**格式问题。
+SRC_CELL_RE = re.compile(r"^子代理[:：]\s*([A-Za-z0-9_]+)$")
+MAIN_SOURCE_CELL = "主 agent"
 # 回报路径里的 dispatchId（防串号：路径里的 id 必须 == 台账那一行的 dispatch_id）
 DISPATCH_ID_RE = re.compile(r"ctx_[A-Za-z0-9]+")
 # 踩坑账条目：一个条目 = 一个列表项（可带缩进续行）；三要素逐条必填
@@ -160,6 +180,18 @@ def _strip_md(text: str) -> str:
     return re.sub(r"[*_`]", "", text or "")
 
 
+def _id_in_line(dispatch_id: str, line: str) -> bool:
+    """这一行里是否**逐字**出现了这个 dispatch id（**子串不算**）。
+
+    为什么必须精确比对：`ctx_ab` 的转录截断**不许**被 `ctx_abc` 的标注豁免
+    （子串判 ⇒ 判据漏检自己：真正的截断被另一个 id 的标注顶掉 ⇒ 静默漏蒸）。
+    """
+    if not dispatch_id:
+        return False
+    pattern = r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(dispatch_id)
+    return re.search(pattern, line or "") is not None
+
+
 def reply(payload: dict, exit_code: int = 0) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.exit(exit_code)
@@ -172,11 +204,20 @@ def reply(payload: dict, exit_code: int = 0) -> None:
 def parse_ledger(path: Path) -> tuple[dict[str, dict], list[str]]:
     """读台账 → (effective entries by dispatch_id, problems)。
 
-    last-wins：同一 dispatch_id 多行时以最后一行为准（派工写 dispatched、链接写 linked、
-    回报再写 done，不必回头改旧行 → 崩溃安全）。
+    **字段级合并**（不是整行覆盖）：同一 dispatch_id 的多行按行序合并，后一行只覆盖
+    它带来的字段 ⇒ §1.5 的三阶段写法成立：首行写全派工列，后续行只写本阶段新增的列
+    （linked 行只带 orca_session_id/workspace/linked_at，done 行只带 report_path/ended_at）。
+    为什么必须字段级合并：旧实现是**整行 last-wins** + 后续行缺派工列就整行丢弃 ⇒
+    按正文 §1.5 字面写的三阶段台账，linked/done 行全被丢掉，最终行停在 dispatched ⇒
+    误报「缺回报」（**假红**：用户照正文写就被自己的脚本判红）。
+
+    派工列只在**该 dispatch_id 的首行**要求齐全（首行判据缺失仍要点名，并说清它被算成什么
+    ⇒ 不许静默从三数里消失）；阶段列（链接列/回报列）在**合并后的最终行**上判。
     """
     problems: list[str] = []
-    entries: dict[str, dict] = {}
+    entries: dict[str, dict] = {}        # dispatch_id → 合并后的最终行
+    first_line: dict[str, int] = {}      # dispatch_id → 首行行号
+    last_line: dict[str, int] = {}       # dispatch_id → 最后一行行号
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -192,39 +233,78 @@ def parse_ledger(path: Path) -> tuple[dict[str, dict], list[str]]:
         if not isinstance(obj, dict):
             problems.append("台账第 %d 行不是 JSON 对象" % lineno)
             continue
-        missing = [k for k in REQUIRED_DISPATCH if not str(obj.get(k) or "").strip()]
+        dispatch_id = str(obj.get("dispatch_id") or "").strip()
+        if not dispatch_id:
+            # 连主键都没有 ⇒ 无法归属到任何派工 ⇒ 点名（不许静默丢行）
+            problems.append("台账第 %d 行缺必填字段：dispatch_id（无法归属到任何派工，不静默丢弃）"
+                            % lineno)
+            continue
         status = str(obj.get("status") or "").strip()
         if status not in STATUSES:
             problems.append("台账第 %d 行 status 非法：「%s」（只认 %s）"
                             % (lineno, status, "/".join(sorted(STATUSES))))
-        if missing:
-            # 派工列缺失 = 这一行连「是哪个派工」都说不清 ⇒ 该行不计入任何集合
-            problems.append("台账第 %d 行缺必填字段：%s" % (lineno, "、".join(sorted(set(missing)))))
-            continue
-        # 链接列/回报列缺失 = 行本身仍可用（派工身份明确），但要点名（不回填就查不了召回链）
+        if dispatch_id not in entries:
+            # 首行：派工列必须齐。缺了仍**计入派发数**（不许静默从三数里消失），
+            # 判词说清它被算成什么。
+            blank = [k for k in REQUIRED_DISPATCH if not str(obj.get(k) or "").strip()]
+            missing = [k for k in blank if k != "done_means"]
+            if missing:
+                problems.append("台账第 %d 行缺必填字段：%s（派工 %s 按这行计入派发数，不静默丢弃）"
+                                % (lineno, "、".join(sorted(set(missing))), dispatch_id))
+            if "done_means" in blank:
+                problems.append("台账第 %d 行 done_means 为空（完成判据不许空；"
+                                "派工 %s 按这行计入派发数，不静默丢弃）" % (lineno, dispatch_id))
+            entries[dispatch_id] = dict(obj)
+            first_line[dispatch_id] = lineno
+        else:
+            # 后续行：**只覆盖它带来的字段**（字段级合并）；空串/None 不算覆盖（别把已有值抹掉）
+            merged = entries[dispatch_id]
+            for key, val in obj.items():
+                if key == "dispatch_id":
+                    continue
+                if val is None:
+                    continue
+                if isinstance(val, str) and not val.strip():
+                    continue
+                merged[key] = val
+        last_line[dispatch_id] = lineno
+    # 阶段列（链接列/回报列）在**合并后的最终行**上判：首行 dispatched + linked 行 + done 行
+    # 合并后才是完整的最终态（分开判每一行会把「字段分散在多行」的合法写法判红）。
+    for did in sorted(entries):
+        merged = entries[did]
+        merged_status = str(merged.get("status") or "").strip()
+        lineno = last_line.get(did, first_line.get(did, 0))
         soft_missing: list[str] = []
-        if status in ("linked", "done"):
-            soft_missing += [k for k in REQUIRED_LINKED if not str(obj.get(k) or "").strip()]
-        if status == "done":
-            soft_missing += [k for k in REQUIRED_DONE if not str(obj.get(k) or "").strip()]
+        if merged_status in ("linked", "done"):
+            soft_missing += [k for k in REQUIRED_LINKED if not str(merged.get(k) or "").strip()]
+        if merged_status == "done":
+            soft_missing += [k for k in REQUIRED_DONE if not str(merged.get(k) or "").strip()]
         if soft_missing:
-            problems.append("台账第 %d 行缺必填字段：%s" % (lineno, "、".join(sorted(set(soft_missing)))))
-        if not str(obj.get("done_means") or "").strip():
-            problems.append("台账第 %d 行 done_means 为空（完成判据不许空）" % lineno)
-            continue
-        dispatch_id = str(obj["dispatch_id"]).strip()
-        entries[dispatch_id] = obj  # last-wins
+            problems.append("台账第 %d 行缺必填字段：%s（合并后的最终行）"
+                            % (lineno, "、".join(sorted(set(soft_missing)))))
     return entries, problems
 
 
-def _strip_root(path: Path, roots: list[Path]) -> str:
-    """绝对路径落在候选根之下 ⇒ 取相对段（防串号只比落点，不比工作区目录名）。"""
+def _landing_string(path: Path, roots: list[Path]) -> str:
+    """落点串：判归属时比对的那一段路径（**不比工作区目录名**里的 id token）。
+
+    · 相对路径 ⇒ 取**台账原文**（report_path 写什么就比什么）；
+    · 绝对路径落在候选根之下 ⇒ 取相对段（根目录里碰巧带别的 ctx_ token 是假红来源）；
+    · 取不到相对段 ⇒ 退到文件名（工作区目录名不是落点 id，不许拿它比对）。
+    为什么要有存在性规则（落点必须带本派工 id）：落点串不带 id ⇒ 一份**不带 id** 的回报
+    可以被两个派工同时指认，两边都「比不出问题」⇒ 一份回报顶两个派工而 exit 0 假绿。
+    """
+    if not path.is_absolute():
+        return str(path)
+    best: str | None = None
     for root in roots:
         try:
-            return str(path.relative_to(root))
+            rel = str(path.relative_to(root))
         except ValueError:
             continue
-    return str(path)
+        if best is None or len(rel) < len(best):
+            best = rel
+    return best if best is not None else path.name
 
 
 def resolve_report(ledger_path: Path, dispatch_id: str, report_path: str,
@@ -235,14 +315,20 @@ def resolve_report(ledger_path: Path, dispatch_id: str, report_path: str,
     （路径自带 dispatchId ⇒ 不需要索引字段）。相对路径按候选根解析。
 
     防串号比对的是**落点串**（台账 `report_path` 原文 / 落点约定路径），不是解析后的绝对路径——
-    绝对路径里出现的别的 id 是工作区目录名，不是落点 id。
+    绝对路径里出现的别的 id 是工作区目录名，不是落点 id（拿它比对 = 假红）。
+    **归属强制校验**（J2 防串号不许空转）：命中之后必须能证明这份回报属于这个派工——
+      ① 落点串里出现的 id token **逐字**等于台账 `dispatch_id`，或
+      ② 文件名逐字等于 `<dispatch_id>.md`（落点约定）；
+    两者都不成立 ⇒ 判红「回报落点与台账 dispatch_id 不符」。
+    为什么必须强制：旧实现只在路径里**恰好**有个 `ctx_` token 时才比对 ⇒ 路径里没有 token
+    （例：`reports/shared.md`）时整条判据**空转** ⇒ 一份回报可以顶两个派工（假绿）。
     """
     problems: list[str] = []
     candidates: list[tuple[Path, str]] = []
     if report_path:
         p = Path(report_path)
         if p.is_absolute():
-            candidates.append((p, _strip_root(p, roots)))
+            candidates.append((p, _landing_string(p, roots)))
         else:
             for root in roots:
                 candidates.append((root / p, str(p)))
@@ -263,19 +349,28 @@ def resolve_report(ledger_path: Path, dispatch_id: str, report_path: str,
     if found is None:
         return None, problems
 
-    # 防串号：落点串里出现的 dispatchId 必须等于台账那一行的 dispatch_id
+    # 归属校验（防串号不许空转）+ 防串号（两侧判据叠加）：
+    #   ① 落点串里出现的 id token 必须逐字等于台账那一行的 dispatch_id（串号 ⇒ 判红）；
+    #   ② 落点串**不带任何 id token** ⇒ 归属只能靠文件名逐字等于 `<dispatch_id>.md`（落点约定）
+    #      来证，否则判红（落点与台账 dispatch_id 不符）。
+    # 比对面 = **落点串**（台账 report_path 原文 / 落点约定路径），不是解析后的绝对路径——
+    # 绝对路径里出现的别的 id 是工作区目录名，不是落点 id（拿它比对 = 假红）。
     tokens = DISPATCH_ID_RE.findall(landing)
-    for token in tokens:
-        if token != dispatch_id:
-            problems.append("回报路径里的 dispatchId 与台账不一致（防串号）：%s ≠ %s（%s）"
-                            % (token, dispatch_id, found.name))
+    if tokens and all(token == dispatch_id for token in tokens):
+        return found, problems
+    if tokens:
+        problems.append("回报路径里的 dispatchId 与台账不一致（防串号）：%s ≠ %s（%s）"
+                        % ("、".join(tokens), dispatch_id, found.name))
+        return found, problems
     # 防串号（补漏）：落点串里**必须带**本派工的 dispatch_id。
     # 上一条只在落点串带 ctx_ token 时才比对 ⇒ 一份**不带 id** 的回报可以被两个派工同时指认，
     # 两边都「比不出问题」⇒ 一份回报顶两个派工而 exit 0 假绿。
     # （J2「落点 id == 台账 dispatch_id」；实测缺陷：两份 done 行都指向同一个 shared.md）
+    if found.name == ("%s.md" % dispatch_id):
+        return found, problems
     if not tokens and dispatch_id not in landing:
-        problems.append("回报落点没有带本派工的 dispatch_id（防串号·一份回报不能顶多个派工）：%s（台账 %s）"
-                        % (found.name, dispatch_id))
+        problems.append("回报落点与台账 dispatch_id 不符（防串号·一份回报不能顶多个派工）："
+                        "%s（落点没有带本派工的 dispatch_id %s）" % (found.name, dispatch_id))
     return found, problems
 
 
@@ -401,7 +496,10 @@ def parse_orchestrator(payload: dict | None, reason: str = "") -> OrchestratorVi
     run_id = str(scope.get("run") or "")
     # scope=bound/flag ⇒ 列出的就是本 run 的派工；scope=all ⇒ 列出的是所有 run 的
     comparable = set(known) if scope_source in ("bound", "flag", "all") else set()
-    return OrchestratorView("ok", "", comparable, known, run_id, scope_source, task_ids, states)
+    # 翻页撞上限 ⇒ 「不在 known 里」不可靠（可能只是没翻到）⇒ 接进视图，漂移红线据此降级。
+    # 探测端 probe_worker_list 已置 result["_page_cap_hit"]=True；这里只接 page_cap_hit（_pages 不接，判红用不上）。
+    return OrchestratorView("ok", "", comparable, known, run_id, scope_source, task_ids, states,
+                            page_cap_hit=bool(result.get("_page_cap_hit")))
 
 
 def merge_run_scoped(view: OrchestratorView, run_payload: dict | None) -> OrchestratorView:
@@ -648,6 +746,8 @@ def parse_entries(body_lines: list[str]) -> list[tuple[int, str]]:
     """把一段拆成条目 → [(行号, 条目文本)]。
 
     一个条目 = 一个列表项（`-` / `*` / `1.`）及其缩进续行；子标题（`### 死路`）不算条目。
+    **首个列表项之前的散文行 = 段说明，忽略**（不是条目 ⇒ 不进逐条三要素门禁）
+    ——旧实现把散文也当成一条 ⇒ 报告完全合规却拿到「缺要素」的假红。
     """
     entries: list[tuple[int, str]] = []
     cur: tuple[int, list[str]] | None = None
@@ -663,8 +763,7 @@ def parse_entries(body_lines: list[str]) -> list[tuple[int, str]]:
             cur = (idx, [stripped])
         elif cur is not None:
             cur[1].append(stripped)
-        else:
-            cur = (idx, [stripped])
+        # else：首个列表项之前的散文 ⇒ 段说明，忽略（不是条目）
     if cur is not None:
         entries.append((cur[0], " ".join(cur[1])))
     return entries
@@ -797,18 +896,28 @@ def pick_recall_table(tables: list[dict]) -> dict | None:
     return tables[0] if tables else None
 
 
-def extract_sources(table: dict | None, known_ids: set[str]) -> tuple[set[str], dict[str, int], int, list[str]]:
-    """从裁决表的来源列取 dispatch_id → (落库 id 集合, 每个 id 的行数, 主 agent 行数, 来源锚列表)。
+def extract_sources(table: dict | None, known_ids: set[str]) -> tuple[set[str], dict[str, int], int,
+                                                                  list[str], list[str]]:
+    """从裁决表的来源列取 dispatch_id → (落库 id 集合, 每个 id 的行数, 主 agent 行数,
+    来源锚列表, **格式非法的来源格列表**)。
 
-    来源锚零缺失门禁：来源列里出现的**每一个** `子代理:<dispatch_id>` 都要能被解析出来，
-    解析不出的一律记进 anchors（由调用方逐条点名）。
+    来源列口径（**整格匹配**，不许贪婪截取）：
+      · `主 agent`            = 主 agent 的行（计入 main_agent_rows）；
+      · `子代理:<dispatch_id>` = 子代理的行（id 只吃 token 字符：`[A-Za-z0-9_]+`）；
+      · 裸 `<dispatch_id>`     = 已知派工的 id（等价写法）；
+      · 其余                   = **格式非法** ⇒ 记进 bad_cells（调用方单报一条
+        「来源列格式非法」），**不许**当成幽灵锚报出去（错字当 id = 又一条假问题）。
+
+    来源锚零缺失门禁：合法形态解析出的**每一个** id 都要能被解析出来，
+    解析不出（即不是合法形态）的由调用方逐条点名为格式问题。
     """
     ids: set[str] = set()
     rows_by: dict[str, int] = {}
     main_rows = 0
     anchors: list[str] = []
+    bad_cells: list[str] = []
     if not table:
-        return ids, rows_by, main_rows, anchors
+        return ids, rows_by, main_rows, anchors, bad_cells
     header = table["header"]
     idx = None
     for i, cell in enumerate(header):
@@ -816,25 +925,30 @@ def extract_sources(table: dict | None, known_ids: set[str]) -> tuple[set[str], 
             idx = i
             break
     if idx is None:
-        return ids, rows_by, main_rows, anchors
+        return ids, rows_by, main_rows, anchors, bad_cells
     for cells in table["rows"]:
         if idx >= len(cells):
             continue
         cell = cells[idx].strip()
-        m = SRC_RE.search(cell)
+        if not cell:
+            continue                      # 空来源格 = 这一行没有来源（既不是主 agent 也不是子代理）
+        m = SRC_CELL_RE.match(cell)
         if m:
-            did = m.group(1).strip()
+            did = m.group(1)
+        elif re.sub(r"\s+", "", cell) == re.sub(r"\s+", "", MAIN_SOURCE_CELL):
+            main_rows += 1
+            continue
         elif cell in known_ids:
             did = cell
         else:
-            main_rows += 1
+            bad_cells.append(cell)
             continue
         if not did:
             continue
         anchors.append(did)
         ids.add(did)
         rows_by[did] = rows_by.get(did, 0) + 1
-    return ids, rows_by, main_rows, anchors
+    return ids, rows_by, main_rows, anchors, bad_cells
 
 
 # ---------------------------------------------------------------------------
@@ -871,21 +985,6 @@ def parse_instant(value: str | int | float | None) -> float | None:
         return datetime.fromisoformat(iso).timestamp()
     except ValueError:
         return None
-
-
-def normalize_workspace(value: str) -> str:
-    """工作区 join key 归一。
-
-    编排器的 `workspace` 形如 `<uuid>::C:/path/to/worktree` ⇒ join key = `::` 后段的目录；
-    台账的 `workspace` 是裸目录。两边都归一成「正斜杠 + 无尾斜杠 + 小写盘符无关」的可比形式。
-    """
-    text = str(value or "").strip()
-    if "::" in text:
-        text = text.split("::", 1)[1].strip()
-    text = text.replace("\\", "/")
-    while text.endswith("/") and len(text) > 1:
-        text = text[:-1]
-    return text
 
 
 def resolve_threshold(ledger_path: Path, entries: dict[str, dict], mechanism_since: str = "",
@@ -1151,7 +1250,9 @@ def probe_corpus_facts(entries: dict[str, dict], db_path: str) -> tuple[dict[str
     out: dict[str, dict] = {}
     misses: dict[str, dict] = {}
     for did, entry in sorted(entries.items()):
-        ws = normalize_workspace(str(entry.get("workspace") or ""))
+        # 工作区归一走 host_corpus 的**唯一实现**（本仓不许有第二份：两份行为不同 ⇒
+        # 「小写盘符无关」的注释与实现对不上 ⇒ join 时好时坏）。
+        ws = host_corpus.normalize_workspace(str(entry.get("workspace") or ""))
         if not ws:
             continue
         try:
@@ -1327,23 +1428,37 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
     if orch.status == "ok" and unaccounted:
         problems.append("派工未记账（编排器有、台账无）：%s" % "、".join(unaccounted))
     # 台账有、编排器无 ⇒ 漂移（跨 run 的不算漂移，列进 out_of_scope）
+    # 判红红线（两条任一成立）：① 该 id 的 run id == 被检查的这次 run（同 run 里有、台账外没有
+    #   ⇒ 编排器根本没派过它）；② 该 id **不在编排器已知的派工集合里**（known，含跨 run）
+    #   ⇒ 编排器压根不认这个派工。第三态：查不到该 id 的 run（id 在 known 里但对不上 run）
+    #   ⇒ 记 unverified_scope（**可见、不点名漂移**）——判据查不到就不判红（宁可不红，不许假红）。
+    #   第四种「查不到」：编排器这一路整体**不可得**（unavailable）⇒ 同样不判漂移
+    #   （说「编排器没有它」是凭空断言）。
     out_of_scope: list[str] = []
     unverified: list[str] = []
     for did in sorted(ledger_ids - comparable):
+        if did in ignored:
+            # 显式豁免（--ignore-dispatch）⇒ 可见、不判红（不许无声消失）
+            out_of_scope.append(did)
+            continue
         info = show_map.get(did)
         run_id = str((info or {}).get("runId") or "")
-        if run_id and orch.run_id and run_id == orch.run_id:
+        if run_id and checked_run and run_id == checked_run:
             problems.append("台账与事实源漂移（台账有、同 run 的编排器没有）：%s" % did)
             continue
-        if run_id and orch.run_id and run_id != orch.run_id:
+        if run_id and checked_run and run_id != checked_run:
             out_of_scope.append(did)
             continue
-        if did not in orch.known and orch.scope_source in ("bound", "flag"):
-            problems.append("台账与事实源漂移（台账有、同 run 的编排器没有）：%s" % did)
+        if did not in orch.known:
+            if orch.page_cap_hit or orch.status != "ok":
+                # 「不在 known 里」不可靠：① 编排器列表撞页数上限；② 编排器这一路**不可得**
+                #   （unavailable ⇒ 压根没拿到派工集合，说「编排器没有它」是凭空断言）
+                # ⇒ 只记可见结论，不判红（宁可不红，不许假红）
+                unverified.append(did)
+            else:
+                problems.append("台账与事实源漂移（台账有、编排器没有这个派工）：%s" % did)
             continue
-        if did in orch.known:
-            out_of_scope.append(did)
-            continue
+        # 查不到该 id 的 run ⇒ unverified_scope（可见、不点名漂移）
         unverified.append(did)
 
     # 任务号交叉核对：台账的 task_id 与编排器给的 taskId 不一致 ⇒ 点名（抄错号了）
@@ -1462,13 +1577,19 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
         problems.append("找不到裁决表（markdown 表格，表头含 工作簇/裁决/来源 列）")
     elif not any("来源" in cell for cell in table["header"]):
         problems.append("裁决表没有「来源」列（Step 1.5 增列要求：来源列是落库数的取数面）")
-    anchors_ids, rows_by, main_rows, anchors = extract_sources(table, dispatch_set)
+    anchors_ids, rows_by, main_rows, anchors, bad_cells = extract_sources(table, dispatch_set)
     # D4：落库数只算**被检查的这一个台账文件**里的派工（别的会话的派工不进三数、
     # 也不判漏蒸——它们出现在 rows_by_dispatch / anchors 这些可见字段里）。
     distilled_ids = anchors_ids & ledger_ids
     distilled = len(distilled_ids)
 
+    # 来源列格式非法（整格既不是 `主 agent`、也不是 `子代理:<id>`、也不是已知 id）
+    # ⇒ **单报一条**（不许把错字当幽灵锚报出去：那是同一格造出的一串假问题）。
+    for cell in bad_cells:
+        problems.append("来源列格式非法（只认 `主 agent` / `子代理:<dispatch_id>`）：%s" % cell)
+
     # J8 来源锚零缺失门禁：每个 子代理:<id> 都必须 ∈ 派发集合
+    # （这条**已经**覆盖「锚指向台账与编排器都没有的 id」＝幽灵锚 ⇒ 不再另报一条同义的）
     for did in sorted(set(anchors)):
         if did not in dispatch_set:
             problems.append("来源锚指向不存在的派工：%s" % did)
@@ -1476,9 +1597,10 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
     # J10 转录截断门禁：worker-read 的 warnings 里有截断信号 ⇒ 该派工的转录召回不完整
     #     ⇒ 判红，**除非**裁决表里显式标注了该 id 的截断（标注 = 承认，不静默）。
     #     标注判据：措辞与该 dispatch id **同行** + 措辞显式指认转录（泛用词不算，
-    #     实测真实裁决表的「构建输出截断」行就带该 id，泛用词会把静默截断放过）。
+    #     实测真实裁决表的「构建输出截断」行就带该 id，泛用词会把静默截断放过）；
+    #     id **逐字**比对（`ctx_ab` 不许被 `ctx_abc` 的标注豁免 —— 子串判 = 判据漏检自己）。
     for did in transcript_truncated:
-        annotated = any(did in line and any(mark in line for mark in ANNOTATION_MARKERS)
+        annotated = any(_id_in_line(did, line) and any(mark in line for mark in ANNOTATION_MARKERS)
                         for line in warden_text.splitlines())
         if annotated:
             continue
@@ -1508,19 +1630,16 @@ def check(ledger_path: Path, warden_path: Path, orchestrator: OrchestratorView |
         #   **语义相反**的消息里（文案说有回报，实际没有）⇒ 自相矛盾。
         #   「既没回报也没落库」的 done 行由「缺回报的派工」与 J4（裁决表里没有任何来源行）覆盖。
         missing_landing = sorted(reported_ids - distilled_ids)
-        # 锚指向**已知派工集合之外**的 id（幽灵锚）：D4 之后落库数只算台账里的派工，
-        # 所以这条要按「锚的全体」算，否则幽灵锚会被 D4 顺手抹掉。
-        extra_landing = sorted(anchors_ids - dispatch_set)
         if missing_report:
             problems.append("缺回报的派工：%s" % "、".join(missing_report))
         if missing_landing:
             problems.append("有回报但没落库的派工（漏蒸）：%s" % "、".join(missing_landing))
-        if extra_landing:
-            problems.append("落库数里有台账之外的 dispatch_id：%s" % "、".join(extra_landing))
 
     # J4 每个**成熟行**派工在裁决表里 ≥1 行（有回报却没落库 = 漏蒸）
     #   D4：只针对**被检查的这个台账文件**里的派工（别的会话的派工没有来源行是正常的）
-    #   协调者裁决 2026-12-27：只判成熟行；在跑行（not_yet_reported）还没落库是正常的，不判。
+    #   协调者裁决 2026-12-27：只判成熟行；在跑行（dispatched/linked 且尚无回报）还没落库是
+    #   正常的 ⇒ 归「尚未回报」（not_yet_reported，可见、不判红），**不许**被说成「漏蒸」。
+    #   措辞按 status 分流（在成熟行域内保留）：成熟行没落库 = 「漏蒸」。
     for did in sorted(matured_ids):
         if did not in distilled_ids:
             problems.append("派工 %s 在裁决表里没有任何来源行（漏蒸）" % did)
@@ -1938,6 +2057,8 @@ def selftest() -> None:
     expect(not r["ok"], "台账有编排器无时应判不通过")
     expect(any("漂移" in p and ids[1] in p for p in r["problems"]),
            "应点名台账与事实源漂移，实际=%s" % r["problems"])
+    expect(any("同 run" in p and ids[1] in p for p in r["problems"]),
+           "同 run 漂移必须由「同 run」判词点名（与「编排器没有这个派工」形态可区分），实际=%s" % r["problems"])
 
     # ⑪ 不红：台账多一行但属于别的 run ⇒ 列 out_of_scope
     r = check(ledger, warden, one_only, agent_ids, agent_status,
@@ -2184,7 +2305,9 @@ def selftest() -> None:
     expect(any("缺回报的派工" in p and judge_id in p for p in r["problems"]),
            "该派工必须出现在「缺回报的派工」里，实际=%s" % r["problems"])
     expect(any("在裁决表里没有任何来源行" in p and judge_id in p for p in r["problems"]),
-           "该派工必须被 J4 点名，实际=%s" % r["problems"])
+           "该派工必须被 J4 点名（done 且没落库 = 漏蒸），实际=%s" % r["problems"])
+    expect(not any("尚未回报" in p and judge_id in p for p in r["problems"]),
+           "done 行不许被说成「尚未回报」（那是 in-flight 行的措辞），实际=%s" % r["problems"])
     expect(not any("有回报但没落库" in p and judge_id in p for p in r["problems"]),
            "「既没回报也没落库」的派工不许出现在「有回报但没落库」里（语义相反），实际=%s" % r["problems"])
     expect(not any("有回报但没落库" in p for p in r["problems"]),
@@ -2200,6 +2323,10 @@ def selftest() -> None:
     expect(r_nyd["ok"], "dispatched 未回报的派工应判绿（裁决 3），实际 problems=%s" % r_nyd["problems"])
     expect(r_nyd["not_yet_reported"] == [judge_id],
            "未回报的 dispatched 行应归 not_yet_reported，实际=%s" % r_nyd["not_yet_reported"])
+    expect(not any("漏蒸" in p and judge_id in p for p in r_nyd["problems"]),
+           "还没回报的派工不许被说成「漏蒸」（措辞按 status 分流），实际=%s" % r_nyd["problems"])
+    expect(not any("尚未回报" in p and judge_id in p for p in r_nyd["problems"]),
+           "「尚未回报」只进 not_yet_reported 可见字段，不许进 problems，实际=%s" % r_nyd["problems"])
     # 对照组：有回报但没落库 ⇒ **该**出现在「有回报但没落库」里（判据不许被改瞎）
     r_ctrl = check(ledger, short_warden, orch, agent_ids, agent_status)
     expect(any("有回报但没落库" in p for p in r_ctrl["problems"]),
@@ -2502,14 +2629,179 @@ def selftest() -> None:
     expect("ctx_corp006" not in r["corpus_pending"],
            "窗口外不该进 corpus_pending，实际=%s" % r["corpus_pending"])
 
+    # ㉕ 缺陷 1：字段级合并（§1.5 的三阶段写法必须成立）
+    #     首行带全派工列 + linked 行只带 4 列 + done 行只带 3 列 ⇒ 合并后是完整的 done 态。
+    stage_id = "ctx_stage001"
+    _write(tmp / "reports" / ("task-%s.md" % stage_id),
+           REPORT_TEMPLATE.format(did=stage_id,
+                                  done_means="跑通 check_recall.py --self-test 并贴出输出"))
+    stage_rows = [
+        {"dispatch_id": stage_id, "task_id": "task_001", "agent": "builder",
+         "worktree": "wt-demo", "task_brief": "做一件小事",
+         "done_means": "跑通 check_recall.py --self-test 并贴出输出",
+         "started_at": "2026-12-26T10:00:00+08:00", "status": "dispatched"},
+        {"dispatch_id": stage_id, "status": "linked",
+         "orca_session_id": session_id_for(stage_id), "workspace": "wt-demo",
+         "linked_at": "2026-12-26T10:05:00+08:00"},
+        {"dispatch_id": stage_id, "status": "done",
+         "report_path": "reports/task-%s.md" % stage_id,
+         "ended_at": "2026-12-26T10:20:00+08:00"},
+    ]
+    stage_ledger = _write(tmp / "stage.jsonl",
+                          "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in stage_rows))
+    stage_warden = _write(tmp / "warden-stage.md", WARDEN_TEMPLATE.format(did=stage_id))
+    r = check(stage_ledger, stage_warden, parse_orchestrator(_orch_payload([stage_id])),
+              set(), "unavailable")
+    expect(r["dispatched"] == 1 and r["reported"] == 1 and r["distilled"] == 1,
+           "§1.5 字面写法的三阶段台账三数应为 1/1/1，实际 %s/%s/%s，problems=%s"
+           % (r["dispatched"], r["reported"], r["distilled"], r["problems"]))
+    expect(not any("缺必填字段" in p for p in r["problems"]),
+           "§1.5 的增量行不该被判「缺必填字段」，实际=%s" % r["problems"])
+    expect(not any("缺回报" in p for p in r["problems"]),
+           "§1.5 的增量行不该被冤枉成「缺回报」，实际=%s" % r["problems"])
+    # 压成末行（只剩 done 行）⇒ 派工不许从三数里消失，且要被点名
+    compressed_ledger = _write(tmp / "compressed.jsonl",
+                               json.dumps(stage_rows[-1], ensure_ascii=False) + "\n")
+    r = check(compressed_ledger, stage_warden, parse_orchestrator(_orch_payload([stage_id])),
+              set(), "unavailable")
+    expect(r["dispatched"] == 1,
+           "台账压成末行时派工仍应计入派发数（不许静默消失），实际=%s" % r["dispatched"])
+    expect(any("缺必填字段" in p and stage_id in p for p in r["problems"]),
+           "压成末行必须点名这个派工，实际=%s" % r["problems"])
+    expect(any("计入派发数" in p for p in r["problems"]),
+           "判词必须说清它被算成什么（计入派发数），实际=%s" % r["problems"])
+
+    # ㉖ 缺陷 2：回报落点归属强制（一份无 id 路径的回报不许顶两个派工）
+    shared = _write(tmp / "reports" / "shared.md",
+                    REPORT_TEMPLATE.format(did=ids[0],
+                                           done_means="跑通 check_recall.py --self-test 并贴出输出"))
+    shared_rows = [json.dumps({
+        "dispatch_id": did, "task_id": "task_" + did[-3:], "agent": "builder",
+        "worktree": "wt-demo", "task_brief": "做一件小事",
+        "done_means": "跑通 check_recall.py --self-test 并贴出输出",
+        "started_at": "2026-12-26T10:00:00+08:00", "ended_at": "2026-12-26T10:20:00+08:00",
+        "status": "done", "report_path": "reports/shared.md", "outcome": "succeeded",
+        "orca_session_id": session_id_for(did), "workspace": "wt-demo",
+        "linked_at": "2026-12-26T10:05:00+08:00"}, ensure_ascii=False) for did in ids]
+    shared_ledger = _write(tmp / "shared.jsonl", "\n".join(shared_rows) + "\n")
+    r = check(shared_ledger, warden, orch, agent_ids, agent_status)
+    expect(not r["ok"], "一份回报顶两个派工必须判不通过（假绿洞）")
+    expect(any("回报落点与台账 dispatch_id 不符" in p for p in r["problems"]),
+           "应点名「回报落点与台账 dispatch_id 不符」，实际=%s" % r["problems"])
+
+    # ㉗ 缺陷 5：来源格不合法 ⇒ 只报一条「来源列格式非法」，且不造幽灵锚
+    bad_cell = "子代理:ctx_x（独立簇）"
+    bad_warden = _write(tmp / "warden-badcell.md", WARDEN_TEMPLATE.format(did=ids[0])
+                        + "| 说明簇 | 来源列带了说明文字 | 提炼 | 用过 | 进 Step 2 | %s |\n" % bad_cell)
+    r = check(ledger, bad_warden, orch, agent_ids, agent_status)
+    bad_problems = [p for p in r["problems"] if "来源列格式非法" in p]
+    expect(len(bad_problems) == 1,
+           "一个非法来源格只许报一条格式问题，实际 %d 条：%s" % (len(bad_problems), r["problems"]))
+    expect(any(bad_cell in p for p in bad_problems),
+           "格式问题必须原文点名那一格，实际=%s" % bad_problems)
+    expect(not any("来源锚指向不存在的派工" in p and "ctx_x" in p for p in r["problems"]),
+           "错字不许被当成幽灵锚报出去，实际=%s" % r["problems"])
+
+    # ㉘ 缺陷 9：J10 标注的 id 逐字比对（ctx_ab 不许被 ctx_abc 的标注豁免）
+    ab_id, abc_id = "ctx_ab", "ctx_abc"
+    ab_ledger = _write(tmp / "ab.jsonl", "".join(
+        json.dumps({
+            "dispatch_id": did, "task_id": "task_" + did[-3:], "agent": "builder",
+            "worktree": "wt-demo", "task_brief": "做一件小事",
+            "done_means": "跑通 check_recall.py --self-test 并贴出输出",
+            "started_at": "2026-12-26T10:00:00+08:00", "ended_at": "2026-12-26T10:20:00+08:00",
+            "status": "done", "report_path": "reports/task-%s.md" % did, "outcome": "succeeded",
+            "orca_session_id": session_id_for(did), "workspace": "wt-demo",
+            "linked_at": "2026-12-26T10:05:00+08:00"}, ensure_ascii=False) + "\n"
+        for did in (ab_id, abc_id)))
+    for did in (ab_id, abc_id):
+        _write(tmp / "reports" / ("task-%s.md" % did),
+               REPORT_TEMPLATE.format(did=did, done_means="跑通 check_recall.py --self-test 并贴出输出"))
+    ab_warden = _write(tmp / "warden-ab.md", WARDEN_TEMPLATE.format(did=ab_id)
+                       + "| 第二簇 | 别的子 agent 的簇 | 提炼 | 用过 | 进 Step 3 | 子代理:%s |\n" % abc_id
+                       + "| 截断说明 | 该派工仅取到尾部 12 条 | 提炼 | 用过 | 进 Step 4 | 子代理:%s |\n" % abc_id)
+    r = check(ab_ledger, ab_warden, parse_orchestrator(_orch_payload([ab_id, abc_id])),
+              set(), "unavailable",
+              worker_read={ab_id: {"ok": True, "truncated": True,
+                                   "warnings": ["Older journal items were omitted from this page."],
+                                   "pages": 1, "messages": 2, "ended": True},
+                           abc_id: {"ok": True, "truncated": False, "warnings": [],
+                                    "pages": 1, "messages": 2, "ended": True}},
+              worker_read_status="ok")
+    expect(any("转录召回被截断" in p and ab_id in p for p in r["problems"]),
+           "ctx_ab 的截断不许被写给 ctx_abc 的标注豁免（子串判 = 假绿），实际=%s" % r["problems"])
+
+    # ㉙ 缺陷 10：第 5 段首个列表项前的散文 = 段说明（不是条目 ⇒ 不进三要素门禁）
+    prose_report = tmp / "reports" / ("task-%s.md" % ids[0])
+    saved = prose_report.read_text(encoding="utf-8")
+    prose_report.write_text(saved.replace(
+        "## 5. 踩坑账\n\n- 当时以为：",
+        "## 5. 踩坑账\n\n本段逐条记录当时以为与实际的偏差。\n\n- 当时以为："), encoding="utf-8")
+    r = check(ledger, warden, orch, agent_ids, agent_status)
+    expect(r["ok"], "第 5 段里的段说明（散文）不该判红，实际 problems=%s" % r["problems"])
+    prose_report.write_text(saved, encoding="utf-8")
+
+    # ㉚ 缺陷 12：漂移红线（scope=all 也红）+ 第三态（查不到 run ⇒ 可见、不红）
+    drift_view = parse_orchestrator(_orch_payload([ids[0]], scope_source="all"))
+    r = check(ledger, warden, drift_view, agent_ids, agent_status)
+    expect(not r["ok"], "scope=all 下台账有、编排器没有 ⇒ 必须判红（漂移）")
+    expect(any("漂移" in p and ids[1] in p for p in r["problems"]),
+           "应点名台账与事实源漂移 %s，实际=%s" % (ids[1], r["problems"]))
+    # 第三态：id 在编排器已知的集合里、但它的 run 查不到 ⇒ 记 unverified_scope（可见、不红）
+    narrow_view = OrchestratorView("ok", "", set([ids[0]]), set(ids), "run_demo", "all", {}, {})
+    r = check(ledger, warden, narrow_view, agent_ids, agent_status)
+    expect(r["ok"], "第三态（查不到 run）不该判红（宁可不红，不许假红），实际 problems=%s" % r["problems"])
+    expect(ids[1] in r["unverified_scope"],
+           "查不到该 id 的 run ⇒ 应记 unverified_scope，实际=%s" % r["unverified_scope"])
+    expect(not any("漂移" in p and ids[1] in p for p in r["problems"]),
+           "查不到 run 时不许点名漂移（宁可不红，不许假红），实际=%s" % r["problems"])
+
+    # ㉛ 缺陷 14：完全没有「死路」小节 ⇒ 判红点名（与「留空」形态必须可区分）
+    missing_dead_end = tmp / "reports" / ("task-%s.md" % ids[0])
+    saved = missing_dead_end.read_text(encoding="utf-8")
+    missing_dead_end.write_text(saved.replace(
+        "### 死路\n\n- 试过先建索引再对账 → 卡在索引需要先有落库集合 → 走不通\n\n", ""),
+        encoding="utf-8")
+    r = check(ledger, warden, orch, agent_ids, agent_status)
+    expect(not r["ok"], "完全没有「死路」小节时应判不通过")
+    dead_end_problems = [p for p in r["problems"] if "死路" in p]
+    expect(any("缺第 4 段" in p for p in dead_end_problems),
+           "缺小节这一形态必须单独点名，实际=%s" % dead_end_problems)
+    expect(not any("为空" in p for p in dead_end_problems),
+           "缺小节不许说成「小节为空」（两种失败形态必须可区分），实际=%s" % dead_end_problems)
+    missing_dead_end.write_text(saved, encoding="utf-8")
+
+    # ㉜ 缺陷 11：工作区归一只许有一份实现（不许 check_recall 自己再写一份）
+    expect(not re.search(r"^def normalize_workspace\(", src, re.M),
+           "check_recall.py 不许自己再写一份 normalize_workspace（两份行为不同 ⇒ join 时好时坏）")
+    expect("host_corpus.normalize_workspace(" in src,
+           "check_recall.py 必须复用 host_corpus.normalize_workspace（唯一实现）")
+
+    # ㉝ 缺陷 12（补全）：编排器列表撞页数上限（_page_cap_hit）⇒「不在 known」不可靠 ⇒ 记 unverified_scope、不红。
+    #    探测端 probe_worker_list 已置 result["_page_cap_hit"]=True；parse_orchestrator 必须把它接进视图，
+    #    否则漂移红线里的 page_cap 分支是死代码（改坏它两套断言仍全绿）。
+    capped = _orch_payload([ids[0]])
+    capped["result"]["_page_cap_hit"] = True
+    capped_view = parse_orchestrator(capped)
+    expect(capped_view.page_cap_hit,
+           "_page_cap_hit 必须被 parse_orchestrator 接进视图（否则页数上限分支是死代码）")
+    r = check(ledger, warden, capped_view, agent_ids, agent_status)
+    expect(r["ok"], "撞页数上限时「不在 known」不可靠 ⇒ 不许判红（宁可不红），实际 problems=%s" % r["problems"])
+    expect(ids[1] in r["unverified_scope"],
+           "撞页数上限 ⇒ ids[1] 应记 unverified_scope（可见、不点名漂移），实际=%s" % r["unverified_scope"])
+    expect(not any("漂移" in p and ids[1] in p for p in r["problems"]),
+           "撞页数上限时不许点名漂移（宁可不红，不许假红），实际=%s" % r["problems"])
+
     if problems:
         print("check_recall 自检失败：", file=sys.stderr)
         for p in problems:
             print("  ✗ " + p, file=sys.stderr)
         sys.exit(1)
     print("check_recall 自检：三数对账（成熟行域）+ 尚未回报不判红 + 编排器双向差集 + 来源锚 + "
-          "踩坑账逐条三要素 + "
-          "回报契约 + 漏蒸点名 + 台账格式 + CLI 先红后绿 + 「有回报但没落库」语义闸 + "
+          "踩坑账逐条三要素 + 回报契约 + 漏蒸点名 + 台账格式（字段级合并/压成末行）+ "
+          "回报落点归属强制 + 来源列整格口径 + J4 措辞分流 + J10 标注 id 逐字比对 + "
+          "J7 漂移红线与第三态 + "
+          "「死路」小节两种失败形态 + CLI 先红后绿 + 「有回报但没落库」语义闸 + "
           "D1 三档/D3 四条/D4 取数域/D8 语料存在性（1440 分钟窗口两侧边界）+ 派工事实三形态 + "
           "防串号（串号 + 落点不带 id） + "
           "绿基线③（仓内自造夹具）全过")
@@ -2552,8 +2844,9 @@ def main() -> None:
     if args.self_test:
         selftest()
     if not args.ledger or not args.warden:
+        # 用法错 = 退出码 2（正文 §4.5 的口径；旧实现给 1 ⇒ 正文与实现互相打脸）
         reply({"ok": False, "dispatched": 0, "reported": 0, "distilled": 0,
-               "rows_by_dispatch": {}, "problems": ["缺 --ledger 或 --warden（或用 --self-test）"]}, 1)
+               "rows_by_dispatch": {}, "problems": ["缺 --ledger 或 --warden（或用 --self-test）"]}, 2)
 
     ledger_path = Path(args.ledger)
     warden_path = Path(args.warden)
