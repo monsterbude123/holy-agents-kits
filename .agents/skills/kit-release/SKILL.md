@@ -47,14 +47,16 @@ description: "holy-agents-kits 仓库的发版与发布流程。核心语义：n
   仓里用 `vendor/MANIFEST.json` 的 `npm_stripped_files` 内联声明 + 装机还原，让载荷在装机副本上同样成立。
   所以装机副本**比发布包多这些文件**——核对时别去删它们（安装器输出「已还原 npm 发包剥离的文件：…」即为证据）。
 - **registry CDN 传播延迟**：`npm publish` 成功后几十秒到几分钟内，`npm view` / npx 可能仍解析到旧版。这是传播，不是失败——等，再验。
-- **安装器对已存在目录默认跳过**：输出「跳过 xxx：已存在（加 --force 覆盖）」并返回码 1。看到「跳过」就是没装，补 `--force`。
+- **安装器对已存在目录默认跳过**：stdout 记 `skipped=xxx reason=already-exists`、stderr 记「跳过 xxx：已存在（加 --force 覆盖）」，返回码 `1`。看到「跳过」就是没装，补 `--force`。
+  **跳过 ≠ 装不上**：stdout 里 `skipped=`（没覆盖）与 `failed=`（复制失败）分开记，运维一眼分得清；
+  但两者同样意味着「该技能没装到本版本」⇒ 同样**不许推进状态里的 version**、同样**不许缩小 skills 集合**（见 §部分失败怎么办）。
 
 ## 失败模式速查
 
 | 症状 | 根因 | 修法 |
 | --- | --- | --- |
 | npx list / install 跑出来还是旧技能集 | 裸包名命中旧副本（全局包 / _npx 缓存），不追 latest | `@<明确版本>`（或用户显式要求的 `@latest`）强制解析；`npm i -g <pkg>@latest` 或卸掉全局旧包 |
-| install 提示没生效，输出里有「跳过」 | 目标已存在、未带 --force | 补 `--force` |
+| install 提示没生效，输出里有「跳过」（stdout 里记的是 `skipped=` 不是 `failed=`） | 目标已存在、未带 --force（跳过 ≠ 复制失败，但同样没装到本版本） | 补 `--force` 重装；补上之前状态里的 version 不会推进 |
 | GitHub 上看不到新版本 | publish 不等于 push | `git push`，验 `origin/main..HEAD` 为空 |
 | 刚 publish 完 `npm view` 还是旧版 | CDN 传播延迟 | 等几分钟重验，别重复 publish |
 | 装完 sha256 与发布包不一致 | 装错来源（工作树复制 / npx 树被 `file:` 链接污染 / install 与 pack 版本不同） | 查 npx 树是否 registry 来源 → 清掉污染树 → 用 `npx <pkg>@<同一版本>` 重装，对同一 tarball 重新核对（多出的 npm 剥离还原件不算差异，权威口径见 §npx 语义） |
@@ -87,9 +89,9 @@ npx holy-agents-kits@latest list         # 技能数与内容 = 本仓库 skills
 | 字段 | 含义 |
 | --- | --- |
 | `package` | 包名（从本包 package.json 读，不硬编码，便于 fork） |
-| `version` | 本次装上的**本包**版本（= 本包 package.json 的 version）。**`update` 部分失败时不推进**（保留上一份状态里的版本号；没有旧状态就干脆不写状态文件）⇒ `check-update` 会继续报「有可装的新版本」 |
+| `version` | **地板值**：`state.skills` 里记录的技能**全部装到了这一版**时的版本（= 本包 package.json 的 version）。只要有一个没装到本版本（复制失败 `failed=` 或 已存在被跳过 `skipped=`）⇒ **不推进**（取 `min(旧版本, 本包版本)`；旧状态缺失 ⇒ 干脆不写状态文件）⇒ 状态不许谎报「已装到新版本」 |
 | `installedAt` | ISO8601 时间戳 |
-| `skills` | **本包提供且已安装**的技能名列表——不含安装目录里其它来源的技能（那是别的来源的） |
+| `skills` | **并集**：旧状态记录的技能 ∪ 本次意图安装/更新的技能（都限本包提供的）——不含安装目录里其它来源的技能（那是别的来源的）。**一个成员都不许因为「这次没装上」而消失**（否则下次 `update` 不再重试它，状态却说「都装好了」） |
 
 写入是**原子**的（先写同目录临时文件再 rename）：写到一半断电会留下半截 JSON，
 状态损坏 = 「已装版本」这个事实直接消失，比没有还糟。
@@ -104,6 +106,8 @@ holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json] [--noti
 - 读 `<安装目录>/.kits-state.json`（缺文件 ⇒ `installed=unknown`）。
 - 查 registry 最新版：包名取自本包 package.json，根地址默认 `https://registry.npmjs.org`；
   `--registry` 可覆盖（**测试用**本地假 registry，不许覆盖真实 registry 的用法）。
+- 查 registry 的超时是**整条命令的总预算**（10s），**重定向链共享同一预算**（每跳不重置）
+  ⇒ 重定向链再长，等待时间也不会累加成 N×10s；超时一律 `exit 2`（查不到 ≠ 无更新）。
 - stdout 一行一个 `key=value`（`--json` 输出同一组字段的 JSON 对象）：
   `installed` / `latest` / `relation` / `update_available` / `skills` / `package`。
 
@@ -165,17 +169,26 @@ holy-agents-kits update [--dir <path>] [--all] [--dry-run]
 - 状态缺失且没给 `--all` ⇒ `exit 2`，并提示改用 `--all`。
 - `--dry-run` 只打印计划（`plan:updated=<名称>` 等），不落盘。
 - stdout 每技能一行：`updated=<名称>` / `skipped=<名称> reason=...` / `failed=<名称> reason=...`。
+  `update` 的 `skipped=… reason=not-in-package` 意思是「本包不再供应它」⇒ **不算失败**，不阻挡版本推进。
 - 退出码：`0` 全部成功；`1` 有技能失败（部分成功：已成功的照常生效，**状态版本不推进** ⇒ 见下节「部分失败怎么办」）；`2` 致命错误。
 
-### 部分失败怎么办（`update` 退出码 `1`）
+### 部分失败怎么办（`install` / `update` 退出码 `1`）
 
-`update` 有技能复制失败时**不推进状态里的版本号**（有旧状态就保留旧版本号；没有旧状态就不写状态文件）：
+`install` 或 `update` 有技能**没装到本版本**时（复制失败 `failed=` 或已存在被跳过 `skipped=`）**不推进状态里的 version**：
+有旧状态就取地板值 `min(旧版本, 本包版本)`；没有旧状态就干脆不写状态文件。
 
 - 状态文件是「已装版本」的唯一机器可读事实源——把未达成的版本写进去会让 `check-update`
   报 `relation=equal` ⇒ 每日闭环**永远不再重试**那个坏掉的技能（状态说谎比没状态更危险）。
-- 此时的 `check-update` 仍报 `relation=older`（或 `installed=unknown`）+ `exit 10`
-  ⇒ **必须重试或人工介入**，不许把这次记成「今天无需更新」。
-- 失败技能的名单在 `update` 的 stdout（`failed=<名称> reason=...`）与 stderr 汇总里。
+- `skills` 集合是**并集**（旧状态 ∪ 本次意图集合）：没装上的技能**不许从集合里消失**——
+  消失了，下次 `update` 根本不碰它，却因「本次没失败」把版本推上去 ⇒ 状态重新说谎。
+- 此时的 `check-update` 有**三种**真实结果，**都不许当成「今天无需更新」**：
+  - registry 最新版比状态版本新 ⇒ `relation=older` + `exit 10`（必须重试）；
+  - registry 最新版 **== 状态版本**（地板值恰好等于 registry 最新版）⇒ `relation=equal` + `exit 0`
+    ——版本确实相同，但那个坏技能仍未修好 ⇒ **仍要**重试或人工介入；
+  - 状态文件损坏 ⇒ `exit 2`（检查失败，不等于「无需更新」）。
+- 失败 / 跳过的名单在 stdout（`failed=<名称> reason=...` / `skipped=<名称> reason=...`）与 stderr 汇总里。
+- **处置（可执行，照做不会必然 exit 2）**：先排障（修好源文件 / 已存在的补 `--force`），再
+  `update --all` 重试——**必须带 `--all`**：状态文件缺失时，`update` 不带 `--all` 会因「状态缺失」`exit 2`。
 
 ### 每日自动更新的正确用法（兜底）
 
@@ -194,8 +207,10 @@ npx holy-agents-kits@$V update
 - **update 必须钉明确版本**：`npx holy-agents-kits@<明确版本> update`——
   裸包名会命中旧副本（见 §npx 语义），拿旧包执行 update = 把机器按回旧版。
 - **exit 2 不许静默**：检查失败要报出来（重试 / 人工介入），不许记成「无更新」。
-- **exit 1 也不许静默**：`update` 部分失败（有技能没更新成功）⇒ 必须重试或人工介入；
-  此时状态版本未推进，`check-update` 会继续报 `exit 10`（不会谎报「今天无需更新」）。
+- **exit 1 也不许静默**：`install` / `update` 部分失败（有技能没更新成功）⇒ 必须重试或人工介入；
+  此时状态版本未推进，但 `check-update` 的结果**取决于 registry 与状态版本的真实对比**
+  （`relation=older` ⇒ `exit 10`；`relation=equal` ⇒ `exit 0`，版本确实相同但坏技能仍未修好 ⇒ 仍要重试；
+  状态文件损坏 ⇒ `exit 2`）——三种都不等于「今天无需更新」，详见 §部分失败怎么办。
 - **通知走 `--notify-cmd`**：每日任务把 `--notify-cmd` 指向自己的通知脚本，
   脚本从 stdin 读 `key=value` 行（`installed` / `latest` / `relation` / `update_available`…）
   决定发什么通知——检测逻辑只留一份（`check-update`），通知通道各接各的。

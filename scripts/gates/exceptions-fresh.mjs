@@ -21,6 +21,11 @@
 //     scripts/gates/standards.json 的 dead_refs.link_globs / tick_globs 驱动），
 //     且按 judge_token 的定位规则在**仓内已入库内容**里定位不到（定位得到 ⇒
 //     不会被判死引用 ⇒ 豁免无效）。
+//     **样本集本身**也按「仓内已入库」（git ls-files）取，不按磁盘 glob 取：
+//     未入库的本地草稿（.tmp/ 里的证据日志、随手写的 rules/*.md）一旦命中 glob，
+//     就能让「有没有该引用」的结论从红翻绿 ⇒ 同一 commit 在「本机有没有草稿」的
+//     机器上结论相反 ⇒ 门禁结论随机器漂移（D7）。不在 git 仓内时退化为工作树
+//     口径，并在 notes 里显式标注「退化口径」。
 //     「豁免是否还有用」的探针取**同一口径**（仓内已入库 = git ls-files），不看本机
 //     磁盘。理由：例外登记承载的正是「本机生成、**不入库**」的路径约定（典型
 //     `.agents/.env`）——它只在「这台机器没有那个文件」时才有意义。按磁盘探针 ⇒
@@ -297,13 +302,17 @@ function globToRe(pat) {
   return new RegExp("^" + re + "$");
 }
 
-export function matchGlobs(root, patterns) {
+/**
+ * 在给定的相对路径集合上做 glob 匹配（**唯一一份匹配实现**）。
+ * 样本集可以是「仓内已入库」或「工作树磁盘」两种口径，匹配逻辑不许分叉。
+ */
+export function matchGlobsIn(rels, patterns) {
+  const list = rels instanceof Set ? [...rels] : [...(rels || [])];
   const res = [];
   const seen = new Set();
   for (const pat of patterns || []) {
     const re = globToRe(pat);
-    for (const f of listFiles(root)) {
-      const rel = slash(relative(root, f));
+    for (const rel of list) {
       if (!re.test(rel)) continue;
       if (seen.has(rel)) continue;
       seen.add(rel);
@@ -311,6 +320,34 @@ export function matchGlobs(root, patterns) {
     }
   }
   return res.sort();
+}
+
+/**
+ * 退化口径：样本集按工作树磁盘扫描取（不在 git 仓内时用）。
+ * 生产口径走 sampleUniverse（仓内已入库）——见那里的理由。
+ */
+export function matchGlobs(root, patterns) {
+  const rels = new Set();
+  for (const f of listFiles(root)) rels.add(slash(relative(root, f)));
+  return matchGlobsIn(rels, patterns);
+}
+
+/**
+ * 样本集口径 = **仓内已入库**（git ls-files），与命中定位同一条原则。
+ *
+ * 为什么样本集也必须按已入库取（D7）：「豁免还有没有用」要回答的是
+ * 「这台机器上没有那些**未入库**的本地草稿时，结论是什么」。若样本集按磁盘 glob 取，
+ * 一个未入库的本地草稿只要命中 glob，就能让结论从红翻绿 ⇒ 同一 commit 在
+ * 「有没有随手写的草稿」的机器上结论相反 ⇒ 门禁结论随机器漂移（判据自己漏检自己）。
+ *
+ * 不在 git 仓内时退化为工作树口径（夹具目录没有 .git），caliber 字段显式标注「退化口径」。
+ */
+export function sampleUniverse(root, files) {
+  const trackedRelsSet = trackedRels(root);
+  if (trackedRelsSet) return { rels: trackedRelsSet, caliber: "repo" };
+  const rels = new Set();
+  for (const f of files || []) rels.add(f.rel);
+  return { rels, caliber: "disk" };
 }
 
 /**
@@ -469,10 +506,13 @@ export function checkRegistry(root, opts = {}) {
   const worktree = loadWorktree(root);
   const tracked = trackedRels(root);
   if (!tracked) {
-    notes.push("不在 git 仓内（git ls-files 不可用）——命中扫描退化为工作树口径");
+    notes.push("不在 git 仓内（git ls-files 不可用）——命中扫描与**样本集**都退化为工作树口径（退化口径）");
   }
   // 仓内口径 = 已入库文件（git ls-files）；不在 git 仓内时退化为整个工作树（夹具用）。
   const scanFiles = tracked ? worktree.filter((f) => tracked.has(f.rel)) : worktree;
+  // 样本集口径：同样是「仓内已入库」——未入库的本地草稿不进样本集（D7：
+  // 否则一个没入库的草稿就能让结论从红翻绿 ⇒ 结论随机器状态漂移）。
+  const universe = sampleUniverse(root, worktree);
   const standards = readStandards(root);
   const ctxBases = trackedBasenames(root);
   // 例外必要性探针的定位口径：仓内已入库（git ls-files），不看本机磁盘——
@@ -516,7 +556,7 @@ export function checkRegistry(root, opts = {}) {
       }
     } else if (e.kind === "dead-refs") {
       // ── 判据 4：豁免是否仍然承重（check-dead-refs 还会不会命中它）──
-      const refs = deadRefReferences(root, worktree, standards, e.token, ctxBases, locator);
+      const refs = deadRefReferences(root, worktree, standards, e.token, ctxBases, locator, universe);
       if (refs.total === 0) {
         push("exc.dead-refs", e.line,
           `豁免无效：except-dead-refs: ${e.token} 在被扫描的规则文件里已无该路径型引用（check-dead-refs 不会再命中它）——删掉该行`);
@@ -577,7 +617,7 @@ export function checkRegistry(root, opts = {}) {
   for (const e of entries) {
     if (e.kind !== "rename-sync") continue;
     if (!isExcludedToken(e.token) && (e.token.includes("/") || e.token.includes("."))) {
-      const refs = deadRefReferences(root, worktree, standards, e.token, ctxBases, locator);
+      const refs = deadRefReferences(root, worktree, standards, e.token, ctxBases, locator, universe);
       if (refs.total > 0) {
         push("exc.cross-form", e.line,
           `跨形态漏网：except-rename-sync: ${e.token} 同时是路径型 token，被 check-dead-refs.sh 的例外集合一并收走（${refs.total} 处引用）——死引用检查被静默压掉`);
@@ -603,12 +643,16 @@ function readStandards(root) {
  *   - tick_globs 命中的文件判「反引号 token + markdown 链接」两档，
  *     只在 link_globs 里的文件仅判 markdown 链接（且须 scan_markdown_links=1）；
  *   - 整行豁免（skip_line）只作用于反引号 token，不作用于 markdown 链接目标。
+ *
+ * 样本集本身按**仓内已入库**取（sampleUniverse）——未入库的本地草稿不进样本集，
+ * 否则结论会随「本机有没有随手写的草稿」漂移（D7）。不在 git 仓内时退化为工作树口径。
  */
-export function deadRefReferences(root, files, standards, token, ctxBases, locator = diskLocator(root)) {
+export function deadRefReferences(root, files, standards, token, ctxBases, locator = diskLocator(root), universe = null) {
   const dead = standards.dead_refs || {};
   const scanLinks = dead.scan_markdown_links !== false;
-  const linkFiles = new Set(matchGlobs(root, dead.link_globs || []));
-  const tickFiles = new Set(matchGlobs(root, dead.tick_globs || []));
+  const uni = universe || sampleUniverse(root, files);
+  const linkFiles = new Set(matchGlobsIn(uni.rels, dead.link_globs || []));
+  const tickFiles = new Set(matchGlobsIn(uni.rels, dead.tick_globs || []));
   const samples = [...new Set([...linkFiles, ...tickFiles])].sort();
   const byRel = new Map(files.map((f) => [f.rel, f]));
   const hits = [];
