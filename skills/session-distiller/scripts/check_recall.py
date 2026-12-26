@@ -109,7 +109,12 @@ KEYWORD_TITLES = {3: "证据", 5: "踩坑"}
 # 「非空」的否定标记：只剩这些 = 当作空（应付性汇报的典型形态）
 NEGATION_MARKERS = {"", "无", "无。", "n/a", "na", "none", "-", "--", "—", "（无）", "(无)", "暂无", "暂时无"}
 
-SECTION_RE = re.compile(r"^#{2,4}\s*(\d)\s*[.、]\s*(.+?)\s*$")
+# 段标题 = 「标题 + 单段号」：`## 3. 证据`（契约规定的 7 段形态，见 §二）。
+# **小节编号形式（`### 3.1 需求合同`）不是段标题**：旧正则 `#{2,4}` 会把它误认成「第 3 段」并
+# **覆盖**掉真段落的标题/正文 ⇒ 忠实回报反被报「第 3 段标题缺『证据』」+「第 3 段为空」＝假红
+# （方向安全，但误伤每个按契约把小节编号化写回报的真实用户）。
+# 判据：段号后不许紧跟另一个数字（N.M = 小节 ⇒ 归入所在段的正文，不另起一段）。
+SECTION_RE = re.compile(r"^#{2,4}\s*(\d)\s*[.、]\s*(?!\d)(.+?)\s*$")
 PLACEHOLDER_LINE_RE = re.compile(r"^<[^<>]*>$")
 SRC_RE = re.compile(r"子代理[:：]\s*([^\s|]+)")
 # 回报路径里的 dispatchId（防串号：路径里的 id 必须 == 台账那一行的 dispatch_id）
@@ -129,6 +134,17 @@ REPORT_SUBDIR = Path(".local") / "subagent-reports"
 def _norm(text: str) -> str:
     """空白归一（换行/多空格折叠）——done_means 逐字比对用，容忍排版差异。"""
     return re.sub(r"\s+", " ", (text or "").strip())
+
+
+def _norm_quote(text: str) -> str:
+    """引用块归一：逐行去掉行首的 markdown 引用标记（`>`），再折叠空白。
+
+    模板要求 worker 把 `done_means`「原样粘成引用块」（多行每行带 `>`，见
+    templates/subagent-completion-report.md 第 1 段）。只折叠空白 ⇒ 逐字比对必假红：
+    **模板自己要求的写法**被判「未逐字复述 done_means」＝假红（误伤每个照模板写的真实用户）。
+    """
+    stripped = [re.sub(r"^\s*>+\s?", "", ln) for ln in (text or "").splitlines()]
+    return _norm(" ".join(stripped))
 
 
 def _strip_md(text: str) -> str:
@@ -725,8 +741,9 @@ def check_report(report_path: Path, done_means: str) -> list[str]:
                 problems.append("回报 %s 第 4 段「死路」小节仍是模板占位符未填" % report_path.name)
     sec1 = sections.get(1)
     if sec1 is not None and done_means:
-        body = _norm("\n".join(sec1["body"]))
-        if _norm(done_means) not in body:
+        # 比对前两侧都做引用块归一：模板要求 done_means 贴成 `> ` 引用块，不归一 ⇒ 假红。
+        body = _norm_quote("\n".join(sec1["body"]))
+        if _norm_quote(done_means) not in body:
             problems.append("回报 %s 第 1 段未逐字复述 done_means（派工方与执行方对「做完」的理解不一致）"
                             % report_path.name)
     return problems

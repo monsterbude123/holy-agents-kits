@@ -155,8 +155,8 @@ function buildFixtures(ids = IDS) {
   return { root, ledger, warden, orch, agents };
 }
 
-function runScript(ledger, warden, extra = {}) {
-  const args = [SCRIPT, '--ledger', ledger, '--warden', warden];
+function runScriptAt(scriptPath, ledger, warden, extra = {}) {
+  const args = [scriptPath, '--ledger', ledger, '--warden', warden];
   if (extra.orchestrator !== undefined) args.push('--orchestrator', extra.orchestrator);
   if (extra.agentList !== undefined) args.push('--agent-list', extra.agentList);
   if (extra.workerShow !== undefined) args.push('--worker-show', extra.workerShow);
@@ -182,6 +182,29 @@ function runScript(ledger, warden, extra = {}) {
     }
   }
   return { code: r.status, payload, stderr: String(r.stderr || '') };
+}
+
+function runScript(ledger, warden, extra = {}) {
+  return runScriptAt(SCRIPT, ledger, warden, extra);
+}
+
+// ── 变异注入：把被测条件改回「修复前」的形态，用例必须翻红 ─────────────────
+// 假红修复最危险的失败模式是「用例恒真」：判据其实没被测到，绿是假的。
+// ⇒ 每条假红修复的回归用例都带一次变异注入（改回旧行为 ⇒ 必须重新报红）。
+function mutateScript(mutator) {
+  const root = mkdtempSync(join(tmpdir(), 'check-recall-mut-'));
+  const src = readFileSync(SCRIPT, 'utf8');
+  const patched = mutator(src);
+  assert.notEqual(patched, src, '变异注入没有生效（源码没变）——变异自证失效，用例可能恒真');
+  const target = join(root, 'check_recall.py');
+  writeFileSync(target, patched, 'utf8');
+  // 脚本 import 同目录的 check_warden_table ⇒ 一并复制（否则变异体起不来，报错不是判红）
+  writeFileSync(
+    join(root, 'check_warden_table.py'),
+    readFileSync(join(SKILL_DIR, 'scripts', 'check_warden_table.py'), 'utf8'),
+    'utf8'
+  );
+  return target;
 }
 
 // 默认喂夹具编排器与夹具会话枚举（不现场探测）
@@ -891,4 +914,99 @@ test('绿基线③：单 dispatch 快照 + 4 子代理行 + 5 主 agent 行 ⇒ 
   assert.equal(r.payload.distilled, 1);
   assert.equal(r.payload.rows_by_dispatch[did], 4, '该派工的裁决行数应为 4');
   assert.equal(r.payload.main_agent_rows, 5, '主 agent 行数应为 5');
+});
+
+// ── 假红修复：段标题识别（小节编号 N.M 不是段标题） ───────────────────────────
+test('绿：第 3 段里的编号小节（`### 3.1 …`）⇒ 不判「第 3 段标题缺证据」', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const p = join(fx.root, 'reports', `task-${IDS[0]}.md`);
+  // 忠实回报：第 3 段下面用编号小节展开（契约的小节写法）——小节**不是**段标题
+  writeFileSync(
+    p,
+    readFileSync(p, 'utf8').replace(
+      '## 4. 偏离与未决项',
+      '### 3.1 需求合同不是从 diff 反推来的\n\n- 合同原文：8 个问题逐条有证据\n\n## 4. 偏离与未决项'
+    ),
+    'utf8'
+  );
+  const r = runFixture(fx);
+  assert.equal(r.code, 0, `带编号小节的忠实回报必须 exit 0：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    !r.payload.problems.some((x) => x.includes('第 3 段标题')),
+    `编号小节不该触发「第 3 段标题」判红，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：段标题正则改回修复前形态 ⇒ 必须重新报出那条假红（证明用例不是恒真）
+  const mutated = mutateScript((src) =>
+    src.replace(/^SECTION_RE = re\.compile\(.*\)$/m,
+      'SECTION_RE = re.compile(r"^#{2,4}\\s*(\\d)\\s*[.、]\\s*(.+?)\\s*$")')
+  );
+  const m = runScriptAt(mutated, fx.ledger, fx.warden, {
+    orchestrator: fx.orch,
+    agentList: fx.agents,
+    corpus: false,
+  });
+  assert.notEqual(m.code, 0, '变异体（段标题正则回退）必须非零退出');
+  assert.ok(
+    m.payload.problems.some((x) => x.includes('第 3 段标题')),
+    `变异体必须重新报出「第 3 段标题」假红，实际：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
+// ── 假红修复：done_means 逐字比对要认引用块（模板要求的写法） ─────────────────
+test('绿：done_means 按模板贴成多行引用块（每行带 `>`）⇒ 不判「未逐字复述」', () => {
+  mustHaveScript();
+  const did = 'ctx_quote001';
+  const dm = [
+    '### 必须交付的东西',
+    '',
+    '1. **报告文件**：`<worktree>/.local/review-reports/x.md`，结构：',
+    '   - 缺陷清单：每条含编号',
+    '2. **worker_done 摘要**：缺陷条数。',
+  ].join('\n');
+  // 模板（templates/subagent-completion-report.md 第 1 段）要求的写法：原样贴成引用块
+  const quoted = dm.split('\n').map((l) => (l.trim() ? `> ${l}` : '>')).join('\n');
+
+  const root = mkdtempSync(join(tmpdir(), 'check-recall-qm-'));
+  const reports = join(root, 'reports');
+  mkdirSync(reports, { recursive: true });
+  writeFileSync(
+    join(reports, `task-${did}.md`),
+    REPORT.replace('done_means 原文：{done_means}', `done_means 原文：\n\n${quoted}`).replaceAll('{did}', did),
+    'utf8'
+  );
+  const ledger = join(root, '.local', 'subagent-ledger', 'sess-qm.jsonl');
+  mkdirSync(join(root, '.local', 'subagent-ledger'), { recursive: true });
+  writeFileSync(ledger, JSON.stringify(ledgerRow(did, { done_means: dm })) + '\n', 'utf8');
+  const warden = join(root, 'warden.md');
+  writeFileSync(warden, wardenFor([did]), 'utf8');
+  const orch = join(root, 'orch.json');
+  writeFileSync(orch, JSON.stringify(orchPayload([did])), 'utf8');
+  const agents = join(root, 'agents.json');
+  writeFileSync(agents, JSON.stringify(agentPayload([SESSION(did)])), 'utf8');
+
+  const r = runScript(ledger, warden, { orchestrator: orch, agentList: agents });
+  assert.equal(r.code, 0, `按模板贴引用块的忠实回报必须 exit 0：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    !r.payload.problems.some((x) => x.includes('未逐字复述')),
+    `引用块写法不该被判「未逐字复述 done_means」，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  // 变异注入：比对退回「只折叠空白」⇒ 必须重新报出那条假红（证明用例不是恒真）
+  const mutated = mutateScript((src) => {
+    let out = src.replace('body = _norm_quote("\\n".join(sec1["body"]))',
+      'body = _norm("\\n".join(sec1["body"]))');
+    out = out.replace('if _norm_quote(done_means) not in body:',
+      'if _norm(done_means) not in body:');
+    return out;
+  });
+  const m = runScriptAt(mutated, ledger, warden, {
+    orchestrator: orch,
+    agentList: agents,
+    corpus: false,
+  });
+  assert.notEqual(m.code, 0, '变异体（比对退回只折叠空白）必须非零退出');
+  assert.ok(
+    m.payload.problems.some((x) => x.includes('未逐字复述')),
+    `变异体必须重新报出「未逐字复述」假红，实际：${JSON.stringify(m.payload.problems)}`
+  );
 });
