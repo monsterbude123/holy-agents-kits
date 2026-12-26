@@ -245,7 +245,8 @@ worker **自己把回报写成文件**才是承重墙——文件不受 transcri
 
 | 数 | 定义 |
 |---|---|
-| 派发数 | 台账里 `dispatch_id` 去重计数（`status ∈ {dispatched, linked, done}`；`cancelled` 不计） |
+| 派发数（`dispatched`） | 台账里 `dispatch_id` 去重计数（`status ∈ {dispatched, linked, done}`；`cancelled` 不计）——**台账行总数，含在跑行** |
+| 成熟派发数（`matured_dispatched`） | 对账域里的派工数 = 台账行 **减去**尚未回报的在跑行（`status=done` ∪ 已有可读回报）——**三数对账用的派发数是这个** |
 | 回报数 | 上面那些里 `status == "done"` 且 `report_path` 存在**且可读**的计数 |
 | 落库数 | 蒸馏裁决表「来源」列里出现过的 `dispatch_id` 去重计数 |
 | `recalled_session`（会话召回数） | 台账里 `status ∈ {linked, done}` 且 `orca_session_id` **能在 `orca agent list --json` 里查到**的计数（= **枚举**命中数） |
@@ -255,7 +256,8 @@ worker **自己把回报写成文件**才是承重墙——文件不受 transcri
 **两个召回数不许混成一个数**（第十四封 §五）：`recalled_session` 问的是「会话枚举里还在不在」（活视图，有界），
 `recalled_corpus` 问的是「语料库里有没有这个 worker 的会话」（落库事实）；旧字段 `recalled`（含义不清：一个数同时被当成这两件事）已删除——不许复活。
 
-**派发数 = 回报数 = 落库数** 必须成立（三个数都按 dispatch_id 去重算），任一不等 ⇒ 脚本非零退出，并逐条点名差在哪。
+**成熟派发数 = 回报数 = 成熟落库数** 必须成立（三个数都按 dispatch_id 去重算），任一不等 ⇒ 脚本非零退出，并逐条点名差在哪。
+（对账用的派发数是 `matured_dispatched`，**不是** `dispatched`——后者含在跑行，与回报数不相等是正常的，差值 = `not_yet_reported` 的个数。）
 
 **对账域 = 成熟行**（协调者裁决 2026-12-27）：成熟行 = `status=done` ∪ 已有可读回报（`reported_ids`）。
 在跑的派工（`dispatched`/`linked` 且尚无回报）台账里本来就没有回报行，判「缺回报/漏蒸」是假红
@@ -348,7 +350,7 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
   其余情况（探测不到真源、库打不开、`--no-corpus`）**不影响退出码**，只补 `recalled_corpus` 与 D1 的时间界；
   语料不可得时 D1 的阈值 T 按优先级退回 `--mechanism-since` / 台账 `min(started_at)`（`threshold_source` 如实报来源）。
 
-- stdout：一行 JSON `{ok, dispatched, reported, distilled, recalled_session, recalled_corpus,
+- stdout：一行 JSON `{ok, dispatched, matured_dispatched, reported, distilled, recalled_session, recalled_corpus,
   linked, rows_by_dispatch, main_agent_rows, pending_dispatch, not_yet_reported, unlinked_dispatch, orchestrator,
   orchestrator_scope, orchestrator_run, orchestrator_dispatch_count, orchestrator_known_count,
   agent_list, agent_count, worker_read, transcript_recalled, transcript_unreadable,
