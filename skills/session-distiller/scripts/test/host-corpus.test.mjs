@@ -31,9 +31,26 @@ const MAKE_DB = [
   'c.close()',
 ].join(';');
 
+// 新代表三表（session_v2/session_message/session_part）——独立审查缺陷③：
+// 只认老表会把新代库判成「不是语料真源」，而 worker 正文恰恰在新表里。
+const MAKE_DB_NEW = [
+  'import sqlite3,os,sys',
+  'p=sys.argv[1]',
+  'os.makedirs(os.path.dirname(p),exist_ok=True)',
+  'c=sqlite3.connect(p)',
+  '[c.execute("create table if not exists %s (id text primary key, time_updated integer)"%t) for t in ("session_v2","session_message","session_part")]',
+  'c.commit()',
+  'c.close()',
+].join(';');
+
 function makeDb(dbPath) {
   const r = spawnSync('python', ['-c', MAKE_DB, dbPath], { encoding: 'utf8', timeout: 60_000 });
   assert.equal(r.status, 0, `造夹具库失败：${r.stderr}`);
+}
+
+function makeDbNew(dbPath) {
+  const r = spawnSync('python', ['-c', MAKE_DB_NEW, dbPath], { encoding: 'utf8', timeout: 60_000 });
+  assert.equal(r.status, 0, `造新代夹具库失败：${r.stderr}`);
 }
 
 function mustHaveScript() {
@@ -134,4 +151,22 @@ test('红：--home 指向的空目录 ⇒ 探测不到 ⇒ 退出 2 + 明确报�
   assert.ok(r.payload.error, '必须给错误文案');
   assert.ok(r.payload.error.includes('未探测到'), `错误文案必须说「未探测到」：${r.payload.error}`);
   assert.ok(!r.payload.path, '失败时不得回退并给出一个别的库路径');
+});
+
+// 独立审查缺陷③：worker 对话正文在新代表（session_message/session_part），
+// 老表只覆盖老代 session。schema 判定只认老表 ⇒ 新代库被判「不是语料真源」
+// ⇒ 「有语料才算命中」永远不成立 ⇒ 假红。这条用例锁住「两代表任一齐即算真源」。
+test('绿：新代表三表（session_v2/session_message/session_part）也算语料真源（缺陷③防回潮）', () => {
+  mustHaveScript();
+  const home = mkdtempSync(join(tmpdir(), 'host-corpus-home-'));
+  const db = join(home, '.local', 'share', 'opencode', 'opencode.db');
+  makeDbNew(db);
+  const r = run(['--home', home]);
+  assert.equal(r.code, 0, `新代表库必须被认成真源（缺陷③回潮形态：${r.code}）：${r.stdout}${r.stderr}`);
+  assert.equal(r.payload.ok, true);
+  assert.equal(r.payload.host, 'opencode');
+  assert.equal(r.payload.path, db, '必须取到夹具里那个库');
+  assert.deepEqual(r.payload.schema_tables,
+    ['session_v2', 'session_message', 'session_part'],
+    `schema 判定依据必须点名新代表三表：${JSON.stringify(r.payload.schema_tables)}`);
 });

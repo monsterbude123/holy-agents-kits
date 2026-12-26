@@ -209,42 +209,65 @@ def parse_ledger(path: Path) -> tuple[dict[str, dict], list[str]]:
     return entries, problems
 
 
+def _strip_root(path: Path, roots: list[Path]) -> str:
+    """绝对路径落在候选根之下 ⇒ 取相对段（防串号只比落点，不比工作区目录名）。"""
+    for root in roots:
+        try:
+            return str(path.relative_to(root))
+        except ValueError:
+            continue
+    return str(path)
+
+
 def resolve_report(ledger_path: Path, dispatch_id: str, report_path: str,
                    roots: list[Path]) -> tuple[Path | None, list[str]]:
     """把回报文件解析成实际文件 → (路径, problems)。
 
     取数顺序：台账的 report_path → 落点约定 `.local/subagent-reports/<dispatchId>.md`
     （路径自带 dispatchId ⇒ 不需要索引字段）。相对路径按候选根解析。
+
+    防串号比对的是**落点串**（台账 `report_path` 原文 / 落点约定路径），不是解析后的绝对路径——
+    绝对路径里出现的别的 id 是工作区目录名，不是落点 id。
     """
     problems: list[str] = []
-    candidates: list[Path] = []
+    candidates: list[tuple[Path, str]] = []
     if report_path:
         p = Path(report_path)
         if p.is_absolute():
-            candidates.append(p)
+            candidates.append((p, _strip_root(p, roots)))
         else:
             for root in roots:
-                candidates.append(root / p)
+                candidates.append((root / p, str(p)))
     for root in roots:
-        candidates.append(root / REPORT_SUBDIR / ("%s.md" % dispatch_id))
+        candidates.append((root / REPORT_SUBDIR / ("%s.md" % dispatch_id),
+                           "%s/%s.md" % (REPORT_SUBDIR.as_posix(), dispatch_id)))
 
     found: Path | None = None
-    for cand in candidates:
+    landing = ""
+    for cand, landing_str in candidates:
         try:
             if cand.is_file():
                 found = cand
+                landing = landing_str
                 break
         except OSError:
             continue
     if found is None:
         return None, problems
 
-    # 防串号：路径里出现的 dispatchId 必须等于台账那一行的 dispatch_id
-    for token in DISPATCH_ID_RE.findall(str(found)):
+    # 防串号：落点串里出现的 dispatchId 必须等于台账那一行的 dispatch_id
+    tokens = DISPATCH_ID_RE.findall(landing)
+    for token in tokens:
         if token != dispatch_id:
             problems.append("回报路径里的 dispatchId 与台账不一致（防串号）：%s ≠ %s（%s）"
                             % (token, dispatch_id, found.name))
-            break
+    # 防串号（补漏）：落点串里**必须带**本派工的 dispatch_id。
+    # 上一条只在落点串带 ctx_ token 时才比对 ⇒ 一份**不带 id** 的回报可以被两个派工同时指认，
+    # 两边都「比不出问题」⇒ 一份回报顶两个派工而 exit 0 假绿。
+    # （J2「落点 id == 台账 dispatch_id」；实测缺陷：两份 done 行都指向同一个 shared.md）
+    if not tokens and dispatch_id not in landing:
+        problems.append("回报落点没有带本派工的 dispatch_id（防串号·一份回报不能顶多个派工）：%s（台账 %s）"
+                        % (found.name, dispatch_id))
     return found, problems
 
 
@@ -1930,6 +1953,28 @@ def selftest() -> None:
     expect(any("防串号" in p for p in r["problems"]),
            "应点名回报路径防串号，实际=%s" % r["problems"])
 
+    # ⑭b 红：两份 done 行指向**同一个不带 id** 的回报文件 ⇒ 判红（一份回报不能顶多个派工）
+    #     实测缺陷：防串号只在落点串带 ctx_ token 时才比对 ⇒ 两边都「比不出问题」
+    #     ⇒ 一份回报顶两个派工而 exit 0 假绿（修前实测：exit=0）。
+    _write(tmp / "reports" / "shared.md",
+           REPORT_TEMPLATE.format(did=ids[0],
+                                  done_means="跑通 check_recall.py --self-test 并贴出输出"))
+    shared_ledger = _write(tmp / "shared.jsonl", "\n".join(
+        json.dumps({
+            "dispatch_id": did, "task_id": "task_" + did[-3:], "agent": "builder",
+            "worktree": "wt-demo", "task_brief": "做一件小事",
+            "done_means": "跑通 check_recall.py --self-test 并贴出输出",
+            "started_at": "2026-12-26T10:00:00+08:00", "ended_at": "2026-12-26T10:20:00+08:00",
+            "status": "done", "report_path": "reports/shared.md", "outcome": "succeeded",
+            "orca_session_id": session_id_for(did), "workspace": "wt-demo",
+            "linked_at": "2026-12-26T10:05:00+08:00",
+        }, ensure_ascii=False) for did in ids) + "\n")
+    r = check(shared_ledger, warden, parse_orchestrator(_orch_payload(ids)), agent_ids, agent_status)
+    expect(not r["ok"], "一份回报顶两个派工时应判不通过（修前实测是 exit 0 假绿）")
+    named = [p for p in r["problems"] if "没有带本派工的 dispatch_id" in p]
+    expect(len(named) == 2,
+           "两个派工都该被点名（落点没带 id），实际=%s" % r["problems"])
+
     # ⑮ 不红但要报告：台账里的 orca_session_id 在当前枚举里查不到
     #    （实测：`orca agent list --json` 是有界活视图，已释放的 worker 会掉出列表，
     #     但 `orca agent read <orcaSessionId>` 仍能读 ⇒ 枚举查不到 ≠ 召回链断）
@@ -2363,6 +2408,7 @@ def selftest() -> None:
     print("check_recall 自检：三数对账 + 编排器双向差集 + 来源锚 + 踩坑账逐条三要素 + "
           "回报契约 + 漏蒸点名 + 台账格式 + CLI 先红后绿 + 「有回报但没落库」语义闸 + "
           "D1 三档/D3 四条/D4 取数域/D8 语料存在性 + 派工事实三形态 + "
+          "防串号（串号 + 落点不带 id） + "
           "绿基线③（仓内自造夹具）全过")
     sys.exit(0)
 
