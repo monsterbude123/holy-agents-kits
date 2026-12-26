@@ -161,6 +161,11 @@ function runScript(ledger, warden, extra = {}) {
   if (extra.agentList !== undefined) args.push('--agent-list', extra.agentList);
   if (extra.workerShow !== undefined) args.push('--worker-show', extra.workerShow);
   if (extra.workerRead !== undefined) args.push('--worker-read', extra.workerRead);
+  if (extra.dispatchFacts !== undefined) args.push('--dispatch-facts', extra.dispatchFacts);
+  if (extra.mechanismSince !== undefined) args.push('--mechanism-since', extra.mechanismSince);
+  // 默认**关掉**语料探测：黑盒用例要封闭（结果不许取决于本机此刻语料库里有什么）。
+  // 真语料那一路由 check_recall.py 自己的自检（绿基线③ 仓内自造夹具）覆盖。
+  if (!extra.corpus) args.push('--no-corpus');
   for (const id of extra.ignore || []) args.push('--ignore-dispatch', id);
   const r = spawnSync('python', args, {
     encoding: 'utf8',
@@ -212,7 +217,10 @@ test('绿夹具：三数对账通过（2/2/2）且编排器/会话枚举两路�
   assert.equal(r.payload.orchestrator, 'ok');
   assert.equal(r.payload.agent_list, 'ok');
   assert.equal(r.payload.linked, 2);
-  assert.equal(r.payload.recalled, 2);
+  assert.equal(r.payload.recalled_session, 2);
+  // 召回数拆成两个：枚举命中 vs 语料命中（第十四封 §五）
+  assert.equal(r.payload.recalled_corpus, 0, '没喂语料事实时 recalled_corpus 应为 0');
+  assert.equal(r.payload.recalled, undefined, '旧的歧义字段 recalled 必须已移除');
 });
 
 test('红：回报文件缺失 ⇒ 三数不平 ⇒ 非零退出', () => {
@@ -445,7 +453,8 @@ test('绿：会话 id 不在当前枚举里 ⇒ 不判红，但必须点名到 u
     !r.payload.problems.some((p) => p.includes('查不到')),
     `枚举查不到不该进 problems，实际：${JSON.stringify(r.payload.problems)}`
   );
-  assert.equal(r.payload.recalled, 0, '枚举查不到时 recalled（枚举命中数）应为 0');
+  assert.equal(r.payload.recalled_session, 0, '枚举查不到时 recalled_session（枚举命中数）应为 0');
+  assert.equal(r.payload.recalled_corpus, 0, '没喂语料事实时 recalled_corpus（语料命中数）应为 0');
 });
 
 test('红：回报路径串号（指向别的 dispatch 的回报）⇒ 防串号被点名', () => {
@@ -637,4 +646,167 @@ test('绿：死路写「无」（显式声明没有死路）⇒ 不判红（与�
   ), 'utf8');
   const r = runFixture(fx);
   assert.equal(r.code, 0, `死路写「无」不该红：${JSON.stringify(r.payload)}`);
+});
+
+// ── 缺陷 1：「有回报但没落库」不许把「既没回报也没落库」的派工也算进去 ──────────
+// 判据语义闸：文案说「有回报」⇒ 集合必须是 reported − distilled（不是 dispatch − distilled）。
+// 写错 ⇒ 同一条派工同时出现在「缺回报」与「有回报但没落库」两条**语义相反**的消息里。
+test('红：既没回报也没落库的派工 ⇒ 只出现在「缺回报」+ J4，不出现在「有回报但没落库」', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const pending = 'ctx_pending001';
+  // 台账里加一个「已派发、没回报、没落库」的派工；裁决表里没有它 ⇒ J4 必须点名
+  writeFileSync(fx.ledger,
+    JSON.stringify(ledgerRow(IDS[0])) + '\n'
+    + JSON.stringify(ledgerRow(IDS[1])) + '\n'
+    + JSON.stringify({
+      dispatch_id: pending, task_id: 'task_001', agent: 'builder', worktree: 'wt-demo',
+      task_brief: '做一件小事', done_means: DONE_MEANS,
+      started_at: '2026-12-26T10:00:00+08:00', status: 'dispatched',
+    }) + '\n', 'utf8');
+  writeFileSync(fx.orch, JSON.stringify(orchPayload(IDS, [pending])), 'utf8');
+  const r = runFixture(fx);
+  assert.notEqual(r.code, 0, '既没回报也没落库 ⇒ 必须非零退出');
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('缺回报的派工') && p.includes(pending)),
+    `该派工必须出现在「缺回报的派工」里，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('在裁决表里没有任何来源行') && p.includes(pending)),
+    `该派工必须被 J4 点名，实际：${JSON.stringify(r.payload.problems)}`
+  );
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('有回报但没落库')),
+    `「既没回报也没落库」不许出现在「有回报但没落库」里（语义相反），实际：${JSON.stringify(r.payload.problems)}`
+  );
+});
+
+// ── 缺陷 2：--dispatch-facts 离线入口（补充，不改派工集合） ─────────────────────
+test('--dispatch-facts：映射形态 ⇒ 事实数与域判定可见，且派工集合不变', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const facts = join(fx.root, 'facts.json');
+  writeFileSync(facts, JSON.stringify({
+    [IDS[0]]: { lb: '2026-12-26T10:00:00+08:00', ub: '2026-12-26T10:30:00+08:00' },
+  }), 'utf8');
+  const r = runFixture(fx, { dispatchFacts: facts });
+  assert.equal(r.code, 0, `喂事实不该改变结论：${JSON.stringify(r.payload)}`);
+  assert.equal(r.payload.dispatch_facts_count, 1, '应读出 1 条派工事实');
+  assert.equal(r.payload.dispatched, 2, 'facts 是补充：派工集合不许被它改变');
+  assert.equal(r.payload.scope_by_dispatch[IDS[0]], 'in_domain',
+    'facts 的 lb/ub 应参与 D1 域判定（lb >= T ⇒ in_domain）');
+});
+
+test('--dispatch-facts：列表形态 + 包一层形态都吃', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const list = join(fx.root, 'facts-list.json');
+  writeFileSync(list, JSON.stringify([
+    {
+      dispatch_id: IDS[1],
+      corpus_session_created_at: '2026-12-26T10:00:00+08:00',
+      worker_read_ub: '2026-12-26T10:30:00+08:00',
+      host: 'local',
+    },
+  ]), 'utf8');
+  const r1 = runFixture(fx, { dispatchFacts: list });
+  assert.equal(r1.code, 0, `列表形态不该红：${JSON.stringify(r1.payload)}`);
+  assert.equal(r1.payload.dispatch_facts_count, 1);
+  assert.equal(r1.payload.scope_by_dispatch[IDS[1]], 'in_domain',
+    '别名（corpus_session_created_at / worker_read_ub）应参与 D1 域判定');
+
+  const wrapped = join(fx.root, 'facts-wrapped.json');
+  writeFileSync(wrapped, JSON.stringify({
+    ok: true,
+    result: { dispatchFacts: [{ dispatchId: IDS[0], lb: '2026-12-26T10:00:00+08:00' }] },
+  }), 'utf8');
+  const r2 = runFixture(fx, { dispatchFacts: wrapped });
+  assert.equal(r2.code, 0, `包一层形态不该红：${JSON.stringify(r2.payload)}`);
+  assert.equal(r2.payload.dispatch_facts_count, 1);
+});
+
+test('--dispatch-facts：编排器没有的 id ⇒ 记 dispatch_facts_only，不扩大派工集合', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const facts = join(fx.root, 'facts-only.json');
+  writeFileSync(facts, JSON.stringify({ ctx_facts999: { lb: '2026-12-26T10:00:00+08:00' } }), 'utf8');
+  const r = runFixture(fx, { dispatchFacts: facts });
+  assert.deepEqual(r.payload.dispatch_facts_only, ['ctx_facts999'],
+    '编排器没有的 facts id 必须被点名');
+  assert.equal(r.payload.dispatched, 2, 'facts 不许凭空扩大派工集合');
+});
+
+test('--dispatch-facts：状态字段冲突 ⇒ 记 dispatch_facts_conflicts（点名，不静默）', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const facts = join(fx.root, 'facts-conflict.json');
+  writeFileSync(facts, JSON.stringify({
+    [IDS[0]]: { host: 'runtime:other', state: 'ready' },
+  }), 'utf8');
+  const r = runFixture(fx, { dispatchFacts: facts });
+  const fields = (r.payload.dispatch_facts_conflicts || []).map((c) => c.field).sort();
+  assert.deepEqual(fields, ['host', 'state'],
+    `冲突字段必须被点名，实际：${JSON.stringify(r.payload.dispatch_facts_conflicts)}`);
+});
+
+test('--dispatch-facts：文件读不了 ⇒ 明确报错（不静默）', () => {
+  mustHaveScript();
+  const fx = buildFixtures();
+  const r = runFixture(fx, { dispatchFacts: join(fx.root, 'no-such-facts.json') });
+  assert.notEqual(r.code, 0, '读不了事实文件必须非零退出');
+  assert.ok(
+    r.payload.problems.some((p) => p.includes('派工事实')),
+    `应点名读不了派工事实文件，实际：${JSON.stringify(r.payload.problems)}`
+  );
+});
+
+// ── 缺陷 4：绿基线③ 的单 dispatch 编排器快照（仓内自造，不依赖仓外夹具） ─────────
+test('绿基线③：单 dispatch 快照 + 4 子代理行 + 5 主 agent 行 ⇒ exit 0 / 1-1-1', () => {
+  mustHaveScript();
+  const root = mkdtempSync(join(tmpdir(), 'check-recall-gb3-'));
+  const did = 'ctx_green003';
+  const reports = join(root, 'reports');
+  mkdirSync(reports, { recursive: true });
+  writeFileSync(join(reports, `task-${did}.md`),
+    REPORT.replace('{done_means}', DONE_MEANS).replaceAll('{did}', did), 'utf8');
+  const ledger = join(root, '.local', 'subagent-ledger', 'sess-gb3.jsonl');
+  mkdirSync(join(root, '.local', 'subagent-ledger'), { recursive: true });
+  writeFileSync(ledger, JSON.stringify({
+    dispatch_id: did, task_id: 'task_003', agent: 'builder', worktree: 'wt-gb3',
+    task_brief: '做一件小事', done_means: DONE_MEANS,
+    started_at: '2026-12-26T10:00:00+08:00', ended_at: '2026-12-26T10:20:00+08:00',
+    status: 'done', report_path: `reports/task-${did}.md`, outcome: 'succeeded',
+    orca_session_id: `sess-${did}`, workspace: 'wt-gb3',
+    linked_at: '2026-12-26T10:05:00+08:00',
+  }) + '\n', 'utf8');
+  const rows = ['| 工作簇 | 主题指纹（一句话） | 裁决 | 本次是否用过 | 去向 / 跳过理由 | 来源 |',
+    '|---|---|---|---|---|---|'];
+  for (let i = 1; i <= 5; i += 1) {
+    rows.push(`| 主簇${i} | 主 agent 的工作簇 | 提炼 | 用过 | 进 Step 2 | 主 agent |`);
+  }
+  for (let i = 1; i <= 4; i += 1) {
+    rows.push(`| 子簇${i} | 子 agent 的独立簇 | 提炼 | 用过 | 进 Step 2 | 子代理:${did} |`);
+  }
+  const warden = join(root, 'warden.md');
+  writeFileSync(warden, rows.join('\n') + '\n', 'utf8');
+  const orch = join(root, 'orch.json');
+  writeFileSync(orch, JSON.stringify({
+    ok: true,
+    result: {
+      workers: [{
+        dispatchId: did, taskId: 'task_003', state: 'succeeded', outcome: 'succeeded',
+        liveness: 'exited', agent: 'builder', terminal: 'structworker_gb3',
+        terminalState: 'released', workspace: 'wt-gb3::/tmp/wt-gb3', host: 'local',
+      }],
+      scope: { source: 'bound', run: 'run_gb3' },
+    },
+  }), 'utf8');
+
+  const r = runScript(ledger, warden, { orchestrator: orch });
+  assert.equal(r.code, 0, `绿基线③ 必须 exit 0：${JSON.stringify(r.payload)}`);
+  assert.equal(r.payload.dispatched, 1);
+  assert.equal(r.payload.reported, 1);
+  assert.equal(r.payload.distilled, 1);
+  assert.equal(r.payload.rows_by_dispatch[did], 4, '该派工的裁决行数应为 4');
+  assert.equal(r.payload.main_agent_rows, 5, '主 agent 行数应为 5');
 });

@@ -219,8 +219,8 @@ def corpus_facts() -> dict:
 def _normalize_workspace(value: str) -> str:
     """工作区 join key 归一（与 check_recall.normalize_workspace 同口径，别造第二套）。
 
-    编排器给的 workspace 形如 `<uuid>::C:/path/to/worktree` ⇒ 取 `::` 后段；
-    库里的 directory 形如 `C:/path/to/worktree` ⇒ 正斜杠 + 去尾斜杠 + 小写。
+    编排器给的 workspace 形如 `<worktree-uuid>::<绝对路径>` ⇒ 取 `::` 后段；
+    库里的 directory 形如 `<绝对路径>` ⇒ 正斜杠 + 去尾斜杠 + 小写。
     """
     text = str(value or "").strip()
     if "::" in text:
@@ -441,12 +441,13 @@ def selftest() -> int:
         expect(names == ["opencode", "zcode"], "候选顺序 = opencode → zcode")
 
         # ⑨ 按工作区目录 join 语料会话（第十四封 D8 取数面）
+        #    目录串用**占位形态**（不带盘符）：机器绝对路径不许进仓（门禁 grep 会拦）
         corpus_db = _make_corpus_db(
             root / "corpus.db",
-            [("ses_w1", "C:/wt/alpha", 1798200000000),
-             ("ses_w2", "C:/wt/beta", 1798300000000)],
+            [("ses_w1", "/wt/alpha", 1798200000000),
+             ("ses_w2", "/wt/beta", 1798300000000)],
             [("m1", "ses_w1", 1798200001000), ("m2", "ses_w1", 1798200002000)])
-        rows = sessions_by_workspace("C:/wt/alpha", corpus_db)
+        rows = sessions_by_workspace("/wt/alpha", corpus_db)
         expect(len(rows) == 1 and rows[0]["session_id"] == "ses_w1",
                "按工作区目录 join ⇒ 命中该目录下的语料会话，实际=%s" % rows)
         expect(rows and rows[0]["parts_count"] == 2,
@@ -456,9 +457,9 @@ def selftest() -> int:
         expect(rows and rows[0]["last_part_at"] >= rows[0]["created_at"],
                "语料尾部时刻（UB）不该早于创建时刻，实际=%s" % (rows[0] if rows else None))
         # `::` 前缀形态（编排器给的 workspace）也必须命中同一个键
-        expect(len(sessions_by_workspace("ec0b1::C:/wt/alpha", corpus_db)) == 1,
+        expect(len(sessions_by_workspace("ec0b1::/wt/alpha", corpus_db)) == 1,
                "带 `::` 前缀的 workspace 必须命中同一个语料会话")
-        expect(sessions_by_workspace("C:/wt/nowhere", corpus_db) == [],
+        expect(sessions_by_workspace("/wt/nowhere", corpus_db) == [],
                "目录对不上 ⇒ 空列表（不假装有语料）")
 
         # ⑩ 按 session id 查创建时刻（T = 协调者会话创建时刻）
@@ -470,7 +471,7 @@ def selftest() -> int:
 
         # ⑪ 库打不开 ⇒ 抛异常（调用方自己降级，不静默当「没有语料」）
         try:
-            sessions_by_workspace("C:/wt/alpha", root / "not-a-db.db")
+            sessions_by_workspace("/wt/alpha", root / "not-a-db.db")
             expect(False, "库打不开 ⇒ 必须抛异常")
         except sqlite3.Error:
             expect(True, "库打不开 ⇒ 抛异常（调用方自己降级）")

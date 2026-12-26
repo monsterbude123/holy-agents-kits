@@ -286,3 +286,60 @@ test('召回契约 + 派工技能：归属 trailer（写入时刻留痕，不建
   assert.ok(py.includes('不为此建镜像台账'), '派工侧缺「不建镜像台账/索引」口径');
   assert.ok(recall.includes('第二套清单，必然漂移'), '召回契约缺「镜像清单必然漂移」的判词');
 });
+
+test('召回契约：J12 语义闸（回报数−落库数，不许写成派发数−落库数）', () => {
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  assert.ok(text.includes('| J12 |'), '判据清单缺 J12 行');
+  assert.ok(text.includes('回报数 − 落库数'), '缺「有回报但没落库」= 回报数 − 落库数 的集合口径');
+  // 对比型断言：新口径为正 + 旧口径（派发数 − 落库数）必须被显式否掉
+  assert.ok(text.includes('**不是** `派发数 − 落库数`'), '缺「不许写成派发数 − 落库数」的否定口径');
+  assert.ok(text.includes('语义相反'), '缺「两条语义相反的消息同时点名」的判词');
+  assert.ok(text.includes('源码哨兵'), '缺「missing_landing 有源码哨兵」的自证口径');
+});
+
+test('召回契约：J13 域判定三档 + 会话回收四条（宁可不红，不许假红）', () => {
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  assert.ok(text.includes('| J13 |'), '判据清单缺 J13 行');
+  for (const v of ['out_of_scope_pre_mechanism', 'in_domain', 'undetermined']) {
+    assert.ok(text.includes(v), `D1 域判定缺一档：${v}`);
+  }
+  assert.ok(text.includes('只有 LB 能证明在域内'), '缺「只有 LB 能证明在域内」的判据口径');
+  assert.ok(text.includes('liveness == live'), '缺 D3 四条之一（liveness == live）');
+  assert.ok(text.includes('hostScope'), '缺 D3 第四条（host 在 hostScope 内）');
+  assert.ok(text.includes('宁可不红，不许假红'), '缺 D3「未知 ⇒ 视同未成立 ⇒ 不判红」的口径');
+});
+
+test('召回契约：两个召回数拆开（枚举命中 vs 语料命中），旧字段 recalled 已删', () => {
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  assert.ok(text.includes('recalled_session'), '缺 recalled_session（枚举命中数）');
+  assert.ok(text.includes('recalled_corpus'), '缺 recalled_corpus（语料命中数）');
+  assert.ok(text.includes('两个召回数不许混成一个数'), '缺「两个召回数不许混成一个数」的判词');
+  // 对比型断言：stdout 字段清单里不许再出现旧的歧义字段 recalled（独立键）
+  const stdoutLine = text.slice(text.indexOf('- stdout：一行 JSON'));
+  const fieldList = stdoutLine.slice(stdoutLine.indexOf('{') + 1, stdoutLine.indexOf('}'));
+  const keys = fieldList.split(',').map((k) => k.trim()).filter(Boolean);
+  assert.ok(!keys.includes('recalled'), 'stdout 字段清单里旧字段 recalled 残留');
+  assert.ok(keys.includes('recalled_session') && keys.includes('recalled_corpus'),
+    'stdout 字段清单缺两个召回数');
+});
+
+test('召回契约：--dispatch-facts 是补充（不改派工集合）+ 三形态 + 冲突点名', () => {
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  assert.ok(text.includes('--dispatch-facts'), '缺 --dispatch-facts 参数说明');
+  assert.ok(text.includes('--mechanism-since'), '缺 --mechanism-since 参数说明');
+  assert.ok(text.includes('--no-corpus'), '缺 --no-corpus 参数说明');
+  assert.ok(text.includes('dispatch_facts_conflicts'), '缺冲突点名字段说明');
+  assert.ok(text.includes('dispatch_facts_only'), '缺「facts 里编排器没有的 id」口径');
+  assert.ok(text.includes('**不会**（**补充**：只补事实，不增不减派工）'),
+    '缺「--dispatch-facts 不改变派发集合」的分工口径');
+  assert.ok(text.includes('corpus_session_created_at'), '缺 lb/ub 别名说明');
+});
+
+test('召回契约：语料 join 的键与取法（工作区去 `::` + 多会话取第一个有正文的）', () => {
+  const text = read('skills/session-distiller/references/subagent-recall.md');
+  assert.ok(text.includes('sessions_by_workspace'), '缺语料 join API 说明');
+  assert.ok(text.includes('session_created_at'), '缺「按 session id 查创建时刻」API 说明');
+  assert.ok(text.includes('::'), '缺「join 键 = workspace 去掉 :: 之后那半」的说明');
+  assert.ok(text.includes('parts_count > 0'), '缺「多会话取第一个有正文的」的取法');
+  assert.ok(text.includes('永远不影响退出码'), '缺「语料 join 只读、不影响退出码」的口径');
+});

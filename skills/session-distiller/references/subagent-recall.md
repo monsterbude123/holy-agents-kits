@@ -245,15 +245,12 @@ worker **自己把回报写成文件**才是承重墙——文件不受 transcri
 | `recalled_corpus`（语料召回数） | 派工的**工作区**能在宿主语料库里 join 到会话（语料会话存在）的计数（= **语料**命中数） |
 | 未核实会话数（附加数） | 召回了但**当前枚举里查不到**的会话（`unverified_session`）——**报告项，不判红**，见 J9 |
 
-**两个召回数不许混成一个数**（第十四封 §五）：`recalled_session` 问的是「会话枚举里还在不在」
-（活视图，有界），`recalled_corpus` 问的是「语料库里有没有这个 worker 的会话」（落库事实）。
-旧字段 `recalled`（含义不清：一个数同时被当成这两件事）已删除——不许复活。
+**两个召回数不许混成一个数**（第十四封 §五）：`recalled_session` 问的是「会话枚举里还在不在」（活视图，有界），
+`recalled_corpus` 问的是「语料库里有没有这个 worker 的会话」（落库事实）；旧字段 `recalled`（含义不清：一个数同时被当成这两件事）已删除——不许复活。
 
-**派发数 = 回报数 = 落库数** 必须成立（三个数都按 dispatch_id 去重算），
-任一不等 ⇒ 脚本非零退出，并逐条点名差在哪。
+**派发数 = 回报数 = 落库数** 必须成立（三个数都按 dispatch_id 去重算），任一不等 ⇒ 脚本非零退出，并逐条点名差在哪。
 
-「有回报但没落库的派工（漏蒸）」与「派工在裁决表里没有任何来源行（漏蒸）」是**两个独立口径**，
-分别报、分别点名——前者是「产出没进库」，后者是「来源锚缺失」。
+「有回报但没落库的派工（漏蒸）」与「派工在裁决表里没有任何来源行（漏蒸）」是**两个独立口径**，分别报、分别点名——前者是「产出没进库」，后者是「来源锚缺失」。
 
 ⚠️ **「有回报但没落库」的集合口径是 `回报数 − 落库数`**（J12），**不是** `派发数 − 落库数`：
 一个「既没回报也没落库」的派工只该被「缺回报的派工」与 J4 点名；
@@ -308,12 +305,10 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 `--dispatch-facts` 吃三种形态（自动识别）：
 
 ```jsonc
-// ① 映射形：dispatch_id → 事实
-{ "ctx_xxx": { "lb": "2026-12-26T10:00:00+08:00", "ub": "2026-12-26T10:30:00+08:00" } }
+// ① 映射形：dispatch_id → 事实　{ "ctx_xxx": { "lb": "<ISO8601>", "ub": "<ISO8601>" } }
 // ② 列表形：每条一个事实（字段名可用别名）
-[{ "dispatch_id": "ctx_xxx", "run_id": "run_x", "host": "local",
-   "corpus_session_created_at": "…", "worker_read_ub": "…",
-   "workspace": "wt::<repo>/wt", "state": "succeeded", "liveness": "exited" }]
+[{ "dispatch_id": "ctx_xxx", "run_id": "run_x", "host": "local", "corpus_session_created_at": "…",
+   "worker_read_ub": "…", "workspace": "wt::<repo>/wt", "state": "succeeded", "liveness": "exited" }]
 // ③ 包一层形
 { "ok": true, "result": { "dispatchFacts": [ { "dispatchId": "ctx_xxx", "lb": "…" } ] } }
 ```
@@ -365,11 +360,8 @@ python "$HOME/.agents/skills/session-distiller/scripts/check_recall.py" --self-t
 | J12 | 「有回报但没落库」的集合口径 = **回报数 − 落库数**（严格含义：确实有回报、确实没落库） | 一条 dispatch 被「缺回报」与「有回报但没落库」**同时**点名 ⇒ 自相矛盾（判红，但问题在判词） |
 | J13 | 域判定（D1）与会话回收（D3）：D1 三档 `out_of_scope_pre_mechanism` / `in_domain` / `undetermined`（**只有 LB 能证明在域内**）；D3 四条**同时**成立（`status==linked` ∧ `liveness==live` ∧ 未截断 ∧ host 在 `hostScope` 内）⇒ 会话在枚举里查不到 = 召回链真的断了 | D3 判红时点名该 `dispatch_id`；D1 结论报在 `scope_by_dispatch`（**可见，不判红**） |
 
-**J12 为什么值得单列一条**：判词与集合必须对得上——文案说「有回报」，集合就得是 `reported − distilled`。
-写成 `dispatch − distilled` ⇒ 「既没回报也没落库」的派工会被两条语义相反的消息同时点名，
-读判词的人根本不知道哪个是真的（**自相矛盾的判词比没有判词更坏**）。
-⇒ 脚本里这一行有**源码哨兵**（`missing_landing` 必须写成 `reported_ids − distilled_ids`），
-谁改回去自检立刻红。
+**J12 为什么值得单列一条**：判词与集合必须对得上——文案说「有回报」，集合就得是 `reported − distilled`；写成 `dispatch − distilled` ⇒「既没回报也没落库」的派工会被两条**语义相反**的消息同时点名 ⇒ 自相矛盾的判词比没有判词更坏。
+⇒ 脚本里这一行有**源码哨兵**（`missing_landing` 必须写成 `reported_ids − distilled_ids`），谁改回去自检立刻红。
 
 **J13 的两条口径（宁可不红，不许假红）**：
 
