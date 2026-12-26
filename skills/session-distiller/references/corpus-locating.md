@@ -6,7 +6,32 @@
 
 ---
 
-## 一、三个数据源，谁是真源
+## 〇、多宿主并存：语料真源按宿主探测（2026-12-26 实测，#180 补充）
+
+**先探测，再取数。** 本机同时存在三份「看起来像会话库」的东西，只有一份是当前宿主的语料真源：
+
+| 路径 | 是什么 | 是不是语料真源 |
+|---|---|---|
+| `~/.local/share/opencode/opencode.db` | **opencode / opencode2 宿主**（本机当前，458 MB，mtime 当天） | ✅ 真源：`session` / `session_v2` / `message` / `part`，载荷在 `data` JSON 列（与 zcode 同构） |
+| `~/.zcode/cli/db/db.sqlite` | zcode 宿主（11.2 GB，mtime 2026-12-23，库里最新 session 2026-12-21） | ✅ 真源，但**在别的宿主上是 3 天前的旧库** |
+| `~/AppData/Roaming/rune-opencode.stable/opencode.sqlite` | 桌面版 opencode 的库 | ❌ **不是语料真源**：schema 不同（`document` / `state` / `session_preview`，**无 `session` 表**） |
+
+**为什么必须探测**：照旧口径（写死 zcode 路径）在本宿主上会静默取到 3 天前的旧库，
+「子代理经验召不回来」有一个直接来源就在这里——**被扫的库里根本没有子代理会话**。
+
+**口径**：
+
+- 真源解析只有一处实现 → `scripts/host_corpus.py`（候选顺序 opencode → zcode；
+  按 schema 判定（必须有 `session`/`message`/`part` 三表）；**探测不到明确报错，不静默回退**）。
+- `extract_signals.py` 不再写死路径：`--host opencode|zcode` 指定宿主，不给则自动探测，
+  也可 `--db` 显式指定；探测不到 ⇒ 非零退出 + 错误文案，**不回退到旧库**。
+- ⚠️ 本机 opencode.db **能 join 出「worker 是哪个 opencode2 会话」**（`session_v2.directory` = worker 工作区，
+  `session.parent_id` 对 Orca 托管会话**全为 NULL**，12/12），但这些会话在同库 `message`/`part` 表里 **0 行**
+  ⇒ **拿不到 worker 对话正文**。别把「从 opencode.db 读 worker 正文」当成方案。
+
+---
+
+## 一、zcode 宿主的三个数据源，谁是真源
 
 | 数据源 | 是什么 | 用途 |
 |---|---|---|
