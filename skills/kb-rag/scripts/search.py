@@ -15,6 +15,11 @@ I/O 契约：stdout 一行 JSON；进度走 stderr；退出 0/1。
 依赖同 ingest.py（chromadb + fastembed；sentence-transformers 自动兜底）。
 """
 
+# reuse-check: kbchunk.py
+# batch-cap: 2000
+# max-threads: 1
+# checkpoint: none  # 只读检索，无续跑状态；corpus_headings 内已限 2000 条
+
 from __future__ import annotations
 
 import argparse
@@ -54,13 +59,18 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(m.group(1), value)
 
 
-_dir = Path.cwd().resolve()
-while True:
-    load_env_file(_dir / ".agents" / ".env")
-    if _dir.parent == _dir:
-        break
-    _dir = _dir.parent
-load_env_file(SCRIPT_DIR.parent / ".env")
+def _load_env() -> None:
+    """按需加载 .env（只在 CLI 入口 main() 调用——导入本模块不得写 os.environ，issue #194）。
+
+    优先级：系统环境变量 > <项目根>/.agents/.env（从 CWD 向上找，找不到不报错） > <技能目录>/.env
+    """
+    _dir = Path.cwd().resolve()
+    while True:
+        load_env_file(_dir / ".agents" / ".env")
+        if _dir.parent == _dir:
+            break
+        _dir = _dir.parent
+    load_env_file(SCRIPT_DIR.parent / ".env")
 
 
 def reply(payload: dict, exit_code: int = 0) -> None:
@@ -335,6 +345,7 @@ def main() -> None:
     if not argv or "--help" in argv or "-h" in argv:
         sys.stdout.write(__doc__.strip() + "\n")
         return
+    _load_env()
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--query", "-q", default=None)
     parser.add_argument("--kb", default=None)

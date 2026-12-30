@@ -5,6 +5,11 @@
 #   "mcp>=1.2,<2",  # 官方 MCP Python SDK（自带 FastMCP）；2.x 改名 MCPServer 且 API 不兼容，钉 <2
 # ]
 # ///
+# reuse-check: skills/kb-rag/scripts/search.py
+# batch-cap: none
+# batch-cap-reason: kb_stats 是按 MCP 请求触发的单 KB 根只读统计（非批处理作业）
+# max-threads: 1
+# checkpoint: none
 """kb-mcp — 知识库 MCP 服务器（stdio 薄壳）：把 kb-rag 的检索面暴露成 3 个工具。
 
   kb_search(query, top?, with_docmap?, domain?)  语义检索（带 provenance；domain 单值或逗号分隔多值）
@@ -55,13 +60,18 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(m.group(1), value)
 
 
-_dir = Path.cwd().resolve()
-while True:
-    load_env_file(_dir / ".agents" / ".env")
-    if _dir.parent == _dir:
-        break
-    _dir = _dir.parent
-load_env_file(SKILL_DIR / ".env")
+def _load_env() -> None:
+    """按需加载 .env（只在 STDIO 入口 main() 调用——导入本模块不得写 os.environ，issue #194）。
+
+    优先级：系统环境变量 > <项目根>/.agents/.env（从 CWD 向上找，找不到不报错） > <技能目录>/.env
+    """
+    _dir = Path.cwd().resolve()
+    while True:
+        load_env_file(_dir / ".agents" / ".env")
+        if _dir.parent == _dir:
+            break
+        _dir = _dir.parent
+    load_env_file(SKILL_DIR / ".env")
 
 
 def kb_root() -> Path:
@@ -229,5 +239,10 @@ def kb_show(path: str) -> str:
     return run_flow(["show", "--json", path])
 
 
-if __name__ == "__main__":
+def main() -> None:
+    _load_env()
     mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()
