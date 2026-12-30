@@ -8,7 +8,9 @@ npm 批处理模式 5 败、单跑全绿（本机真实 ~/.publish/config.yaml �
    路径——store.py 在**模块导入时**读该环境变量决定 ENV_FILE，test 进程里必须抢在
    `publish.config.store` 首次导入前设置，事后 monkeypatch 改不回导入期已经定值的常量；
 2. **每用例**（autouse fixture）：monkeypatch 把 store 的三个路径常量统一改指本用例的
-   临时目录——就算某个用例忘了挂 isolated，也读不到真实用户配置。
+   临时目录，**并删掉 store 回退链读的 SSH/DNS 环境键**（`_STORE_ENV_KEYS`，issue #194
+   的同进程污染源）——就算某个用例忘了挂 isolated，也读不到真实用户配置；别的模块导入期
+   把 `.agents/.env` 灌进 os.environ 也漏不进来。
 """
 from __future__ import annotations
 
@@ -23,8 +25,20 @@ if "PUBLISH_ENV_FILE" not in os.environ:
     os.environ["PUBLISH_ENV_FILE"] = str(_tmp_env)
 
 
+# store.py 的 SSH/DNS 回退链（publish/config/store.py:99-147）读的是这些键：
+# 任何同进程污染（如别的模块导入期把 .agents/.env 灌进 os.environ）都会在这里漏进用例。
+_STORE_ENV_KEYS = (
+    "SSH_HOST", "SSH_USER", "SSH_PORT", "SSH_KEY_PATH", "SSH_PASSWORD",
+    "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ZONE_ID",
+    "ALIYUN_DOMAIN", "ALIYUN_ACCESS_KEY_ID", "ALIYUN_ACCESS_KEY_SECRET",
+    "DNSPOD_DOMAIN", "DNSPOD_SECRET_ID", "DNSPOD_SECRET_KEY",
+)
+
+
 def _isolate_store(monkeypatch, tmp_path):
     """把 store 的配置路径全部改指本用例临时目录（store 未导入时跳过——没用到的测试不打扰）。"""
+    for key in _STORE_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
     try:
         from publish.config import store
     except ImportError:
