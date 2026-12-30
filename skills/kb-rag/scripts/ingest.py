@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# batch-cap: 1000
+# max-threads: 1
+# checkpoint: .kb/manifest.json
+# reuse-check: kbchunk.py
+# （分块/manifest 复用同目录 kbchunk.py；chromadb 上游 compaction 缺陷 #7090 的 workaround 无现成工具可复用）
 """KB 语料 → ChromaDB 向量索引（增量幂等）。
 
 用法:
@@ -9,7 +14,6 @@ article 按标题层级+递归 ~500 字；transcript/study-note 按时间窗/段
 chunk 与标题的 metadata 都带 domain（frontmatter 抽取，缺失记「通用」）。
 manifest（<KB根>/.kb/manifest.json）幂等：sha+模型未变跳过，树里消失的自动删除。
 I/O 契约：stdout 一行 JSON；进度走 stderr；退出 0/1。
-# reuse-check: none —— 修 chromadb 上游 compaction 缺陷（#7090）的 workaround，无现成工具可复用
 
 依赖（宿主 Python）：chromadb + fastembed（ONNX，无 torch；sentence-transformers 自动兜底）。
 完整规范：holy-agents-kits skills/skill-creator-v2/references/structure.md §5。
@@ -60,13 +64,18 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(m.group(1), value)
 
 
-_dir = Path.cwd().resolve()
-while True:
-    load_env_file(_dir / ".agents" / ".env")
-    if _dir.parent == _dir:
-        break
-    _dir = _dir.parent
-load_env_file(SCRIPT_DIR.parent / ".env")
+def _load_env() -> None:
+    """按需加载 .env（只在 CLI 入口 main() 调用——导入本模块不得写 os.environ，issue #194）。
+
+    优先级：系统环境变量 > <项目根>/.agents/.env（从 CWD 向上找，找不到不报错） > <技能目录>/.env
+    """
+    _dir = Path.cwd().resolve()
+    while True:
+        load_env_file(_dir / ".agents" / ".env")
+        if _dir.parent == _dir:
+            break
+        _dir = _dir.parent
+    load_env_file(SCRIPT_DIR.parent / ".env")
 
 
 def reply(payload: dict, exit_code: int = 0) -> None:
@@ -95,7 +104,34 @@ def log(*args: object) -> None:
     print("[kb-rag]", *args, file=sys.stderr)
 
 
-# reuse-check: none  # chromadb 上游缺陷 workaround（#7090），无现成工具可复用
+DEFAULT_MAX_BATCH_SIZE = 5000  # #198：Chroma 单批上限随租户/集合动态变化，取不到就保守用这个
+
+
+def max_batch_size(client) -> int:
+    """取 Chroma 单条 upsert 的硬上限；老版本无此方法或调用失败 → 保守兜底 5000。"""
+    try:
+        size = int(client.get_max_batch_size())
+        if size > 0:
+            return size
+    except Exception:  # noqa: BLE001
+        pass
+    return DEFAULT_MAX_BATCH_SIZE
+
+
+def upsert_batched(collection, client, ids, embeddings, documents, metadatas) -> None:
+    """四个序列按同一 batch 边界切片 upsert（#198：8656 chunks 一次写超 5461 必崩）。"""
+    total = len(ids)
+    if total == 0:  # #159 同路径：空批不调 upsert
+        return
+    size = max_batch_size(client)
+    batches = (total + size - 1) // size
+    log(f"分批 upsert: 共 {total} 条 → {batches} 批（每批上限 {size}）")
+    for start in range(0, total, size):
+        end = start + size
+        collection.upsert(ids=ids[start:end], embeddings=embeddings[start:end],
+                          documents=documents[start:end], metadatas=metadatas[start:end])
+
+
 # chromadb ≥1.x rust compaction 缺陷（上游 #7090/#5925，1.5.9 仍未修）：
 # collection 总量 ≥ sync_threshold（默认 1000）时 compactor 首次运行，写出的
 # index_metadata.pickle 序列化有缺陷且随后清 WAL → 重开库报
@@ -103,7 +139,8 @@ def log(*args: object) -> None:
 # 实测阈值 800~1000（700/823 chunks 健康、1000/1130 必坏），与上游「compactor 跑过即坏」吻合。
 # 对策：sync_threshold 设大于预期总量（compactor 永不跑，数据留 WAL，打开时从 WAL 重放）。
 # 代价：WAL 不清（向量双存）+ 打开慢一点——10 万 chunk 内可接受（上游 issue 同款结论）。
-SYNC_THRESHOLD = int(os.environ.get("KB_HNSW_SYNC_THRESHOLD", "100000"))
+# env KB_HNSW_SYNC_THRESHOLD 可调；读取在 main() 加载 .env 后解析（模块级常量不得依赖 .env）
+SYNC_THRESHOLD = 100000
 
 
 def probe_deps() -> None:
@@ -174,6 +211,7 @@ def main() -> None:
     if not argv or "--help" in argv or "-h" in argv:
         sys.stdout.write(__doc__.strip() + "\n")
         return
+    _load_env()
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("kb_root")
     parser.add_argument("--limit", type=int, default=1000)
@@ -187,6 +225,7 @@ def main() -> None:
     if not kb_root.exists():
         fail("INVALID_INPUT", f"KB 根不存在: {kb_root}（也可配 KB_DISTILL_DIR，与 kb-distill 共用）")
     model_name = os.environ.get("KB_EMBEDDING_MODEL", "BAAI/bge-small-zh-v1.5")
+    sync_threshold = int(os.environ.get("KB_HNSW_SYNC_THRESHOLD", str(SYNC_THRESHOLD)))
     kb_dir = kb_root / ".kb"
     kb_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = kb_dir / "manifest.json"
@@ -274,8 +313,7 @@ def main() -> None:
             client.delete_collection(COLLECTION)
         except Exception:
             pass
-# reuse-check: none —— chromadb 上游 compaction 缺陷（#7090）的 workaround，无现成工具可复用
-        collection = client.create_collection(COLLECTION, metadata={"model": model_name, "backend": backend or "?", "hnsw:space": "cosine", "hnsw:sync_threshold": SYNC_THRESHOLD})
+        collection = client.create_collection(COLLECTION, metadata={"model": model_name, "backend": backend or "?", "hnsw:space": "cosine", "hnsw:sync_threshold": sync_threshold})
         manifest = {}
         plan = plan_manifest({rel: sha256_text(p.read_text(encoding="utf-8", errors="replace")) for rel, p in tree.items()},
                              manifest, model_name)  # 重建后重算计划：空 manifest ⇒ 全量回 upsert
@@ -313,10 +351,9 @@ def main() -> None:
             client.delete_collection("kb_titles")
         except Exception:
             pass
-# reuse-check: none —— chromadb 上游 compaction 缺陷（#7090）的 workaround，无现成工具可复用
         titles_col = client.create_collection("kb_titles", metadata={
             "model": model_name, "backend": backend or "?", "hnsw:space": "cosine",
-            "hnsw:sync_threshold": SYNC_THRESHOLD,
+            "hnsw:sync_threshold": sync_threshold,
         })
         # 重建后给全部存量文件补标题——upserts 只含变化文件，skip 的不补则 --nav 永远半残
         if model is None:
@@ -362,7 +399,7 @@ def main() -> None:
             embeds = ([v.tolist() for v in model.embed(texts)] if backend == "fastembed"
                       else model.encode(texts, normalize_embeddings=True).tolist())
             # 显式用 KB 模型编码——不传会被 chroma 默认嵌入器（384 维）接管，与查询维度错位
-            collection.upsert(ids=ids, embeddings=embeds, documents=texts, metadatas=metas)
+            upsert_batched(collection, client, ids, embeds, texts, metas)
         else:
             # 0 字节 / 仅 frontmatter 的文件切不出 chunk：空 embeddings 会让 upsert 抛错、整轮索引中断（issue #159）。
             # 只跳过 chunk upsert——下面的标题向量照常写（否则 titles_need_fix 永远为真，每轮全量重建标题），
