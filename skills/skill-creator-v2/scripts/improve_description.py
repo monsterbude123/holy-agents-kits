@@ -20,6 +20,13 @@ try:  # 作为包导入：python -m scripts.improve_description
 except ImportError:  # 直接当脚本跑：python scripts/improve_description.py
     from utils import parse_skill_md
 
+# cp1252 控制台兜底（issue #195）：stdout/stderr 强制 UTF-8，不可编码字符 replace 容错。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
+
 
 def require_claude_cli() -> str:
     """前置检查：`claude` CLI 不在 PATH 就立刻失败。

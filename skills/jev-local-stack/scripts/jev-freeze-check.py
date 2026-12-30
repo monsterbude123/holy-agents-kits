@@ -42,7 +42,13 @@ import sys
 import time
 import urllib.error
 import urllib.request
+# reuse-check: skills/skill-creator-v2/scripts/validate_skill.py
 from urllib.parse import urlsplit
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
 
 # 兄弟模块 jev_hostops：隔离模式（-I / -P / PYTHONSAFEPATH）下脚本目录不进 sys.path，显式补上（幂等）
 _HERE = os.path.dirname(os.path.abspath(__file__))

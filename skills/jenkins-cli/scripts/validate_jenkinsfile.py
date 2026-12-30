@@ -22,7 +22,13 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+# reuse-check: skills/skill-creator-v2/scripts/validate_skill.py
 from pathlib import Path
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
 
 ERROR = "ERROR"
 WARNING = "WARNING"

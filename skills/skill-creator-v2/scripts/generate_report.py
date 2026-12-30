@@ -12,6 +12,13 @@ import json
 import sys
 from pathlib import Path
 
+# cp1252 控制台兜底（issue #195）：stdout/stderr 强制 UTF-8，不可编码字符 replace 容错。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
+
 
 def generate_html(data: dict, auto_refresh: bool = False, skill_name: str = "") -> str:
     """Generate HTML report from loop output data. If auto_refresh is True, adds a meta refresh tag."""

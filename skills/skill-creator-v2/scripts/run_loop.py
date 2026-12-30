@@ -26,6 +26,13 @@ except ImportError:  # 直接当脚本跑：python scripts/run_loop.py
     from run_eval import find_project_root, run_eval
     from utils import parse_skill_md
 
+# cp1252 控制台兜底（issue #195）：stdout/stderr 强制 UTF-8，不可编码字符 replace 容错。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
+
 
 def split_eval_set(eval_set: list[dict], holdout: float, seed: int = 42) -> tuple[list[dict], list[dict]]:
     """Split eval set into train and test sets, stratified by should_trigger."""

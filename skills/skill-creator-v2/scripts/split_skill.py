@@ -30,6 +30,13 @@ from skill_schema import (  # noqa: E402
     load_skill,
 )
 
+# cp1252 控制台兜底（issue #195）：stdout/stderr 强制 UTF-8，不可编码字符 replace 容错。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
+
 DEFAULT_KEEP_KEYWORDS = ["流程", "骨架", "核心", "循环", "速查", "cheatsheet", "quick reference"]
 
 POINTER_TEMPLATE = "> 完整内容已抽取到 `references/{slug}.md`（原章节：{title}）。需要这部分细节时再读该文件。"

@@ -15,7 +15,13 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+# reuse-check: skills/skill-creator-v2/scripts/validate_skill.py
 from pathlib import Path
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
 
 # 运行时三选一（规范见 references/structure.md §5，此处只有映射，不复制规则）
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "assets" / "templates"

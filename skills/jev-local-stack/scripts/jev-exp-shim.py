@@ -31,6 +31,13 @@ from urllib.parse import urlsplit
 
 import jev_hostops
 
+# cp1252 控制台兜底（issue #195）：stdout/stderr 强制 UTF-8，不可编码字符 replace 容错。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
+
 CONFIG = os.environ.get("ZCODE_CONFIG") or os.path.expanduser(os.path.join("~", ".zcode", "cli", "config.json"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRODUCTION_PORT = 8917

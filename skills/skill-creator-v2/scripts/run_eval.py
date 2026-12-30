@@ -22,6 +22,13 @@ try:  # 作为包导入：python -m scripts.run_eval
 except ImportError:  # 直接当脚本跑：python scripts/run_eval.py
     from utils import parse_skill_md
 
+# cp1252 控制台兜底（issue #195）：stdout/stderr 强制 UTF-8，不可编码字符 replace 容错。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
+
 
 # 技能目录容器的候选名，按优先级排列。
 # .agents/skills 是本仓约定；.claude/skills 是 Claude Code 约定。

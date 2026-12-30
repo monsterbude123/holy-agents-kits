@@ -16,6 +16,13 @@ import sys
 import time
 import urllib.request
 
+# cp1252 控制台兜底（issue #195）：stdout/stderr 强制 UTF-8，不可编码字符 replace 容错。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):  # 无 reconfigure 的极老解释器 / 已关闭句柄
+        pass
+
 # jev-telemetry.py audit: 判断质量遥测与分析。
 # 三层输出：
 #   1) 结构健康：fallback 率 / 解析失败率 / knowledge-prior 占比 / 0.5 占比 / 退化分布 / 延迟
