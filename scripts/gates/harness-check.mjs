@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// harness-check —— 统一门禁编排器：六个检查器 → 一份结构化报告（stdout）。
+// reuse-check: node:child_process node:fs node:path
+// harness-check —— 统一门禁编排器：八个检查器 → 一份结构化报告（stdout）。
 //
 // 报告里的 file 一律是**仓根相对路径**且真实存在（能直接打开定位）；
 // line 是该文件内的 1 基行号，0 表示「整文件级问题」（计数类，行数在 message 里）。
@@ -97,6 +98,10 @@ async function main() {
   const hygArgs = ["skills/human-docs/scripts/check-doc-hygiene.sh", "."];
   const renArgs = ["scripts/gates/rename-sync.mjs"];
   const excArgs = ["scripts/gates/exceptions-fresh.mjs"];
+  // #195：python stdout 编码兜底守卫（cp1252 控制台崩溃那类）
+  // #194：导入期写 os.environ 守卫（同进程环境污染那类）
+  const pyEncArgs = ["scripts/gates/python-stdout-encoding.mjs"];
+  const impEnvArgs = ["scripts/gates/import-env-guard.mjs"];
   const applied = {
     validate_skill_argv: ["python", ...pyArgs],
     vibe_argv: [BASH, ...vibeArgs],
@@ -104,18 +109,22 @@ async function main() {
     doc_hygiene_argv: [BASH, ...hygArgs],
     rename_sync_argv: ["node", ...renArgs],
     exceptions_fresh_argv: ["node", ...excArgs],
+    python_stdout_encoding_argv: ["node", ...pyEncArgs],
+    import_env_guard_argv: ["node", ...impEnvArgs],
   };
 
   // 三个 .sh 检查器共用同一把 bash 合格性闸：不合格不 spawn，合成 unavailable 结果。
   const runShell = (args) =>
     bashProbe.ok ? runChecker(BASH, args) : Promise.resolve({ stdout: "", stderr: bashProbe.reason, status: 2, run_state: "env" });
-  const [r1, r2, r3, r4, r5, r6] = await Promise.all([
+  const [r1, r2, r3, r4, r5, r6, r7, r8] = await Promise.all([
     runChecker("python", pyArgs),
     runShell(vibeArgs),
     runShell(deadArgs),
     runShell(hygArgs),
     runChecker("node", renArgs),
     runChecker("node", excArgs),
+    runChecker("node", pyEncArgs),
+    runChecker("node", impEnvArgs),
   ]);
   let reports = [];
   let schemaFailed = false;
@@ -194,6 +203,17 @@ async function main() {
     return out;
   }
 
+  // 通用方括号码形态（`  <file>:<line>  [code] <说明>`）：python-stdout-encoding / import-env-guard
+  function parseGateIssues(text) {
+    const out = [];
+    for (const line of text.split("\n")) {
+      const m = line.match(/^\s{2}(\S+?):(\d+)\s+\[([a-z][a-z0-9.\-]*)\]\s+(.*)$/);
+      if (!m) continue;
+      out.push({ file: slash(m[1]), line: Number(m[2]), message: `${m[3]}：${m[4]}` });
+    }
+    return out;
+  }
+
   const checkers = [
     { name: "validate_skill", exit_code: r1.status, run_state: r1.run_state, issues: pyIssues, stderr: (r1.stderr || "").slice(0, 200) },
     { name: "validate_vibe_docs", exit_code: r2.status, run_state: r2.run_state, issues: parseShellIssues(r2.stdout), stderr: (r2.stderr || "").slice(0, 200) },
@@ -201,6 +221,8 @@ async function main() {
     { name: "check_doc_hygiene", exit_code: r4.status, run_state: r4.run_state, issues: parseShellIssues(r4.stdout), stderr: (r4.stderr || "").slice(0, 200) },
     { name: "rename_sync", exit_code: r5.status, run_state: r5.run_state, issues: parseRenameIssues((r5.stderr || "") + (r5.stdout || "")), stderr: (r5.stderr || "").slice(0, 200) },
     { name: "exceptions_fresh", exit_code: r6.status, run_state: r6.run_state, issues: parseExcIssues((r6.stderr || "") + (r6.stdout || "")), stderr: (r6.stderr || "").slice(0, 200) },
+    { name: "python_stdout_encoding", exit_code: r7.status, run_state: r7.run_state, issues: parseGateIssues((r7.stderr || "") + (r7.stdout || "")), stderr: (r7.stderr || "").slice(0, 200) },
+    { name: "import_env_guard", exit_code: r8.status, run_state: r8.run_state, issues: parseGateIssues((r8.stderr || "") + (r8.stdout || "")), stderr: (r8.stderr || "").slice(0, 200) },
   ];
   const { ok, overall_exit_code } = aggregate(checkers, schemaFailed);
 
