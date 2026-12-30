@@ -43,6 +43,54 @@ const SKIP_FILES = new Set(["config.json"]);
 // 装机时按声明还原，两条承诺在装机副本上同样成立。
 const NPM_STRIPPED_NAMES = new Set([".gitignore", ".npmrc", ".npmignore", ".DS_Store"]);
 
+// ── 退出码 2 的情形清单（唯一真源）─────────────────────────────────────
+// 每个致命出口走 fail2(<命令>.<id>)；usage() 按本表渲染。
+// 机器对账在 scripts/gates/test/kits-cli-update.test.mjs：
+//   ① 每个命令的 exit 2 分支数 == 本表登记数（用了却没登记 / 登记了却没用都判红）；
+//   ② usage 渲染结果与 kit-release 文档逐字一致。
+const EXIT2_REASONS = {
+  "check-update": [
+    ["registry-unreachable", "查不到 registry 最新版本（不可达 / 超时 / 404 / 响应非 JSON / 缺 version 字段）"],
+    ["state-corrupt", "state 文件损坏"],
+    ["illegal-flags", "参数非法"],
+    ["notify-cmd-empty", "--notify-cmd 为空串"],
+    ["no-package-json", "读不到本包 package.json"],
+    ["state-version-uncomparable", "state 里的 version 不是可比较的版本号"],
+  ],
+  update: [
+    ["no-package-json", "读不到本包 package.json"],
+    ["no-skills-source", "读不到本包 skills/ 源"],
+    ["state-missing", "找不到装机状态文件且未给 --all"],
+    ["state-corrupt", "state 损坏且未给 --all"],
+    ["state-write-failed", "状态写入失败"],
+    ["illegal-flags", "参数非法"],
+  ],
+  install: [
+    ["unknown-skill", "未知 skill 名"],
+    ["missing-names", "缺参数"],
+    ["illegal-flags", "参数非法"],
+    ["no-package-json", "读不到本包 package.json"],
+    ["cross-package-refuse", "状态文件属于别的包（拒绝覆写）"],
+    ["state-write-failed", "状态写入失败（本次无失败或跳过的技能时按 2，否则随 1 报）"],
+  ],
+};
+
+const EXIT2_IDS = new Map();
+for (const [cmd, list] of Object.entries(EXIT2_REASONS)) {
+  for (const [id, reason] of list) EXIT2_IDS.set(cmd + "." + id, { cmd, id, reason });
+}
+
+/** 致命出口统一走这里：id 没登记 ⇒ 运行期报错（免得 usage/文档与代码分家）。 */
+function fail2(key) {
+  if (!EXIT2_IDS.has(key)) throw new Error("fail2 未登记的 id：" + key + "——先在 EXIT2_REASONS 登记");
+  return 2;
+}
+
+/** usage() 与文档共用的 exit 2 情形串（顺序 = 登记顺序）。 */
+function exit2Text(cmd) {
+  return EXIT2_REASONS[cmd].map(([, reason]) => reason).join(" / ");
+}
+
 function usage() {
   console.log(`holy-agents-kits —— 安装 Agent Skill
 
@@ -67,17 +115,18 @@ function usage() {
 退出码（check-update，硬约定，调用方脚本依赖）:
   0   无需更新
   10  有可装的新版本
-  2   检查失败（registry 不可达 / 超时（总预算 ${REGISTRY_TIMEOUT_MS}ms，重定向链共享同一预算） / 404 / 响应非 JSON / state 文件损坏 / 参数非法）
+  2   检查失败（${exit2Text("check-update")}）
+     注：registry 查询预算 ${REGISTRY_TIMEOUT_MS}ms，重定向链共享同一预算。
 
 退出码（update）:
   0   全部成功
   1   有技能失败（部分成功，已成功的照常生效并写 state）
-  2   致命错误（读不到本包 package.json / 读不到本包 skills/ 源 / 找不到装机状态文件且未给 --all / state 损坏且未给 --all / 状态写入失败 / 参数非法）
+  2   致命错误（${exit2Text("update")}）
 
 退出码（install）:
   0   全部成功
   1   有技能没装到本版本（复制失败 或 已存在被跳过；stdout 里 skipped= / failed= 分开记）
-  2   致命错误（未知 skill 名 / 缺参数 / 状态写入失败）
+  2   致命错误（${exit2Text("install")}）
 
 示例:
   npx holy-agents-kits install jenkins-cli
@@ -617,18 +666,18 @@ function cmdInstall(opts) {
   const illegal = rejectIllegalFlags(opts, { force: true, names: true }, "install");
   if (illegal) {
     console.error(illegal);
-    return 2;
+    return fail2("install.illegal-flags");
   }
   const available = skillNames();
   if (!opts.names.length) {
     console.error("缺少 skill 名称。可用：" + available.join(", "));
-    return 2;
+    return fail2("install.missing-names");
   }
   const unknown = opts.names.filter((n) => !available.includes(n));
   if (unknown.length) {
     console.error("未知 skill：" + unknown.join(", "));
     console.error("可用：" + available.join(", "));
-    return 2;
+    return fail2("install.unknown-skill");
   }
 
   const target = path.resolve(opts.dir);
@@ -683,7 +732,7 @@ function cmdInstall(opts) {
     pkg = packageInfo();
   } catch (err) {
     console.error("install 失败：" + err.message);
-    return 2;
+    return fail2("install.no-package-json");
   }
   const prior = priorFacts(readState(target));
   const allAtPkg = failed === 0 && skipped === 0;
@@ -705,10 +754,10 @@ function cmdInstall(opts) {
       } catch (err) {
         if (err && err.code === "EPACKAGEMISMATCH") {
           console.error("install 拒绝覆写装机状态：" + err.message);
-          return 2;
+          return fail2("install.cross-package-refuse");
         }
         console.error("装机状态写入失败（" + err.message + "）——技能已装好，但「已装版本」这个事实没落盘，更新检测会认为状态未知");
-        return failed || skipped ? 1 : 2;
+        return failed || skipped ? 1 : fail2("install.state-write-failed");
       }
     }
   } else {
@@ -779,12 +828,12 @@ async function cmdCheckUpdate(opts) {
   const illegal = rejectIllegalFlags(opts, { registry: true, json: true, notifyCmd: true }, "check-update");
   if (illegal) {
     console.error(illegal);
-    return 2;
+    return fail2("check-update.illegal-flags");
   }
   // 参数非法要**先**判：通知命令为空 ⇒ exit 2，不许先跑完网络查询再报参数错
   if (opts.notifyCmd !== null && !opts.notifyCmd.trim()) {
     console.error("check-update 失败：--notify-cmd 需要一条非空命令（空串非法）");
-    return 2;
+    return fail2("check-update.notify-cmd-empty");
   }
   const target = path.resolve(opts.dir);
   let pkg;
@@ -792,7 +841,7 @@ async function cmdCheckUpdate(opts) {
     pkg = packageInfo();
   } catch (err) {
     console.error("check-update 失败：" + err.message);
-    return 2;
+    return fail2("check-update.no-package-json");
   }
 
   const st = readState(target);
@@ -801,7 +850,7 @@ async function cmdCheckUpdate(opts) {
       "check-update 失败：装机状态文件损坏（" + path.join(target, STATE_FILE) + "）：" + st.reason +
         "——状态坏掉不等于「没装过」，按检查失败报（exit 2）。"
     );
-    return 2;
+    return fail2("check-update.state-corrupt");
   }
 
   const latestRes = await fetchLatestVersion(opts.registry || DEFAULT_REGISTRY, pkg.name);
@@ -810,7 +859,7 @@ async function cmdCheckUpdate(opts) {
       "check-update 失败：查不到 registry 最新版本（" + latestRes.reason + "）——" +
         "查不到不等于无更新，按检查失败报（exit 2），不许静默放过。"
     );
-    return 2;
+    return fail2("check-update.registry-unreachable");
   }
 
   const latest = latestRes.version;
@@ -823,7 +872,7 @@ async function cmdCheckUpdate(opts) {
       console.error(
         "check-update 失败：装机状态里的 version 不是可比较的版本号（" + st.state.version + "）——按检查失败报（exit 2）。"
       );
-      return 2;
+      return fail2("check-update.state-version-uncomparable");
     }
     relation = cmp < 0 ? "older" : cmp > 0 ? "newer" : "equal";
   } else {
@@ -870,7 +919,7 @@ async function cmdUpdate(opts) {
   const illegal = rejectIllegalFlags(opts, { all: true, dryRun: true }, "update");
   if (illegal) {
     console.error(illegal);
-    return 2;
+    return fail2("update.illegal-flags");
   }
   const target = path.resolve(opts.dir);
   let pkg;
@@ -878,12 +927,12 @@ async function cmdUpdate(opts) {
     pkg = packageInfo();
   } catch (err) {
     console.error("update 失败：" + err.message);
-    return 2;
+    return fail2("update.no-package-json");
   }
   const available = skillNames();
   if (!available.length || !fs.existsSync(SKILLS_DIR)) {
     console.error("update 失败：读不到本包技能源目录（" + SKILLS_DIR + "）");
-    return 2;
+    return fail2("update.no-skills-source");
   }
 
   const st = readState(target);
@@ -892,7 +941,7 @@ async function cmdUpdate(opts) {
       "update 失败：装机状态文件损坏（" + path.join(target, STATE_FILE) + "）：" + st.reason +
         "\n  处置：修好该文件，或加 --all 按本包技能集重建状态并全量覆盖。"
     );
-    return 2;
+    return fail2("update.state-corrupt");
   }
   if (st.corrupt && opts.all) {
     console.error("旧状态文件损坏（" + st.reason + "），本次按 --all 重建");
@@ -906,7 +955,7 @@ async function cmdUpdate(opts) {
       "update 失败：找不到装机状态文件（" + path.join(target, STATE_FILE) + "），无法判断该更新哪些技能。\n" +
         "  处置：加 --all 按本包技能集全量覆盖（首次装机 / 状态丢失后的 bootstrap）。"
     );
-    return 2;
+    return fail2("update.state-missing");
   } else {
     plan = st.state.skills.slice();
   }
@@ -976,7 +1025,7 @@ async function cmdUpdate(opts) {
     writeInstallState(target, pkg, version, skills, available);
   } catch (err) {
     console.error("装机状态写入失败：" + err.message);
-    return 2;
+    return fail2("update.state-write-failed");
   }
   if (failed) {
     console.error("有 " + failed + " 个技能更新失败（已成功的照常生效；状态版本未推进，仍是 " + version + "）");
@@ -1014,6 +1063,7 @@ async function main() {
 }
 
 module.exports = {
+  EXIT2_REASONS,
   parseSemver,
   compareSemver,
   readState,

@@ -1,3 +1,4 @@
+// reuse-check: node:test node:assert node:http node:fs node:os node:path node:url node:child_process node:module
 // 引擎测试（不属于任何技能）：安装器的「版本标记 + 更新检测 + 一键覆盖更新」机制。
 //
 // 缘起：装机副本此前**不带任何版本标记** → 机器无法判定「本机装的是哪个版本」，
@@ -1149,7 +1150,6 @@ test("R5 registry 超时是整条命令的总预算（不是每跳重置）⇒ �
   }
 });
 
-// reuse-check: scripts/gates/test/kits-cli-update.test.mjs
 // ══ S. 退出码契约「文档 ↔ 代码」机器对账（issue #190 / D4） ══════════════
 //
 // 契约数字在 `.agents/skills/kit-release/SKILL.md`：
@@ -1298,5 +1298,55 @@ test("S2 update exit 2 补列的两种情形可实跑复现：读不到本包 pa
   } finally {
     cleanup(pkgRoot2);
     cleanup(t2);
+  }
+});
+
+// ══ S3. exit 2 情形清单「代码 ↔ usage ↔ 文档」机器对账（issue #190 / D4 补漏）══
+//
+// 2026-12-30 增量审核查出：上一次的「退出码契约对账」只对了**数字集合**——
+// usage 文本里的情形枚举与代码里的 return 2 分支各写各的，新增一条分支不改文档也全绿。
+// 本例把三件事钉在一起：
+//   ① 代码：每个致命出口走 fail2("<命令>.<id>")，id 集合 == cli.js 的 EXIT2_REASONS 登记；
+//      命令函数里不许再出现裸 return 2（漏标就判红）。
+//   ② usage：--help 渲染出的情形串 == EXIT2_REASONS 拼出来的串。
+//   ③ 文档：kit-release SKILL.md 的情形串与 usage 逐字一致
+//      （口径：契约由 usage 与 kit-release 两处承载，install 的清单只在 usage——kit-release 未单列 install 段）。
+test("S3 exit 2 情形清单：代码分支 ↔ usage 渲染 ↔ kit-release 文档三方一致", () => {
+  const cliSrc = fs.readFileSync(CLI, "utf8");
+  const { EXIT2_REASONS } = require(CLI);
+  assert.ok(EXIT2_REASONS, "cli.js 必须导出 EXIT2_REASONS（退出码情形的唯一真源）");
+
+  const FN = { "check-update": "cmdCheckUpdate", update: "cmdUpdate", install: "cmdInstall" };
+  const cmdBody = (name) => {
+    const start = cliSrc.indexOf("function " + name + "(");
+    assert.ok(start >= 0, "cli.js 必须有 " + name);
+    const rest = cliSrc.slice(start + 1);
+    const next = rest.search(/\n(?:async )?function /);
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+
+  for (const [cmd, rows] of Object.entries(EXIT2_REASONS)) {
+    const body = cmdBody(FN[cmd]);
+    const bare = (body.match(/^\s*return 2;\s*$/gm) || []).length;
+    assert.equal(bare, 0, FN[cmd] + " 里还有裸 return 2 —— 每个致命出口必须走 fail2(id)，否则 usage/文档与代码分家");
+    const used = [...body.matchAll(/fail2\("([^"]+)"\)/g)].map((x) => x[1]);
+    const registered = rows.map(([id]) => cmd + "." + id);
+    assert.deepEqual(
+      [...used].sort(),
+      [...registered].sort(),
+      FN[cmd] + " 的 exit 2 分支与 EXIT2_REASONS 登记不一致（用了没登记 / 登记了没用）"
+    );
+  }
+
+  const joined = (cmd) => EXIT2_REASONS[cmd].map(([, reason]) => reason).join(" / ");
+  const help = spawnSync(process.execPath, [CLI, "--help"], { encoding: "utf8" });
+  assert.equal(help.status, 0, "--help 应 exit 0：" + help.stderr);
+  for (const cmd of Object.keys(EXIT2_REASONS)) {
+    assert.ok(help.stdout.includes(joined(cmd)), "usage 的「退出码（" + cmd + "）」必须逐字包含：" + joined(cmd));
+  }
+
+  const md = fs.readFileSync(KIT_RELEASE_SKILL, "utf8");
+  for (const cmd of ["check-update", "update"]) {
+    assert.ok(md.includes(joined(cmd)), "kit-release SKILL.md 的「" + cmd + "」exit 2 情形必须与 usage 逐字一致：" + joined(cmd));
   }
 });

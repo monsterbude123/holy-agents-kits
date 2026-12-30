@@ -117,7 +117,7 @@ holy-agents-kits check-update [--dir <path>] [--registry <url>] [--json] [--noti
 | --- | --- | --- |
 | `0` | 无需更新 | `relation=equal`（同版）或 `relation=newer`（本机比 registry 新） |
 | `10` | 有可装的新版本 | `relation=older`（本机更旧）；或 `installed=unknown`（状态缺失 ⇒ 有内容可装，走 bootstrap） |
-| `2` | **检查失败** | registry 不可达 / 超时(10s) / 404 / 响应非 JSON / 缺 version；状态文件损坏；参数非法 |
+| `2` | **检查失败** | 查不到 registry 最新版本（不可达 / 超时 / 404 / 响应非 JSON / 缺 version 字段） / state 文件损坏 / 参数非法 / --notify-cmd 为空串 / 读不到本包 package.json / state 里的 version 不是可比较的版本号（registry 查询预算 10s） |
 
 `relation` = **已装版本相对 registry 最新版的立场**：
 `older` 本机更旧（该更新）｜`equal` 同版｜`newer` 本机更新｜`unknown` 状态缺失无法比较。
