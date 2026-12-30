@@ -679,6 +679,59 @@ test('绿：落点串带本派工 id、但绝对路径里含别的 ctx_ token �
   );
 });
 
+// M1（issue #193）：_landing_string 的**绝对路径去根**分支回归用例。
+// 缺口：本文件其它用例的 report_path 全是相对路径，resolve_report 对相对路径不调用
+// _landing_string ⇒ 把去根机制改坏（返回绝对路径）测试也不翻红。
+// 夹具：report_path 写绝对路径，工作区根目录名带一个别的 ctx_ token，落点文件名逐字 = <dispatch_id>.md。
+// 正确行为：去根后落点串 = reports/<dispatch_id>.md（不带工作区目录名的 token）⇒ exit 0 不报防串号。
+test('绿：report_path 写绝对路径 + 工作区目录名带别的 ctx_ token ⇒ 去根后不误判串号（M1 去根分支回归）', () => {
+  mustHaveScript();
+  const root = mkdtempSync(join(tmpdir(), 'ctx_other999-'));
+  const did = IDS[0];
+  const reports = join(root, 'reports');
+  mkdirSync(reports, { recursive: true });
+  const reportAbs = join(reports, `${did}.md`);
+  writeFileSync(reportAbs,
+    REPORT.replace('{done_means}', DONE_MEANS).replaceAll('{did}', did), 'utf8');
+  const ledger = join(root, '.local', 'subagent-ledger', 'sess-abs.jsonl');
+  mkdirSync(join(root, '.local', 'subagent-ledger'), { recursive: true });
+  writeFileSync(ledger,
+    JSON.stringify(ledgerRow(did, { report_path: reportAbs })) + '\n', 'utf8');
+  const warden = join(root, 'warden.md');
+  writeFileSync(warden, wardenFor([did]), 'utf8');
+  const orch = join(root, 'orch.json');
+  writeFileSync(orch, JSON.stringify(orchPayload([did])), 'utf8');
+  const agents = join(root, 'agents.json');
+  writeFileSync(agents, JSON.stringify(agentPayload([SESSION(did)])), 'utf8');
+
+  assert.ok(root.includes('ctx_other999'), '工作区目录名必须带一个别的 ctx_ token，否则测不到去根分支');
+  assert.equal(basename(reportAbs), `${did}.md`, '落点文件名必须逐字等于 <dispatch_id>.md');
+  const r = runScript(ledger, warden, { orchestrator: orch, agentList: agents });
+  assert.equal(r.code, 0, `绝对路径去根后不该判红：${JSON.stringify(r.payload.problems)}`);
+  assert.ok(
+    !r.payload.problems.some((p) => p.includes('防串号') || p.includes('dispatch_id 不符')),
+    `不该报防串号/落点不符：${JSON.stringify(r.payload.problems)}`
+  );
+
+  // 变异自证：改坏 _landing_string 的去根机制（绝对路径直接返回原文）⇒ 本用例必须翻红
+  const mutated = mutateScript((src) => {
+    const out = src.replace(
+      '    if not path.is_absolute():\n        return str(path)\n',
+      '    return str(path)\n'
+    );
+    assert.notEqual(out, src, '变异注入没有生效（源码没变）——变异自证失效');
+    return out;
+  });
+  const m = runScriptAt(mutated, ledger, warden, {
+    orchestrator: orch, agentList: agents, corpus: false,
+  });
+  assert.notEqual(m.code, 0, `变异体（绝对路径不去根）必须翻红：${JSON.stringify(m.payload)}`);
+  assert.ok(
+    m.payload.problems.some((p) => p.includes('防串号')),
+    `变异体应按防串号判红：${JSON.stringify(m.payload.problems)}`
+  );
+});
+
 test('绿：同一个 task 的两个 dispatch（追问轮次）⇒ 不判重复', () => {
   mustHaveScript();
   const fx = buildFixtures();
