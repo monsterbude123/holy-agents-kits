@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// reuse-check: node:child_process node:fs node:path node:os
 // scripts/gates/rename-sync.mjs — 重命名/删除同步门禁（gate-rename-sync，蒸馏提案 C1，2026-12-11）
 //
 // 口径：在给定 diff 窗口内，凡被删除或改名掉的「标识符」与「文件路径」，其旧名在本仓工作树
@@ -46,13 +47,13 @@
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, dirname } from "node:path";
+import { join, relative, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 const GATE_ID = "gate-rename-sync";
 const ROOT = process.cwd();
-const EXCLUDE_DIR_RE = /(?:^|[/\\])(node_modules|\.git|\.tasks|\.zwork|\.zcode|\.v2c|dist|vendor|review-reports)(?:[/\\]|$)/;
-const EXCLUDE_FILE_RE = /(?:^|[/\\])(CHANGELOG[^/\\]*|package-lock\.json)$/;
+export const EXCLUDE_DIR_RE = /(?:^|[/\\])(node_modules|\.git|\.tasks|\.zwork|\.zcode|\.v2c|dist|vendor|review-reports)(?:[/\\]|$)/;
+export const EXCLUDE_FILE_RE = /(?:^|[/\\])(CHANGELOG[^/\\]*|package-lock\.json)$/;
 const TEXT_MAX_BYTES = 2 * 1024 * 1024;
 const TOKEN_RE = /[A-Za-z_][A-Za-z0-9_-]{7,}/g;
 const isIdentifierShaped = (t) => /_/.test(t) || /[a-z][A-Z]/.test(t) || /[A-Z].*[A-Z]/.test(t);
@@ -468,4 +469,9 @@ function main() {
   process.exit(0);
 }
 
-main();
+// 直接执行才跑整门；被 exceptions-fresh.mjs import（拿 EXCLUDE 正则）时绝不误触发。
+// 用 argv[1] 归一路径后缀判定（不比 import.meta.url——大小写/符号链接免疫，同 exceptions-fresh.mjs）。
+const invoked = process.argv[1] ? resolve(process.argv[1]).replace(/\\/g, "/").toLowerCase() : "";
+if (invoked.endsWith("/scripts/gates/rename-sync.mjs")) {
+  main();
+}

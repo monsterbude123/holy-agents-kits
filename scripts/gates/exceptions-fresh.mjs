@@ -62,6 +62,7 @@ import { readFileSync, readdirSync, statSync, existsSync, mkdtempSync, mkdirSync
 import { join, relative, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { EXCLUDE_DIR_RE, EXCLUDE_FILE_RE } from "./rename-sync.mjs";
 
 const GATE_ID = "gate-exceptions-fresh";
 const ROOT = process.cwd();
@@ -69,9 +70,8 @@ const REGISTRY_REL = "scripts/gates/EXCEPTIONS.md";
 const STANDARDS_REL = "scripts/gates/standards.json";
 const DEAD_REFS_SCRIPT_REL = "skills/vibe-coding-standards/templates/check-dead-refs.sh";
 
-// 扫描面排除口径：与 rename-sync.mjs 的 EXCLUDE_DIR_RE / EXCLUDE_FILE_RE 同源。
-const EXCLUDE_DIR_RE = /(?:^|[/\\])(node_modules|\.git|\.tasks|\.zwork|\.zcode|\.v2c|dist|vendor|review-reports)(?:[/\\]|$)/;
-const EXCLUDE_FILE_RE = /(?:^|[/\\])(CHANGELOG[^/\\]*|package-lock\.json)$/;
+// 扫描面排除口径：直接 import 消费方 rename-sync.mjs 导出的 EXCLUDE 正则（唯一一份，
+// 门禁不自持副本——两边漂移即由 scripts/gates/test/exceptions-fresh-parity.test.mjs 抓住）。
 const TEXT_MAX_BYTES = 2 * 1024 * 1024;
 
 // ── 通用工具 ──────────────────────────────────────────────────────────────

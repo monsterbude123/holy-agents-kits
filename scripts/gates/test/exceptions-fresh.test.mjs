@@ -29,6 +29,7 @@ import { checkRegistry, parseRegistry, deadRefReferences, loadWorktree, trackedB
 
 const REPO = resolve(process.cwd());
 const GATE = join(REPO, "scripts", "gates", "exceptions-fresh.mjs");
+const RENAME_SYNC = join(REPO, "scripts", "gates", "rename-sync.mjs");
 const LIVE = "ZZZ_PROBE_LIVE_TOKEN";
 const DEAD = "ZZZ_PROBE_DEAD_TOKEN";
 const DEAD_PATH = ".probe/missing.env";
@@ -351,6 +352,8 @@ test("变异注入：探针换回磁盘口径 ⇒ 「未入库但文件存在」
     assert.notEqual(patched, src, "变异补丁必须真的改掉探针口径");
     const patchedGate = join(root, "scripts", "gates", "exceptions-fresh.mjs");
     writeFileSync(patchedGate, patched, "utf8");
+    // 门禁现在 import ./rename-sync.mjs 取 EXCLUDE 正则（唯一来源）——沙箱须同形
+    copyFileSync(RENAME_SYNC, join(root, "scripts", "gates", "rename-sync.mjs"));
 
     const after = spawnSync(process.execPath, [patchedGate], { cwd: root, encoding: "utf8", timeout: 120_000 });
     assert.equal(after.status, 1,
@@ -418,6 +421,7 @@ function runMutatedGate(root, anchor, mutation) {
   assert.notEqual(patched, src, "变异补丁必须真的改掉代码");
   const patchedGate = join(root, "scripts", "gates", "exceptions-fresh.mjs");
   writeFileSync(patchedGate, patched, "utf8");
+  copyFileSync(RENAME_SYNC, join(root, "scripts", "gates", "rename-sync.mjs"));
   const r = spawnSync(process.execPath, [patchedGate], { cwd: root, encoding: "utf8", timeout: 120_000 });
   return { status: r.status, out: (r.stdout || "") + (r.stderr || "") };
 }
