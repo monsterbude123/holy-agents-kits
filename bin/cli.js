@@ -72,7 +72,7 @@ function usage() {
 退出码（update）:
   0   全部成功
   1   有技能失败（部分成功，已成功的照常生效并写 state）
-  2   致命错误（读不到本包 skills/ 源 / state 损坏且未给 --all / 参数非法）
+  2   致命错误（读不到本包 package.json / 读不到本包 skills/ 源 / 找不到装机状态文件且未给 --all / state 损坏且未给 --all / 状态写入失败 / 参数非法）
 
 退出码（install）:
   0   全部成功
@@ -239,6 +239,16 @@ function readState(target) {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
     return { exists: true, corrupt: true, reason: "根不是对象" };
   }
+  // package 不是本包 ⇒ 按损坏处理：别家的版本号不是「本机已装版本」，不许拿来比
+  const ownName = packageInfo().name;
+  if (typeof obj.package === "string" && obj.package && obj.package !== ownName) {
+    return {
+      exists: true,
+      corrupt: true,
+      reason: "package 不匹配（状态属于 " + obj.package + "，本包是 " + ownName + "）",
+      package: obj.package,
+    };
+  }
   if (typeof obj.version !== "string" || !obj.version.trim()) {
     return { exists: true, corrupt: true, reason: "缺 version 字段" };
   }
@@ -261,12 +271,12 @@ function readState(target) {
  * 缘起：仓库既有教训「MANIFEST 非原子写无法自愈」——写到一半断电会留下半截 JSON，
  * 状态文件损坏 = 「已装版本」这个事实直接消失，比没有还糟。
  */
-function writeStateAtomic(target, state) {
+function writeStateAtomic(target, state, io = fs) {
   const dest = path.join(target, STATE_FILE);
   const tmp = dest + ".tmp." + process.pid + "." + Date.now();
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", "utf8");
   try {
-    fs.renameSync(tmp, dest);
+    io.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", "utf8");
+    io.renameSync(tmp, dest);
   } catch (err) {
     try {
       fs.rmSync(tmp, { force: true });
@@ -567,6 +577,16 @@ function stateVersion(allAtPkg, pkgVersion, priorVersion) {
  * 自己重算 —— 重算就是 D1 那条缺陷的根）。
  */
 function writeInstallState(target, pkg, version, skills, available) {
+  // 同一安装目录不支持装多个 kits 派生物：旧状态属于别的包 ⇒ 拒绝覆写（不许抹掉别家的已装版本事实）
+  const old = readState(target);
+  if (old.exists && old.package && old.package !== pkg.name) {
+    const err = new Error(
+      "装机状态文件属于别的包（" + old.package + "），拒绝覆写（本包是 " + pkg.name +
+        "）——同一安装目录不支持装多个 kits 派生物"
+    );
+    err.code = "EPACKAGEMISMATCH";
+    throw err;
+  }
   const state = {
     package: pkg.name,
     version,
@@ -683,6 +703,10 @@ function cmdInstall(opts) {
       try {
         writeInstallState(target, pkg, version, skills, available);
       } catch (err) {
+        if (err && err.code === "EPACKAGEMISMATCH") {
+          console.error("install 拒绝覆写装机状态：" + err.message);
+          return 2;
+        }
         console.error("装机状态写入失败（" + err.message + "）——技能已装好，但「已装版本」这个事实没落盘，更新检测会认为状态未知");
         return failed || skipped ? 1 : 2;
       }
@@ -761,7 +785,8 @@ async function cmdCheckUpdate(opts) {
   if (opts.notifyCmd !== null && !opts.notifyCmd.trim()) {
     console.error("check-update 失败：--notify-cmd 需要一条非空命令（空串非法）");
     return 2;
-  }  const target = path.resolve(opts.dir);
+  }
+  const target = path.resolve(opts.dir);
   let pkg;
   try {
     pkg = packageInfo();
@@ -868,6 +893,9 @@ async function cmdUpdate(opts) {
         "\n  处置：修好该文件，或加 --all 按本包技能集重建状态并全量覆盖。"
     );
     return 2;
+  }
+  if (st.corrupt && opts.all) {
+    console.error("旧状态文件损坏（" + st.reason + "），本次按 --all 重建");
   }
 
   let plan;

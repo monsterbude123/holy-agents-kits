@@ -227,7 +227,7 @@ except-rename-sync: CRITERIA
 # 该 token 在其余技能与仓库内备份目录里是独立在用的词，不是对已删内容的引用（同 CRITERIA 先例）。
 # 登记原因：会话命名的通用前缀（2026-12-24 改写 session-distiller 语料口径文档时删掉了含
 # `<会话>-session_*` 的路径示例行 ⇒ 剩余命中都是别处的独立在用）。
-# 命中情况：命中文件 8 / 命中处数 40；性质 B：session_id / session_* 路径模式在 session-distiller、
+# 命中情况：命中文件 17 / 命中处数 316；性质 B：session_id / session_* 路径模式在 session-distiller、
 # session-memory-backfill、pyramid-orchestration 与框架文档里各自独立在用。
 # 出处：skills/session-distiller/references/corpus-locating.md:28、skills/session-memory-backfill/references/storage-layout.md:14
 except-rename-sync: session_

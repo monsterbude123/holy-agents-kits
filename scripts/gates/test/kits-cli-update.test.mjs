@@ -1148,3 +1148,155 @@ test("R5 registry 超时是整条命令的总预算（不是每跳重置）⇒ �
     cleanup(target);
   }
 });
+
+// reuse-check: scripts/gates/test/kits-cli-update.test.mjs
+// ══ S. 退出码契约「文档 ↔ 代码」机器对账（issue #190 / D4） ══════════════
+//
+// 契约数字在 `.agents/skills/kit-release/SKILL.md`：
+//   check-update 三态 = 「退出码契约」表首列（`0` / `10` / `2`）；
+//   update 三态 = `### update` 小节「- 退出码：」行上的 `0` / `1` / `2`。
+// 哨兵**解析文档里的数字**，与 CLI **实跑**退出码两边对账——
+// 「文档里出现某个字符串就算过」是恒绿断言，挡不住把 `10` 改成 `5`。
+
+const KIT_RELEASE_SKILL = path.join(ROOT, ".agents", "skills", "kit-release", "SKILL.md");
+
+/** 从 SKILL.md 解析 check-update / update 两组退出码（只认文档里写死的数字）。 */
+function parseExitCodeContract(md) {
+  const lines = md.split(/\r?\n/);
+  // check-update：从含「退出码契约」的标题起，第一张 markdown 表的数据行首列（`\`N\``）
+  const contractIdx = lines.findIndex((l) => l.includes("退出码契约"));
+  assert.ok(contractIdx >= 0, "SKILL.md 必须含「退出码契约」表");
+  let i = contractIdx + 1;
+  while (i < lines.length && !lines[i].startsWith("|")) i++;
+  const checkUpdate = [];
+  for (; i < lines.length && lines[i].startsWith("|"); i++) {
+    const first = (lines[i].split("|")[1] || "").trim();
+    const m = first.match(/^`(\d+)`$/);
+    if (m) checkUpdate.push(Number(m[1]));
+  }
+  // update：`### update` 小节里「- 退出码：」行上的 `` `N` ``
+  const updateIdx = lines.findIndex((l) => /^###\s+`?update`?/.test(l));
+  assert.ok(updateIdx >= 0, "SKILL.md 必须含 ### update 小节");
+  const exitLine = lines.slice(updateIdx).find((l) => /^-\s*退出码[:：]/.test(l));
+  assert.ok(exitLine, "update 小节必须含「- 退出码：」行");
+  const update = [...exitLine.matchAll(/`(\d+)`/g)].map((m) => Number(m[1]));
+  return { checkUpdate, update, exitLine };
+}
+
+function sortedUnique(nums) {
+  return [...new Set(nums)].sort((a, b) => a - b);
+}
+
+test("S1 退出码契约文档哨兵：SKILL.md 的 check-update(0/10/2) 与 update(0/1/2) 数字与 CLI 实跑退出码一致", async () => {
+  const cuTarget = tmpdir("sentinel-cu");
+  const pkgRoot = tmpdir("sentinel-up-pkg");
+  const upTarget = tmpdir("sentinel-up-target");
+  const reg = await startRegistry({ version: "1.2.3" });
+  try {
+    const md = fs.readFileSync(KIT_RELEASE_SKILL, "utf8");
+    const doc = parseExitCodeContract(md);
+
+    // ── check-update 实跑三态（本地假 registry，绝不打真实 registry）──
+    const writeState = (version) =>
+      fs.writeFileSync(
+        path.join(cuTarget, STATE_FILE),
+        JSON.stringify({ package: PKG.name, version, installedAt: "2026-01-01T00:00:00.000Z", skills: ["a"] })
+      );
+    writeState("1.2.3"); // 同版 ⇒ 无需更新
+    const cu0 = await runCli(["check-update", "--dir", cuTarget, "--registry", reg.base]);
+    assert.equal(cu0.status, 0, "check-update relation=equal 应 exit 0：" + cu0.stderr);
+
+    writeState("1.0.0"); // 本机更旧 ⇒ 有可装的新版本
+    const cu10 = await runCli(["check-update", "--dir", cuTarget, "--registry", reg.base]);
+    assert.equal(cu10.status, 10, "check-update relation=older 应 exit 10：" + cu10.stderr);
+
+    fs.writeFileSync(path.join(cuTarget, STATE_FILE), "{broken json"); // 状态损坏 ⇒ 检查失败
+    const cu2 = await runCli(["check-update", "--dir", cuTarget, "--registry", reg.base]);
+    assert.equal(cu2.status, 2, "check-update 状态文件损坏应 exit 2：" + cu2.stderr);
+
+    const observedCu = sortedUnique([cu0.status, cu10.status, cu2.status]);
+    assert.deepEqual(
+      sortedUnique(doc.checkUpdate),
+      observedCu,
+      "文档 check-update 退出码（" + JSON.stringify(doc.checkUpdate) + "）必须与实跑（" + JSON.stringify(observedCu) + "）一致"
+    );
+
+    // ── update 实跑三态 ──
+    const cli = fakePkgCli(pkgRoot, "1.0.0", { alpha: "# alpha\n", beta: "# beta\n" });
+    const writeUpState = (skills) =>
+      fs.writeFileSync(
+        path.join(upTarget, STATE_FILE),
+        JSON.stringify({ package: "fake-kits", version: "1.0.0", installedAt: "2026-01-01T00:00:00.000Z", skills })
+      );
+
+    writeUpState(["alpha"]); // 全部成功
+    const up0 = runFakeCli(cli, ["update", "--dir", upTarget]);
+    assert.equal(up0.status, 0, "update 全部成功应 exit 0：" + up0.stderr);
+
+    fs.mkdirSync(path.join(upTarget, "beta"), { recursive: true });
+    breakSkillMd(upTarget, "beta"); // beta 复制必失败 ⇒ 部分成功
+    writeUpState(["alpha", "beta"]);
+    const up1 = runFakeCli(cli, ["update", "--dir", upTarget]);
+    assert.equal(up1.status, 1, "update 有技能失败应 exit 1：" + up1.stderr);
+
+    fs.writeFileSync(path.join(upTarget, STATE_FILE), "{broken json"); // 状态损坏且未给 --all ⇒ 致命错误
+    const up2 = runFakeCli(cli, ["update", "--dir", upTarget]);
+    assert.equal(up2.status, 2, "update 状态损坏且未给 --all 应 exit 2：" + up2.stderr);
+
+    const observedUp = sortedUnique([up0.status, up1.status, up2.status]);
+    assert.deepEqual(
+      sortedUnique(doc.update),
+      observedUp,
+      "文档 update 退出码（" + JSON.stringify(doc.update) + "）必须与实跑（" + JSON.stringify(observedUp) + "）一致"
+    );
+
+    // ── update exit 2 的情形枚举：usage 文本 与 文档表 逐字对齐 ──
+    const help = await runCli(["--help"]);
+    assert.equal(help.status, 0, "--help 应 exit 0：" + help.stderr);
+    const helpLines = help.stdout.split(/\r?\n/);
+    const upHead = helpLines.findIndex((l) => l.includes("退出码（update）"));
+    assert.ok(upHead >= 0, "usage 必须含「退出码（update）」段");
+    const usage2Line = helpLines.slice(upHead).find((l) => /^\s*2\s+致命错误（/.test(l));
+    assert.ok(usage2Line, "usage 文本必须列 update exit 2 的致命错误情形");
+    const usageEnum = usage2Line.match(/致命错误（(.+)）\s*$/)[1].trim();
+    const docEnum = doc.exitLine.match(/`2`\s*致命错误（(.+)）。\s*$/)[1].trim();
+    assert.equal(usageEnum, docEnum, "update exit 2 情形枚举：usage 文本与文档表必须逐字一致");
+    assert.match(docEnum, /读不到本包 package\.json/, "必须列出「读不到本包 package.json」");
+    assert.match(docEnum, /状态写入失败/, "必须列出「状态写入失败」");
+  } finally {
+    await closeRegistry(reg.server);
+    cleanup(cuTarget);
+    cleanup(pkgRoot);
+    cleanup(upTarget);
+  }
+});
+
+test("S2 update exit 2 补列的两种情形可实跑复现：读不到本包 package.json / 状态写入失败 都 exit 2", () => {
+  // ① 读不到本包 package.json
+  const pkgRoot1 = tmpdir("e2-pkgjson");
+  const t1 = tmpdir("e2-pkgjson-target");
+  try {
+    const cli = fakePkgCli(pkgRoot1, "1.0.0", { alpha: "# alpha\n" });
+    fs.rmSync(path.join(pkgRoot1, "package.json"));
+    const r = runFakeCli(cli, ["update", "--all", "--dir", t1]);
+    assert.equal(r.status, 2, "读不到本包 package.json 必须 exit 2：" + r.stderr);
+    assert.match(r.stderr, /读不到本包 package\.json/, "失败原因必须点名「读不到本包 package.json」");
+  } finally {
+    cleanup(pkgRoot1);
+    cleanup(t1);
+  }
+
+  // ② 状态写入失败：.kits-state.json 是目录 ⇒ 原子写 rename 失败 ⇒ exit 2
+  const pkgRoot2 = tmpdir("e2-write");
+  const t2 = tmpdir("e2-write-target");
+  try {
+    const cli = fakePkgCli(pkgRoot2, "1.0.0", { alpha: "# alpha\n" });
+    fs.mkdirSync(path.join(t2, STATE_FILE), { recursive: true });
+    const r = runFakeCli(cli, ["update", "--all", "--dir", t2]);
+    assert.equal(r.status, 2, "状态写入失败必须 exit 2：" + r.stderr);
+    assert.match(r.stderr, /装机状态写入失败/, "失败原因必须点名「装机状态写入失败」");
+  } finally {
+    cleanup(pkgRoot2);
+    cleanup(t2);
+  }
+});
