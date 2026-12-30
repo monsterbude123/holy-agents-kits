@@ -137,5 +137,6 @@ p.waitFor()
    （挂载 target 写失败）却引用**隔夜旧报告**（stale XML 50 个全 0 失败）误判「全绿」——**输出截断破坏校验**
    （与本节第 1 条的大 JSON 截断同类）。**MUST** 重定向到文件再筛：
    `mvn -q test > .scratch/build.log 2>&1; grep -E "ERROR|FAIL" .scratch/build.log`。
-   **判据**：① 日志文件是**本轮**生成的（读 surefire 报告前先核对文件时间戳——stale 报告 ≠ 本轮结果）；
+   **判据**：① 日志文件是**本轮**生成的（读 surefire 报告前先核对文件时间戳——stale 报告 ≠ 本轮结果）：
+   先跑 `ls -l --time-style=full-iso target/surefire-reports/` 核对报告文件时间戳（早于本次构建 = stale 报告，不读）；
    ② 失败明细在文件里 grep 得到（`grep -c "COMPILATION ERROR" .scratch/build.log` 大于 0），不是只看最后几行。

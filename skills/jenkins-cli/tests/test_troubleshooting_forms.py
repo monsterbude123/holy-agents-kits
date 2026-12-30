@@ -240,3 +240,31 @@ def test_report_read_with_timestamp_check_is_accepted():
     """核对时间戳后再读报告 → 判通过。"""
     r = judge_report_freshness("ls -l target/surefire-reports/TEST-x.xml")
     assert r["ok"], f"核对时间戳的读报告命令应判通过：{r['reasons']}"
+
+
+# ---------------------------------------------------------------------------
+# #189：§4.4 判据① 的时间戳核对命令必须有文档消费者（判定器读文档，而非硬编码）
+# ---------------------------------------------------------------------------
+def timestamp_check_command_from_doc() -> str:
+    """从 §4.4 正文抽出「核对 surefire 报告时间戳」那条可复制命令（后引号包住、含报告目录）。"""
+    body = section(read_doc(), "### 4.4")
+    m = re.search(r"`([^`]*target/surefire-reports[^`]*)`", body)
+    assert m, "§4.4 没给可复制的时间戳核对命令（读报告前核对时间戳这条规则无机器守卫）"
+    return m.group(1)
+
+
+def test_4_4_timestamp_check_command_is_accepted():
+    """§4.4 判据① 的时间戳核对命令（文档原文）必须通过 judge_report_freshness。"""
+    cmd = timestamp_check_command_from_doc()
+    r = judge_report_freshness(cmd)
+    assert r["ok"], f"§4.4 的时间戳核对命令应判通过，实际拦下：{r['reasons']}（命令：{cmd}）"
+
+
+def test_4_4_timestamp_check_command_without_timestamp_check_is_rejected():
+    """变异注入：把 §4.4 那条命令的核对时间戳标志去掉，判定必须翻红（非恒真）。"""
+    cmd = timestamp_check_command_from_doc()
+    mutated = re.sub(r"ls\s+-[a-zA-Z]*l\b", "ls", cmd)
+    assert mutated != cmd, "变异注入失败：命令里没找到核对时间戳的形态，变异无效则断言恒真"
+    r = judge_report_freshness(mutated)
+    assert not r["ok"], "去掉时间戳核对后必须判不通过"
+    assert any("时间戳" in x for x in r["reasons"]), f"理由要指向时间戳核对：{r['reasons']}"
