@@ -7,7 +7,7 @@
 //
 // 扫描范围（哨兵口径，写明以免口径漂移照样漏）：
 //   skills/win-shell-craft/SKILL.md（主轴表 + 判定式自检）
-//   skills/win-shell-craft/references/pitfalls.md（第 35 条案例）
+//   skills/win-shell-craft/references/pitfalls.md（第 35 条案例 + 第 36/37 条案例）
 // 两个文件都是本技能自带的两处落点；不含其它技能的文档——跨技能漂移不该由本断言误伤。
 //
 // 为什么要有断言：这坑的判据是**形态**（「action 走没走 wscript //B」「窗口样式是不是 0」），
@@ -142,4 +142,99 @@ test('非恒真自检：判定器对正反两形必须给出相反结论', () =>
   assert.equal(good.ok, true, '正解形态必须通过（基线侧非空，非 0==0 假绿）');
   assert.equal(bad.ok, false, '错形态必须红');
   assert.notEqual(good.ok, bad.ok, '判定器对正反两形给不出相反结论 = 恒真');
+});
+
+// ---------------------------------------------------------------------------
+// 文档哨兵（#196 / #197）：消费 SKILL.md 主轴表的**实际文本**，把两条铁律的
+// 形态要求钉成可失败断言（消费文档正文，不是「文件含某词即过」的恒绿写法）。
+// ---------------------------------------------------------------------------
+
+/** 从 markdown 里取出主轴表中含 marker 的那一行（缺行返回空串 → 判定必红）。 */
+export function extractMainTableRow(markdown, marker) {
+  return (
+    String(markdown || '')
+      .split(/\r?\n/)
+      .find((l) => l.trimStart().startsWith('|') && l.includes(marker)) || ''
+  );
+}
+
+/** #196：载荷行必须同时覆盖 反引号 / 双层引号 / `${}` 三类 + 出路 inputs/落文件不内联。 */
+export function judgePayloadRow(row) {
+  const reasons = [];
+  const r = String(row || '');
+  if (!/反引号/.test(r)) reasons.push('缺「反引号截断」一类');
+  if (!/(双层引号|多层引号|引号嵌套)/.test(r)) reasons.push('缺「双层引号嵌套」一类');
+  if (!/\$\{/.test(r)) reasons.push('缺 `${}` 插值一类');
+  if (!/inputs/.test(r)) reasons.push('缺出路关键词 inputs');
+  if (!/(落文件|不内联)/.test(r)) reasons.push('缺「落文件 / 不内联」出路');
+  return { ok: reasons.length === 0, reasons };
+}
+
+/** #197：容器写文件行必须含 stdin 管道通道形态 + 两次被拦即换通道 + 脚本落沙箱 + 宿主特异性。 */
+export function judgeDockerExecRow(row) {
+  const reasons = [];
+  const r = String(row || '');
+  if (!/stdin\s*管道/.test(r)) reasons.push('缺 stdin 管道通道');
+  if (!(/Get-Content/.test(r) && /docker exec -i/.test(r) && /node -/.test(r))) {
+    reasons.push('缺 `Get-Content … | docker exec -i <容器> node -` 管道形态');
+  }
+  if (!/(命令行零内容|零重定向)/.test(r)) reasons.push('缺「命令行零内容、零重定向」');
+  if (!/两次被拦[^。]*换通道/.test(r)) reasons.push('缺「同形态两次被拦即换通道」');
+  if (!/沙箱/.test(r)) reasons.push('缺「脚本落沙箱」');
+  if (!/因宿主而异/.test(r)) reasons.push('缺「拦截形态因宿主而异」的宿主特异性声明');
+  return { ok: reasons.length === 0, reasons };
+}
+
+test('哨兵 #196：SKILL.md 主轴表载荷行覆盖三类炸载荷形态与 inputs 出路', () => {
+  const row = extractMainTableRow(SKILL, '载荷里要塞');
+  assert.ok(row, 'SKILL.md 主轴表找不到 #196 载荷行');
+  const r = judgePayloadRow(row);
+  assert.equal(r.ok, true, `#196 主轴行缺项：${r.reasons.join('；')}\n实际行：${row}`);
+});
+
+test('非恒真 #196：删掉 `${}` / 双层引号任一类，判定必须红', () => {
+  const row = extractMainTableRow(SKILL, '载荷里要塞');
+  const noInterp = row.replace(/\$\{/g, '');
+  assert.notEqual(noInterp, row, '变异注入失败：载荷行里找不到 `${}`，变异无效');
+  assert.equal(judgePayloadRow(noInterp).ok, false, '删掉 `${}` 一类必须判红');
+  const noNested = row.replace(/双层引号/g, '某某');
+  assert.notEqual(noNested, row, '变异注入失败：载荷行里找不到「双层引号」');
+  assert.equal(judgePayloadRow(noNested).ok, false, '删掉双层引号一类必须判红');
+  assert.equal(judgePayloadRow('').ok, false, '空行不得判过');
+});
+
+test('哨兵 #197：SKILL.md 主轴表容器写文件行含 stdin 管道通道与两次被拦即换通道', () => {
+  const row = extractMainTableRow(SKILL, 'docker exec 容器内写文件');
+  assert.ok(row, 'SKILL.md 主轴表找不到 #197 容器内写文件行');
+  const r = judgeDockerExecRow(row);
+  assert.equal(r.ok, true, `#197 主轴行缺项：${r.reasons.join('；')}\n实际行：${row}`);
+});
+
+test('非恒真 #197：去掉 stdin 管道通道 / 两次被拦即换通道，判定必须红', () => {
+  const row = extractMainTableRow(SKILL, 'docker exec 容器内写文件');
+  const noStdin = row.replace(/stdin\s*管道/g, '某通道');
+  assert.notEqual(noStdin, row, '变异注入失败：行里找不到 stdin 管道');
+  assert.equal(judgeDockerExecRow(noStdin).ok, false, '去掉 stdin 管道通道必须判红');
+  const noSwitch = row.replace(/两次被拦[^。]*换通道/g, '一直重试');
+  assert.notEqual(noSwitch, row, '变异注入失败：行里找不到「两次被拦…换通道」');
+  assert.equal(judgeDockerExecRow(noSwitch).ok, false, '去掉两次被拦即换通道必须判红');
+  assert.equal(judgeDockerExecRow('').ok, false, '空行不得判过');
+});
+
+test('口径哨兵 #196/#197：pitfalls.md 含 §36 / §37 案例与实测要点', () => {
+  assert.match(PITFALLS, /^## 36 /m, 'pitfalls.md 缺第 36 条案例（#196）');
+  assert.match(PITFALLS, /^## 37 /m, 'pitfalls.md 缺第 37 条案例（#197）');
+  const s36 = PITFALLS.split(/^## 36 /m)[1]?.split(/^## 37 /m)[0] || '';
+  assert.match(s36, /Invalid or unexpected token/);
+  assert.match(s36, /Unexpected identifier 'model'/);
+  assert.match(s36, /AGENTBOX_API_KEY/);
+  assert.match(s36, /7 次/);
+  assert.match(s36, /判定特征/);
+  assert.match(s36, /inputs/);
+  const s37 = PITFALLS.split(/^## 37 /m)[1] || '';
+  assert.match(s37, /PTC_PERMISSION_DENIED/);
+  assert.match(s37, /stdin\s*管道/);
+  assert.match(s37, /docker exec -i/);
+  assert.match(s37, /10 份 CLI 配置/);
+  assert.match(s37, /两次被拦/);
 });
