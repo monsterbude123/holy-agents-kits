@@ -1,0 +1,9 @@
+{
+  "collected_by": "hook:PostToolUseFailure",
+  "transport": "payload",
+  "hook_event": "PostToolUseFailure",
+  "tool": "Bash",
+  "session_id": "session-01",
+  "turn_id": "turn-02",
+  "trace_id": "trace-03"
+}

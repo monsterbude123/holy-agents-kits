@@ -1,0 +1,12 @@
+{
+  "scope_values": ["testing", "runtime"],
+  "entry": {
+    "type": "LRN",
+    "status": "pending",
+    "scope": "testing",
+    "claim": "A required contract check must reject a missing field.",
+    "guard_ref": null,
+    "recurrence": 0,
+    "last_verified_at": null
+  }
+}
