@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // reuse-check: node:child_process node:fs node:path
-// harness-check —— 统一门禁编排器：八个检查器 → 一份结构化报告（stdout）。
+// harness-check —— 统一门禁编排器：八个固定检查器 + 可选 Runtime Experience 检查器 → 一份结构化报告（stdout）。
 //
 // 报告里的 file 一律是**仓根相对路径**且真实存在（能直接打开定位）；
 // line 是该文件内的 1 基行号，0 表示「整文件级问题」（计数类，行数在 message 里）。
@@ -13,9 +13,27 @@ import { readFileSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { resolveBash, probeBash } from "../run-bash.mjs";
+import { checkerResult as runtimeExperienceChecker, doctorRuntimeExperience } from "./runtime-experience-adapter.mjs";
 
 const ROOT = process.cwd();
 const STANDARD_PATH = "scripts/gates/standards.json";
+
+export function runtimeExperienceOptions(env = process.env, root = ROOT, overrides = {}) {
+  return {
+    root,
+    disabled: env.RUNTIME_EXPERIENCE_DISABLED === "1",
+    ...overrides,
+  };
+}
+
+export function runRuntimeExperienceCheck(env = process.env, root = ROOT, overrides = {}) {
+  const doctor = env.RUNTIME_EXPERIENCE_DOCTOR === "1";
+  const enabled = Boolean(doctor || env.RUNTIME_EXPERIENCE_CHECK === "1" || env.RUNTIME_EXPERIENCE_DISABLED === "1");
+  if (!enabled) return null;
+  const options = runtimeExperienceOptions(env, root, overrides);
+  if (doctor) return doctorRuntimeExperience(options.root);
+  return runtimeExperienceChecker(options);
+}
 
 // 路径归一：反斜杠 → /，去掉 ./ 前缀
 const slash = (p) => String(p || "").replace(/\\/g, "/").replace(/^\.\//, "");
@@ -112,6 +130,18 @@ async function main() {
     python_stdout_encoding_argv: ["node", ...pyEncArgs],
     import_env_guard_argv: ["node", ...impEnvArgs],
   };
+
+  // The Kits-owned optional capability check is opt-in. Set
+  // RUNTIME_EXPERIENCE_CHECK=1 to run its local Skill validator.
+  const runtimeResult = runRuntimeExperienceCheck();
+  const runtimeEnabled = runtimeResult !== null;
+  if (runtimeEnabled) {
+    applied.runtime_experience_argv = [
+      "node",
+      "scripts/gates/runtime-experience-adapter.mjs",
+      ...(process.env.RUNTIME_EXPERIENCE_DOCTOR === "1" ? ["--doctor"] : []),
+    ];
+  }
 
   // 三个 .sh 检查器共用同一把 bash 合格性闸：不合格不 spawn，合成 unavailable 结果。
   const runShell = (args) =>
@@ -224,6 +254,18 @@ async function main() {
     { name: "python_stdout_encoding", exit_code: r7.status, run_state: r7.run_state, issues: parseGateIssues((r7.stderr || "") + (r7.stdout || "")), stderr: (r7.stderr || "").slice(0, 200) },
     { name: "import_env_guard", exit_code: r8.status, run_state: r8.run_state, issues: parseGateIssues((r8.stderr || "") + (r8.stdout || "")), stderr: (r8.stderr || "").slice(0, 200) },
   ];
+  if (runtimeResult) {
+    checkers.push({
+      name: "runtime_experience",
+      exit_code: runtimeResult.exit_code,
+      run_state: runtimeResult.run_state,
+      issues: runtimeResult.outcome === "failure"
+        ? [{ file: "scripts/gates/runtime-experience-adapter.mjs", line: 0, level: "error", code: runtimeResult.code || "runtime.failure", message: runtimeResult.message || runtimeResult.evidence?.detail || "Kits Runtime Experience 检查失败" }]
+        : [],
+      stderr: runtimeResult.stderr || "",
+      evidence: runtimeResult,
+    });
+  }
   const { ok, overall_exit_code } = aggregate(checkers, schemaFailed);
 
   const report = {
