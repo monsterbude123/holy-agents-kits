@@ -50,6 +50,7 @@ skills/idea-backend/fixtures/**/bifrost.config.json
 # 本地工作区（派工台账 / 证据包 / 临时脚本——过程产物，不入库）
 .local/
 .tmp/
+.runtime-experience/data/
 
 # 宿主插件在工作目录留下的指针文件（video2code / video-agent-kit 运行时生成；不入库）
 .v2c/
