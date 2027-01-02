@@ -99,6 +99,17 @@ test("distinct fingerprints append without removing historical Events", (t) => {
   assert.equal(store.occurrences[second.event.fingerprint].count, 1);
 });
 
+test("null provenance remains valid across Event capture and store reads", (t) => {
+  const project = projectFixture(t);
+  const first = capture(project, { provenance: null });
+  const second = capture(project, { payload: { command: "test", message: "failed" } });
+
+  assert.equal(first.status, "captured");
+  assert.equal(first.event.provenance, null);
+  assert.equal(second.status, "captured");
+  assert.deepEqual(readEvents(project).events, [first.event, second.event]);
+});
+
 test("identity mismatch and missing identity reject reads and prevent writes", (t) => {
   const project = projectFixture(t);
   assert.throws(() => readEvents({ ...project, gitRemote: "https://example.invalid/other" }), /does not match/);

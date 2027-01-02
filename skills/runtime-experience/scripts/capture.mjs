@@ -93,6 +93,7 @@ function fingerprintFor(identity) {
 }
 
 function normalizeProvenance(provenance) {
+  if (provenance === null) return null;
   if (!isRecord(provenance)) throw new Error("provenance must be an object");
   const unknown = Object.keys(provenance).filter((key) => !PROVENANCE_REQUIRED_KEYS.includes(key));
   if (unknown.length) throw new Error("provenance contains unapproved keys");
@@ -133,8 +134,9 @@ function validateStoredEvent(event) {
     || event.fingerprint !== fingerprintFor(identity)) {
     throw new Error("event store contains an inconsistent Event");
   }
-  if (!isRecord(event.provenance) || !hasExactKeys(event.provenance, PROVENANCE_REQUIRED_KEYS)
-    || validateEventProvenance(event.provenance).length) {
+  if (event.provenance !== null && (!isRecord(event.provenance)
+    || !hasExactKeys(event.provenance, PROVENANCE_REQUIRED_KEYS)
+    || validateEventProvenance(event.provenance).length)) {
     throw new Error("event store contains invalid provenance");
   }
 }
