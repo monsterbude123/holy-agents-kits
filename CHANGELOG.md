@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.31.0
+
+> 新增 Kits 自有 Runtime Experience 事件捕获能力，并收紧安装状态一致性、导入期环境隔离与仓库门禁。
+
+### 变更
+
+- **skills/runtime-experience**：建立事件与项目身份契约、项目本地事件捕获、来源记录和独立验证；默认关闭，由调用方显式启用。
+- **bin/cli.js**：补强安装状态错误处理、跨包状态拒覆写和临时状态清理，保持安装失败可见。
+- **scripts/gates**：Harness 接入 Runtime Experience 可选检查器，并强化 Python 输出编码、导入环境隔离与门禁同步检查。
+- **skills/session-distiller**：收紧回报和语料定位判据，补充防止假红、假绿的回归用例。
+- **skills/kb-rag / kb-mcp / kb-distill**：移出导入期环境加载，修正 RAG 批量写入并补充隔离测试。
+- **skills/jenkins-cli / win-shell-craft**：补充时间戳判据、Docker 命令拦截与引用插值安全规则。
+
 本文件是本仓库的**首版**发布说明 —— 只从 0.8.0 起记。
 
 > ⚠️ **口径**：0.8.0 是 npm 上的第一个带本文件的版本。**已装 0.7.0 的用户看不到本期之前的增量**（0.7.0 及更早没有本文件）—— 这里不假装有历史，往后每版往下追加。
